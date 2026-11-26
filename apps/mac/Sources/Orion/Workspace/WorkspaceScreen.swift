@@ -79,7 +79,10 @@ struct WorkspaceScreen: View {
     @ViewBuilder
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel) -> some View {
         switch tool {
-        case .docs, .canvas, .browser, .terminal:
+        case .docs:
+            DocsPane(projectID: frame.currentProject?.id ?? "",
+                     droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }))
+        case .canvas, .browser, .terminal:
             Text(tool.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

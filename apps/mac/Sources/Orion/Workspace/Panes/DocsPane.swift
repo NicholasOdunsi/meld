@@ -1,0 +1,87 @@
+import AppKit
+import OrionAppCore
+import OrionDesignSystem
+import Quartz
+import SwiftUI
+
+/// A dropped file shows in QuickLook; otherwise a simple "Untitled" writing pad, saved as you type.
+struct DocsPane: View {
+    let projectID: String
+    @Binding var droppedFile: URL?
+    @State private var doc = WorkspaceDoc.empty
+    @State private var loaded = false
+    @Environment(\.colorScheme) private var scheme
+    private let store = WorkspaceDocStore.standard
+
+    var body: some View {
+        Group {
+            if let droppedFile {
+                VStack(spacing: 0) {
+                    HStack {
+                        Button { self.droppedFile = nil } label: {
+                            HStack(spacing: OrionSpacing.xxs) { PixelIconView(.caretLeft); Text("Your doc") }
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Text(droppedFile.lastPathComponent).foregroundStyle(.secondary)
+                    }
+                    .font(OrionFont.ui(size: 12))
+                    .padding(OrionSpacing.xs)
+                    QuickLookView(url: droppedFile)
+                }
+            } else {
+                pad
+            }
+        }
+        .task(id: projectID) {
+            loaded = false
+            doc = store.load(projectID: projectID)
+            loaded = true
+        }
+        .onChange(of: doc) { _, new in if loaded { try? store.save(new, projectID: projectID) } }
+    }
+
+    private var pad: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            TextField("Untitled", text: $doc.title)
+                .textFieldStyle(.plain)
+                .font(OrionFont.ui(size: 44, weight: .bold))
+            if doc.body.isEmpty {
+                HStack(spacing: OrionSpacing.xs) {
+                    Text("Start typing or")
+                    Button(action: importFile) {
+                        HStack(spacing: OrionSpacing.xxs) { PixelIconView(.fileArrowUp); Text("import a file") }
+                            .padding(.horizontal, OrionSpacing.xs).padding(.vertical, OrionSpacing.xxs)
+                            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: RoundedRectangle(cornerRadius: OrionRadius.small))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(OrionFont.ui(size: 14))
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            }
+            TextEditor(text: $doc.body)
+                .font(OrionFont.ui(size: 15))
+                .scrollContentBackground(.hidden)
+        }
+        .padding(.horizontal, OrionSpacing.xl)
+        .padding(.top, OrionSpacing.lg)
+    }
+
+    private func importFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK { droppedFile = panel.url }
+    }
+}
+
+private struct QuickLookView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: .normal)!
+        view.previewItem = url as NSURL
+        return view
+    }
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        if (view.previewItem as? NSURL) != url as NSURL { view.previewItem = url as NSURL }
+    }
+}
