@@ -81,7 +81,7 @@ System Settings. Everything else in the workspace still works.
 - No web version. The web app keeps today's chat.
 - No "always listening" or wake word. Waly only hears you between your two ⌥ taps.
 - Waly doesn't talk out loud unless you turn the setting on.
-- No more than four tools on screen. A fifth shows "4 panes max, close one first."
+- No more than four tools on screen, which is all of them: each tool opens at most once.
 - Docs is a simple writing pad plus a viewer for dropped files (PDF, images, Word and
   so on). Not a full word processor.
 - The Terminal pane is a real terminal on your Mac. Waly can *suggest* commands in its
@@ -137,23 +137,20 @@ System Settings. Everything else in the workspace still works.
   - `tool-docs.svg`, `tool-canvas.svg`, `tool-browser.svg`, `tool-terminal.svg`: the
     toolbox and the pane headers.
   - The **Orion logo stays as it is**. The wand is Waly only.
-  - The app has no asset catalogue (it's built with SwiftPM), so copy them into
-    `apps/mac/Sources/Orion/Resources/Workspace/` as PNGs at 1×, 2× and 3×, and draw
-    them with `.interpolation(.none)` so the pixels stay crisp.
-- **Every other icon is Phosphor (bold weight), pixelated.** `scripts/pixelate-phosphor.mjs`
-  draws each Phosphor icon onto a 16×16 grid and keeps only the lit squares. It's run
-  once per icon, and the result is checked in as PNGs next to the art, so no rendering happens at
-  runtime. Icons used so far: house, plus, x, file-arrow-up, microphone, globe,
-  magnifying-glass, arrow-clockwise, caret-left/right, gear, link, github-logo, lock,
-  arrow-up, speaker-high/slash, sparkle, question, check, warning, dots-three. Phosphor
-  is MIT-licensed. Shown at 16, 32 or 48 pt only (whole multiples), never in between.
+  - They ship as SVG in `apps/mac/Sources/Orion/Resources/Workspace/` and load like the
+    provider marks (`NSImage(contentsOf:)` reads SVG), so they stay crisp at any size.
+- **Every other icon is Phosphor (bold weight), pixelated.** The design system already
+  carries Phosphor's shapes (`OrionIcon` / `PhosphorPaths`). It gains the bold weight, and
+  `PixelIcon` draws each icon onto a 16×16 grid at runtime, keeping only the squares
+  more than ~43% covered. `PixelIconView` shows them at 16, 32 or 48 pt only (whole
+  multiples), never in between. Phosphor is MIT-licensed.
 
 ### Pure logic in OrionAppCore (unit-tested)
 
 | Type | Job |
 |---|---|
 | `PaneLayout` | Given open tools in order (max 4), returns the frames: 1 full; 2 halves; 3 = first opened is the left column, the other two stacked; 4 = 2×2. Gap and corner radius come from tokens. |
-| `PaneShortcut` | `(key, focusedPane?, openTools) → .open(tool) / .flash(tool) / .ignore`. Ignores when a pane has focus, when ⌘ or ⌃ is held, or when the key isn't D/C/O/T. |
+| `PaneShortcut` | `(key, focusedPane?, openTools) → .open(tool) / .flash(tool) / .ignore`. Ignores when a pane has focus, when ⌘ or ⌃ is held, or when the key isn't D/C/O/T. An already-open tool flashes. |
 | `OptionTapDetector` | Event-driven state machine. Inputs are flagsChanged (option down or up, other modifiers), keyDown, mouseDown and timestamps. It emits `.tap` only for option down then up within 350 ms with nothing else between. Left and right ⌥ both count. |
 | `DropClassifier` | Item → `.file(URL)`, `.githubRepo(owner, repo, URL)`, `.webLink(URL)`, `.text(String)`. GitHub means `github.com/<owner>/<repo>[/…]`. |
 | `WalyState` | The nine states and their legal transitions, plus a timeout for each one (Done → Resting after 2 s, Didn't catch that → Resting after 3 s). |
@@ -271,7 +268,7 @@ System Settings. Everything else in the workspace still works.
 
 - **Unit (OrionAppCoreTests):** every type in the logic table above. Include ⌥ held for
   500 ms (no tap), ⌥E (no tap), left and right ⌥, shortcut ignored while a pane has
-  focus, flash when the tool is already open, a fifth pane refused, GitHub versus plain
+  focus, flash when the tool is already open, GitHub versus plain
   link versus file, and the bubble/pill split for question, needs_you and plain
   messages.
 - **By hand (in `docs/runbooks/orion-mac.md`):** first-run permission prompts; saying
