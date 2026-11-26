@@ -27,7 +27,7 @@ Spec: `docs/superpowers/specs/2026-11-26-waly-workspace-design.md`.
 - Icons: Phosphor **bold**, pixelated on a **16×16** grid, drawn only at 16, 32 or 48 pt.
 - Art: the user's SVGs in `assets/brand/workspace/` (`waly-wand`, `tool-docs`, `tool-canvas`, `tool-browser`, `tool-terminal`). The Orion logo is unchanged.
 - Flat rule: no drop or offset shadows. Depth comes from colour only. Gold accent is `OrionColor.summerYellow`.
-- Spacing and radius come from `OrionSpacing` / `OrionRadius` tokens, never raw numbers (except pixel-grid maths).
+- Spacing and radius come from `OrionSpacing` / `OrionRadius` tokens. Raw numbers are allowed only for pixel-grid maths and for the fixed component sizes this plan spells out (header 34 pt, dock art 46 pt, key 30 pt, dot grid 22 pt and the like). Don't invent new ones.
 - The old chat screen (`ProjectScreen`) stays reachable as **Classic view**. Don't delete it.
 - Tests: `cd apps/mac && swift test`; design system: `cd packages/orion-design-system && swift test`.
 
