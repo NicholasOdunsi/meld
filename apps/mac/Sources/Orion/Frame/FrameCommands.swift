@@ -20,6 +20,10 @@ struct FrameCommands: Commands {
             .disabled(!frame.isAvailable)
         }
         CommandGroup(after: .sidebar) {
+            Toggle("Classic View", isOn: Binding(get: { frame.isClassicProjectView },
+                                                 set: { frame.isClassicProjectView = $0 }))
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(frame.currentProject == nil)
             Button("Bigger Tiles") { inspiration.biggerTiles() }
                 .keyboardShortcut("+", modifiers: [.command])
                 .disabled(frame.destination != .inspiration)

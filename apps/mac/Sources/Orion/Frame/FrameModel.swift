@@ -139,6 +139,30 @@ final class FrameModel {
         isSidebarOpen.toggle()
     }
 
+    @ObservationIgnored private var workspaces: [String: WorkspaceModel] = [:]
+
+    /// Each project keeps its own open panes while the app runs.
+    func workspace(for projectID: String) -> WorkspaceModel {
+        if let existing = workspaces[projectID] { return existing }
+        let model = WorkspaceModel()
+        workspaces[projectID] = model
+        return model
+    }
+
+    private static let classicProjectsKey = "classicViewProjectIDs"
+    private(set) var classicProjectIDs: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(classicProjectIDs), forKey: Self.classicProjectsKey) }
+    }
+
+    /// The old chat screen, kept as a safety net while the workspace replaces it.
+    var isClassicProjectView: Bool {
+        get { currentProject.map { classicProjectIDs.contains($0.id) } ?? false }
+        set {
+            guard let id = currentProject?.id else { return }
+            if newValue { classicProjectIDs.insert(id) } else { classicProjectIDs.remove(id) }
+        }
+    }
+
     @ObservationIgnored weak var commander: (any FrameCommanding)?
     /// Which chat each project was last showing, so switching projects
     /// returns to it instead of always reopening Main.
@@ -146,6 +170,7 @@ final class FrameModel {
     @ObservationIgnored private var timeZoneObserver: (any NSObjectProtocol)?
 
     init() {
+        classicProjectIDs = Set(UserDefaults.standard.stringArray(forKey: Self.classicProjectsKey) ?? [])
         timeZoneObserver = NotificationCenter.default.addObserver(
             forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main
         ) { [weak self] _ in

@@ -55,7 +55,11 @@ struct OrionRootView: View {
             case .taste:
                 TasteScreen(model: taste, appModel: appModel, frame: frame, reconnect: reconnect)
             case .project:
-                ProjectScreen(frame: frame, webView: webView)
+                if frame.isClassicProjectView {
+                    ProjectScreen(frame: frame, webView: webView)
+                } else {
+                    WorkspaceScreen(frame: frame, webView: webView)
+                }
             default:
                 EmptyView()
             }
