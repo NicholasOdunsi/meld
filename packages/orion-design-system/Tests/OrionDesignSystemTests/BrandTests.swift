@@ -54,7 +54,7 @@ struct BrandTests {
     }
 
     @Test @MainActor func fontsRegisterAndFallbackIsSafe() {
-        #expect(FontRegistration.names.count == 3)
+        #expect(FontRegistration.names.count == 6)
         for name in FontRegistration.names.values {
             let font = CTFontCreateWithName(name as CFString, 16, nil)
             #expect(CTFontCopyPostScriptName(font) as String == name)
@@ -121,6 +121,12 @@ struct BrandTests {
             }
         }
     }
+
+    @MainActor @Test func selawikIsRegistered() {
+        _ = OrionFont.ui(size: 13)
+        #expect(FontRegistration.names["Selawik-Regular"] != nil)
+        #expect(FontRegistration.names["Selawik-Bold"] != nil)
+    }
 }
 
 struct ResourceBundleTests {
@@ -141,6 +147,6 @@ struct ResourceBundleTests {
 
     @Test func fontsStillRegisterInTests() async {
         let names = await FontRegistration.names
-        #expect(names.count == 3)
+        #expect(names.count == 6)
     }
 }

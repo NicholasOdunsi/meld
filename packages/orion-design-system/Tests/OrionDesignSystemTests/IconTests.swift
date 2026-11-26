@@ -7,7 +7,7 @@ struct IconTests {
     @Test func everyIconHasBothWeightsInsideTheGrid() {
         let grid = CGRect(x: -1, y: -1, width: 258, height: 258)
         for icon in OrionIcon.allCases {
-            for weight in [OrionIcon.Weight.regular, .fill] {
+            for weight in [OrionIcon.Weight.regular, .fill, .bold] {
                 let bounds = icon.path(weight).boundingRect
                 #expect(!bounds.isEmpty, "\(icon) \(weight) is empty")
                 #expect(grid.contains(bounds), "\(icon) \(weight) spills outside the grid: \(bounds)")
