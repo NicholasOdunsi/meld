@@ -1,8 +1,9 @@
 # Waly workspace: talk, point and drop instead of chat (design)
 
 Date: 2026-11-26 · Status: draft for approval · Mac app only (the web app stays as it is)
-Mockups: `.context/artifacts/waly-workspace` (first flow) and `.context/artifacts/waly-states`
-(empty state, panes, Waly's states, text styles).
+Mockups: `.context/artifacts/waly-workspace` (first flow), `.context/artifacts/waly-states`
+(empty state, panes, Waly's states, text styles) and `.context/artifacts/waly-brand` (the same,
+with your icons, Segoe UI/Selawik and the pixel Phosphor icons).
 
 ## Read this part first (plain language)
 
@@ -116,10 +117,35 @@ System Settings. Everything else in the workspace still works.
 - `ProjectScreen` stays as the "Classic view". The detail column shows
   `WorkspaceScreen` for a project unless `FrameModel.classicProjectView` is true
   (per project, saved in `UserDefaults`).
-- The brand still applies: `packages/orion-design-system` tokens, the flat rule (no
-  offset shadows, depth from colour only), the pixel art and the Silkscreen label font
-  as in the mockups. Pixel art (wand, four tool icons, cursor) ships as PDF or PNG
-  assets drawn on an integer grid, at 1×, 2× and 3×.
+- The brand still applies: `packages/orion-design-system` tokens and the flat rule (no
+  offset shadows, depth from colour only). See **Look and feel** below for the font,
+  icons and art.
+
+### Look and feel (font, icons, art)
+
+- **Font: Segoe UI**, with **Selawik** as the font Orion actually ships. Segoe UI is
+  Microsoft's and its licence doesn't allow bundling it in an app. Selawik is
+  Microsoft's own open-source (SIL OFL) stand-in, drawn to match Segoe UI's shapes and
+  widths. Bundle Selawik Regular, Semibold and Bold (`selawk`, `selawksb`, `selawkb`
+  from the [1.01 release](https://github.com/microsoft/Selawik/releases/tag/1.01)), and
+  ask for `Segoe UI` first, so Macs that have Segoe installed show it. The terminal
+  keeps a monospace font. The pixel Silkscreen labels from the first mockups are
+  dropped; small labels are Segoe/Selawik Bold in capitals.
+- **Your art** lives in `assets/brand/workspace/`:
+  - `waly-wand.svg`: Waly, everywhere. Mirrored, it's the cursor, with the hot spot at
+    the star.
+  - `tool-docs.svg`, `tool-canvas.svg`, `tool-terminal.svg`: the toolbox and the
+    pane headers.
+  - **Browser has no icon yet.** The mockup uses a placeholder pixel globe.
+  - Convert them to PDF vector assets in the app's asset catalogue, with "Preserve
+    Vector Data" off and nearest-neighbour scaling, so the pixels stay crisp.
+- **Every other icon is Phosphor (bold weight), pixelated.** `scripts/pixelate-phosphor.mjs`
+  draws each Phosphor icon onto a 16×16 grid and keeps only the lit squares. It's run
+  once per icon, and the result is checked in as PDF assets, so no rendering happens at
+  runtime. Icons used so far: house, plus, x, file-arrow-up, microphone, globe,
+  magnifying-glass, arrow-clockwise, caret-left/right, gear, link, github-logo, lock,
+  arrow-up, speaker-high/slash, sparkle, question, check, warning, dots-three. Phosphor
+  is MIT-licensed. Shown at 16, 32 or 48 pt only (whole multiples), never in between.
 
 ### Pure logic in OrionAppCore (unit-tested)
 
