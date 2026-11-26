@@ -21,9 +21,9 @@ struct WorkspaceProjectHeader: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: OrionSpacing.xxs) {
             navigationButton(.house, title: "Home") { frame.open(.home) }
-            HStack(spacing: OrionSpacing.xs) {
+            HStack(spacing: OrionSpacing.sm) {
                 ProjectMark(project: project, revision: frame.logoRevision)
                 Text(project.displayName)
                     .font(OrionFont.ui(size: 13, weight: .semibold))
@@ -36,18 +36,19 @@ struct WorkspaceProjectHeader: View {
                 }
                 .buttonStyle(.plain)
                 .focused($closeFocused)
-                .opacity(tabHovered || closeFocused ? 1 : 0)
+                .opacity(tabHovered || closeFocused ? 1 : 0.55)
                 .help("Close project tab")
                 .accessibilityLabel("Close project tab")
             }
-            .padding(.horizontal, OrionSpacing.xs)
+            .padding(.leading, OrionSpacing.sm)
+            .padding(.trailing, OrionSpacing.xs)
             .frame(height: OrionSpacing.xl)
             .background(WorkspaceChrome.surface(in: scheme, tint: 0.14))
             .onHover { tabHovered = $0 }
             navigationButton(.plus, title: "New Project") { frame.isCreatingProject = true }
             Spacer(minLength: 0)
         }
-        .padding(.leading, isFullScreen ? 0 : OrionSpacing.xxl + OrionSpacing.xl)
+        .padding(.leading, isFullScreen ? OrionSpacing.xs : OrionSpacing.xxl + OrionSpacing.xl + OrionSpacing.xxs)
         .frame(height: OrionSpacing.xl)
         .background(WorkspaceChrome.surface(in: scheme, tint: 0.23))
     }

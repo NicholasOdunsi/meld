@@ -63,7 +63,7 @@ struct DocsPane: View {
         }
         .font(OrionFont.ui(size: 12))
         .padding(OrionSpacing.xs)
-        .padding(.trailing, OrionSpacing.xl)
+        .padding(.trailing, OrionSpacing.xxl)
     }
 
     private var pad: some View {

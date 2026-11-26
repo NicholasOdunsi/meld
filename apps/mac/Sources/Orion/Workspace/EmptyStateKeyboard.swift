@@ -105,14 +105,28 @@ private struct Keycap: View {
         let ink = OrionColorRole.textPrimary.resolve(in: scheme)
         let surface = WorkspaceChrome.surface(in: scheme, tint: hovered ? 0.24 : 0.17)
         let shape = RoundedRectangle(cornerRadius: OrionRadius.small)
-        Text(label)
-            .font(OrionFont.ui(size: primary ? 15 : 11, weight: .semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.55)
+        KeyboardGlyph(label: label)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(primary ? OrionColorRole.canvas.resolve(in: scheme) : ink.opacity(hovered ? 1 : 0.72))
-            .background(primary ? ink.opacity(isActive ? 0.78 : 1) : surface, in: shape)
-            .overlay(shape.strokeBorder(ink.opacity(0.10)))
+            .foregroundStyle(primary ? OrionColor.black.color : ink.opacity(hovered ? 1 : 0.72))
+            .background {
+                if primary {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                OrionColor.gray.color.mix(with: OrionColor.offWhite.color, by: hovered ? 0.75 : 0.61),
+                                OrionColor.gray.color.mix(with: OrionColor.offWhite.color, by: isActive ? 0.24 : 0.42),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(shape.strokeBorder(OrionColor.offWhite.color.opacity(0.42)))
+                    .shadow(color: OrionColor.offWhite.color.opacity(hovered ? 0.24 : 0.11), radius: OrionSpacing.xxs)
+                } else {
+                    shape.fill(surface)
+                        .overlay(shape.strokeBorder(ink.opacity(0.10)))
+                }
+            }
             .shadow(color: OrionColor.black.color.opacity(0.25), radius: 1, y: 1)
             .contentShape(shape)
             .onHover { hovered = $0 }

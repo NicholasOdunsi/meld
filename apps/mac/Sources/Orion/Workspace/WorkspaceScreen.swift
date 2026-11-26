@@ -66,12 +66,10 @@ struct WorkspaceScreen: View {
             }
             if let toolDrag, let art = WorkspaceArt.image(WorkspaceArt.tool(toolDrag.tool)) {
                 Image(nsImage: art)
-                    .renderingMode(toolDrag.tool == .docs ? .template : .original)
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
                     .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
-                    .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
                     .position(toolDrag.location)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
