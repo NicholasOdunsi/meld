@@ -82,7 +82,9 @@ struct WorkspaceScreen: View {
         case .docs:
             DocsPane(projectID: frame.currentProject?.id ?? "",
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }))
-        case .canvas, .browser, .terminal:
+        case .browser:
+            BrowserPane(url: Binding(get: { model.browserURL }, set: { model.browserURL = $0 }))
+        case .canvas, .terminal:
             Text(tool.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
