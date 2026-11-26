@@ -18,19 +18,21 @@ struct PaneChrome<Content: View>: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
-                Button(action: close) { PixelIconView(.x) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                    .padding(OrionSpacing.xs)
-                        .background(OrionColorRole.surface.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
-                        .padding(OrionSpacing.xxs)
-                        .help("Close \(tool.title)")
-                        .accessibilityLabel("Close \(tool.title)")
+                Button(action: close) {
+                    PixelIconView(.x)
+                        .padding(OrionSpacing.xs)
+                        .contentShape(.rect)
                 }
-            .background(OrionColorRole.surface.resolve(in: scheme))
-            .clipShape(RoundedRectangle(cornerRadius: OrionRadius.large))
+                .buttonStyle(.plain)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                .padding(OrionSpacing.xxs)
+                .help("Close \(tool.title)")
+                .accessibilityLabel("Close \(tool.title)")
+            }
+            .background(WorkspaceChrome.surface(in: scheme))
+            .clipShape(.rect(cornerRadius: WorkspaceChrome.cornerRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: OrionRadius.large)
+                RoundedRectangle(cornerRadius: WorkspaceChrome.cornerRadius)
                     .stroke(gold.opacity(max(isFocused ? 0.7 : 0, pulse)), lineWidth: 2)
                     .animation(.easeOut(duration: OrionMotion.standard), value: isFocused)
                     .allowsHitTesting(false)

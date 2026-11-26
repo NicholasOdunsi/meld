@@ -13,6 +13,9 @@ struct WorkspaceScreen: View {
     @FocusState private var rootFocused: Bool
     @State private var tourTool: WorkspaceTool?
     @State private var isDropTargeted = false
+    @State private var toolDrag: WorkspaceToolDrag?
+    @State private var paneBounds: CGRect = .zero
+    @State private var paletteBounds: CGRect = .zero
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -36,27 +39,42 @@ struct WorkspaceScreen: View {
             DottedBackground()
                 .contentShape(.rect)
                 .onTapGesture { model.clearFocus(); rootFocused = true }
-            VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-                projectNavigation(project)
-                paneArea(model, projectID: projectID)
-            }
-            .padding(.horizontal, OrionSpacing.md)
-            .padding(.bottom, OrionSpacing.md)
+            paneArea(model, projectID: projectID)
+                .padding(OrionSpacing.md)
             WalyLayer(message: model.waly)
                 .padding(.trailing, OrionSpacing.lg)
                 .padding(.bottom, OrionSpacing.xxl * 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .allowsHitTesting(false)
-            WorkspaceToolPalette(open: model.panes.tools, highlighted: model.panes.tools.isEmpty ? tourTool : model.focused) {
-                model.clearFocus()
-                rootFocused = true
-                model.request($0)
-            }
+            WorkspaceToolPalette(
+                open: model.panes.tools,
+                highlighted: model.panes.tools.isEmpty ? tourTool : model.focused,
+                choose: { openTool($0, in: model) },
+                moveDrag: { toolDrag = $0 },
+                endDrag: { tool, location in
+                    toolDrag = nil
+                    if canDropTool(at: location) { openTool(tool, in: model) }
+                }
+            )
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(WorkspaceToolDrag.coordinateSpace))
+            } action: { paletteBounds = $0 }
             .padding(.bottom, WorkspaceToolPalette.bottomInset)
-            if isDropTargeted {
+            if isDropTargeted || toolDrag.map({ canDropTool(at: $0.location) }) == true {
                 dropHighlight
             }
+            if let toolDrag, let art = WorkspaceArt.image(WorkspaceArt.tool(toolDrag.tool)) {
+                Image(nsImage: art)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+                    .position(toolDrag.location)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
+        .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .font(OrionFont.ui(size: 13))
         .focusable()
         .focused($rootFocused)
@@ -69,6 +87,7 @@ struct WorkspaceScreen: View {
             _ = accept(providers, into: model)
         }
         .onChange(of: projectID, initial: true) { _, _ in
+            toolDrag = nil
             model.clearFocus()
             rootFocused = true
         }
@@ -91,31 +110,14 @@ struct WorkspaceScreen: View {
         }
     }
 
-    private func projectNavigation(_ project: FrameProject) -> some View {
-        HStack(spacing: OrionSpacing.xs) {
-            navigationButton(.house, title: "Home") { frame.open(.home) }
-            HStack(spacing: OrionSpacing.xs) {
-                ProjectMark(project: project, revision: frame.logoRevision)
-                Text(project.displayName)
-                    .font(OrionFont.ui(size: 13, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .padding(OrionSpacing.xs)
-            .background(OrionColorRole.surface.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
-            navigationButton(.plus, title: "New Project") { frame.isCreatingProject = true }
-        }
-        .padding(.vertical, OrionSpacing.xs)
+    private func canDropTool(at location: CGPoint) -> Bool {
+        paneBounds.contains(location) && !paletteBounds.contains(location)
     }
 
-    private func navigationButton(_ icon: OrionIcon, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            PixelIconView(icon)
-                .padding(OrionSpacing.xs)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
+    private func openTool(_ tool: WorkspaceTool, in model: WorkspaceModel) {
+        model.clearFocus()
+        rootFocused = true
+        model.request(tool)
     }
 
     private func paneArea(_ model: WorkspaceModel, projectID: String) -> some View {
@@ -153,6 +155,9 @@ struct WorkspaceScreen: View {
             }
             .animation(.snappy(duration: OrionMotion.standard), value: model.panes.tools)
         }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(WorkspaceToolDrag.coordinateSpace))
+        } action: { paneBounds = $0 }
     }
 
     private static let inputTypes: [UTType] = [.fileURL, .url, .plainText]

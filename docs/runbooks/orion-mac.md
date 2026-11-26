@@ -109,9 +109,9 @@ on this Mac:
 
 Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project.
 
-- Open a project and check that the workspace fills the window with the sidebar hidden. Home should return to Overview and restore the sidebar preference. The plus button should open New Project.
+- Open a project and check that the workspace fills the window with the sidebar hidden. Home should return to Overview and restore the sidebar preference. The plus button should open New Project. Check that the project tab sits on the traffic-light row and shows a close button on hover. Closing the tab should return to Overview.
 - Check that the dotted workspace shows the animated keyboard and all four tools in a floating palette. Watch the caption and highlighted key cycle through ⌥, D, C, O and T. With Reduce Motion on, the tour holds on ⌥.
-- Open Docs, Canvas, Browser and Terminal with D, C, O and T. Check the full pane, side-by-side, three-pane and 2×2 layouts. Close a pane and check that the others reflow. Press the letter for an open tool from the workspace background and check that its pane flashes.
+- Open Docs, Canvas, Browser and Terminal with D, C, O and T. Drag a tool from the palette onto the workspace and check that its pane opens. Check the full pane, side-by-side, three-pane and 2×2 layouts. Close a pane and check that the others reflow. Press the letter for an open tool from the workspace background and check that its pane flashes.
 - Click into a pane and check that it receives the keyboard and gains an outline. Click the workspace background or press Escape to release pane focus. Use ⇧⌘K to switch to Classic view and back.
 - Type a title and body in Docs, switch projects and return. The draft should survive. Import a PDF, check the Quick Look preview, then return with “Your doc.” Type `cot` in the editor and check that it opens no tools.
 - In Browser, submit `apple.com` and check that the page loads and the HTTPS lock appears. Search for `pixel art` and check that DuckDuckGo opens. Typing in the address field should open no tools.

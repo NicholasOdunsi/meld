@@ -4,50 +4,73 @@ import SwiftUI
 
 /// The floating workspace palette. Each button invokes a tool in the current project.
 struct WorkspaceToolPalette: View {
-    private static let artworkSize = OrionSpacing.lg
+    private static let artworkSize = OrionSpacing.xl
     static let bottomInset = OrionSpacing.lg
-    static let clearance = artworkSize + 2 * OrionSpacing.xxs + bottomInset
+    static let clearance = artworkSize + 2 * OrionSpacing.xs + bottomInset
 
     let open: [WorkspaceTool]
     let highlighted: WorkspaceTool?
     let choose: (WorkspaceTool) -> Void
+    let moveDrag: (WorkspaceToolDrag?) -> Void
+    let endDrag: (WorkspaceTool, CGPoint) -> Void
     @Environment(\.colorScheme) private var scheme
+    @GestureState private var isDragging = false
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xxs) {
+        HStack(spacing: OrionSpacing.xs) {
             ForEach(WorkspaceTool.allCases, id: \.self) { tool in
                 let isOpen = open.contains(tool)
-                let isHighlighted = highlighted == tool
                 let shortcut = String(tool.key).uppercased()
                 Button { choose(tool) } label: {
-                    let artwork: WorkspaceArt = tool == .docs && (isOpen || isHighlighted)
-                        ? .docsSelected : WorkspaceArt.tool(tool)
-                    if let art = WorkspaceArt.image(artwork) {
-                        Image(nsImage: art)
-                            .resizable()
-                            .interpolation(.none)
-                            .scaledToFit()
-                            .frame(width: Self.artworkSize, height: Self.artworkSize)
-                            .padding(.horizontal, OrionSpacing.xxs)
-                            .padding(.vertical, OrionSpacing.xxs)
-                            .background {
-                                if tool != .docs && (isOpen || isHighlighted) {
-                                    RoundedRectangle(cornerRadius: OrionRadius.small)
-                                        .fill(OrionColorRole.surface.resolve(in: scheme))
-                                }
+                    icon(tool)
+                        .padding(OrionSpacing.xxs)
+                        .background {
+                            if isOpen || highlighted == tool {
+                                RoundedRectangle(cornerRadius: OrionRadius.small)
+                                    .fill(WorkspaceChrome.surface(in: scheme, tint: 0.23))
                             }
-                            .contentShape(.rect)
-                    }
+                        }
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .help("\(tool.title) (\(shortcut))")
                 .accessibilityLabel(tool.title)
                 .accessibilityAddTraits(isOpen ? .isSelected : [])
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: OrionSpacing.xxs, coordinateSpace: .named(WorkspaceToolDrag.coordinateSpace))
+                        .updating($isDragging) { _, dragging, _ in dragging = true }
+                        .onChanged { moveDrag(WorkspaceToolDrag(tool: tool, location: $0.location)) }
+                        .onEnded { endDrag(tool, $0.location) }
+                )
             }
         }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging { moveDrag(nil) }
+        }
+        .padding(.vertical, OrionSpacing.xxs)
         .padding(.horizontal, OrionSpacing.xs)
-        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.large))
+        .background(WorkspaceChrome.surface(in: scheme, tint: 0.13),
+                    in: .rect(cornerRadius: WorkspaceChrome.cornerRadius))
+        .shadow(color: OrionColor.black.color.opacity(0.45), radius: OrionSpacing.sm, y: OrionSpacing.xxs)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace tools")
     }
+
+    private func icon(_ tool: WorkspaceTool) -> some View {
+        Group {
+            if let art = WorkspaceArt.image(WorkspaceArt.tool(tool)) {
+                Image(nsImage: art)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+            }
+        }
+        .frame(width: Self.artworkSize, height: Self.artworkSize)
+    }
+}
+
+struct WorkspaceToolDrag {
+    static let coordinateSpace = "workspaceToolDrag"
+    let tool: WorkspaceTool
+    let location: CGPoint
 }

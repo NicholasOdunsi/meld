@@ -14,8 +14,8 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
 **What you'll do:**
 
 1. **Open a project and see the empty workspace.** The project fills the Orion window
-   with the sidebar hidden. Home, the project name and New Project sit at the top
-   left. In the middle, a drawing of a Mac keyboard slowly cycles through the keys that matter, with one line above it
+   with the sidebar hidden. Home, the selected project tab and New Project sit
+   beside the traffic lights. Hover the project tab to reveal its close button. In the middle, a drawing of a Mac keyboard slowly cycles through the keys that matter, with one line above it
    explaining each:
    ⌥ = summon Waly · D = Docs · C = Canvas · O = Browser · T = Terminal.
    Under it: *"or drop a file, a link or a GitHub repo anywhere."*
@@ -136,7 +136,7 @@ System Settings. Everything else in the workspace still works.
   - `waly-wand.svg`: Waly, everywhere. Mirrored, it's the cursor, with the hot spot at
     the star.
   - `tool-docs.svg`, `tool-canvas.svg`, `tool-browser.svg`, `tool-terminal.svg`: the
-    floating tool palette. `tool-docs-selected.svg` adds the gold fill to the Docs art.
+    floating tool palette. The Docs artwork uses its gold fill by default.
   - The **Orion logo stays as it is**. The wand is Waly only.
   - They ship as SVG in `apps/mac/Sources/Orion/Resources/Workspace/` and load like the
     provider marks (`NSImage(contentsOf:)` reads SVG), so they stay crisp at any size.
@@ -162,9 +162,10 @@ System Settings. Everything else in the workspace still works.
 
 - The dotted workspace holds project navigation and the panes laid out by
   `PaneLayout`, or `EmptyStateKeyboard` when there are none. The four tools sit in
-  `WorkspaceToolPalette`, floating above the bottom edge. Tooltips show shortcuts,
-  and the artwork or its background indicates which tools are open. A small close
-  control sits on each tool surface. The drop highlight, `WalyLayer`, and the
+  `WorkspaceToolPalette`, floating above the bottom edge. Tooltips show shortcuts
+  and the button background indicates which tools are open. Click a tool or drag it
+  from the palette onto the workspace to open its pane. A small close control
+  sits on each opaque tool surface. The drop highlight, `WalyLayer`, and the
   planned `CircleOverlay` layer above the workspace.
 - **Pane focus.** `@FocusState` per pane. The workspace root is focusable, and when it
   has focus, `onKeyPress` routes D/C/O/T through `PaneShortcut`. Clicking empty space or

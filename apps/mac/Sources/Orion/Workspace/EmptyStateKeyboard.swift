@@ -59,10 +59,16 @@ struct EmptyStateKeyboard: View {
                 }
             }
         }
-        .padding(OrionSpacing.xs + 2)
+        .padding(OrionSpacing.sm)
         // Keys flex (minWidth 0), so in a narrow window the whole board scales down instead of clipping.
         .frame(maxWidth: 560)
-        .overlay(RoundedRectangle(cornerRadius: OrionRadius.medium + 4).stroke(OrionColorRole.borderStrong.resolve(in: scheme), lineWidth: 2))
+        .background(WorkspaceChrome.surface(in: scheme, tint: 0.14),
+                    in: .rect(cornerRadius: WorkspaceChrome.cornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkspaceChrome.cornerRadius)
+                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
+                .allowsHitTesting(false)
+        }
     }
 
     /// Only the left ⌥ lights for "option" (row 4, index 2).
@@ -78,7 +84,7 @@ struct EmptyStateKeyboard: View {
             .frame(maxWidth: .infinity)
             .frame(height: 30)
             .foregroundStyle(lit ? OrionColor.black.color : OrionColorRole.textSecondary.resolve(in: scheme))
-            .background(lit ? OrionColor.summerYellow.color : OrionColorRole.surface.resolve(in: scheme),
+            .background(lit ? OrionColor.summerYellow.color : WorkspaceChrome.surface(in: scheme, tint: 0.23),
                         in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(OrionColorRole.border.resolve(in: scheme)))
             .offset(y: lit ? 1 : 0)

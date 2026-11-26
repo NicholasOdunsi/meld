@@ -40,11 +40,18 @@ struct BottomAnchoredScroll<Content: View>: View {
 
 /// SwiftUI's ScrollView uses an NSScrollView on macOS. Keep its native overlay
 /// scroller and interaction, but request AppKit's compact thumb size.
-private struct CompactScrollerProbe: NSViewRepresentable {
+struct CompactScrollerProbe: NSViewRepresentable {
+    var hidesWhenContentFits = false
+
     func makeNSView(context: Context) -> ProbeView { ProbeView() }
-    func updateNSView(_ nsView: ProbeView, context: Context) { nsView.apply() }
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.hidesWhenContentFits = hidesWhenContentFits
+        nsView.apply()
+    }
 
     final class ProbeView: NSView {
+        var hidesWhenContentFits = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in self?.apply() }
@@ -53,6 +60,7 @@ private struct CompactScrollerProbe: NSViewRepresentable {
         func apply() {
             guard let scrollView = enclosingScrollView else { return }
             scrollView.scrollerStyle = .overlay
+            if hidesWhenContentFits { scrollView.autohidesScrollers = true }
             scrollView.verticalScroller?.controlSize = .small
             scrollView.horizontalScroller?.controlSize = .small
         }

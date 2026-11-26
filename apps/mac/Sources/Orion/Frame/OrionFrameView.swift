@@ -75,6 +75,12 @@ struct OrionFrameView<Content: View>: View {
             .ignoresSafeArea()
             .animation(.snappy(duration: 0.2), value: detailWidth)
         }
+        .overlay(alignment: .top) {
+            if frame.showsWorkspace, let project = frame.currentProject {
+                WorkspaceProjectHeader(frame: frame, project: project, isFullScreen: isFullScreen)
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { windowWidth = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in isFullScreen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in isFullScreen = false }
