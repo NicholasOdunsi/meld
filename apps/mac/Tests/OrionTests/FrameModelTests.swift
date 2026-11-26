@@ -128,6 +128,19 @@ struct FrameModelTests {
         #expect(model.isSidebarOpen)
     }
 
+    @Test func workspaceFillsWindowWithoutChangingTheSidebarPreference() {
+        let model = FrameModel()
+        model.update(snapshot("/rooms/main"))
+        #expect(model.showsWorkspace)
+        #expect(!model.showsSidebar)
+        model.toggleSidebar()
+        #expect(model.isSidebarOpen)
+
+        model.open(.home)
+        #expect(!model.showsWorkspace)
+        #expect(model.showsSidebar)
+    }
+
     @Test func workspaceCanvasRoutesOnlyTheSelectedProjectWithoutChangingClassicPanels() async {
         let model = FrameModel()
         let commander = FakeFrameCommander()

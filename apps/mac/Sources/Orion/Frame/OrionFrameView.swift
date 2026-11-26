@@ -18,7 +18,7 @@ struct OrionFrameView<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if frame.isAvailable && frame.isSidebarOpen {
+            if frame.showsSidebar {
                 sidebar
                     .frame(width: FrameMetrics.sidebarWidth)
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -31,7 +31,7 @@ struct OrionFrameView<Content: View>: View {
             detail
                 .onGeometryChange(for: Double.self) { $0.size.width } action: { detailWidth = $0 }
         }
-        .animation(.snappy(duration: 0.2), value: frame.isSidebarOpen)
+        .animation(.snappy(duration: 0.2), value: frame.showsSidebar)
         .animation(.snappy(duration: 0.2), value: frame.isAvailable)
         // Whole window sits on glass; the web page paints transparent so this shows through.
         .background {
@@ -46,7 +46,7 @@ struct OrionFrameView<Content: View>: View {
                     // the traffic lights and the toggle, not to our sidebar,
                     // so a fixed offset there drifted into the sidebar. Here
                     // they start from the detail column's real left edge.
-                    if !frame.isClassicProjectView || !frame.isCanvasExpanded {
+                    if frame.isClassicProjectView && !frame.isCanvasExpanded {
                         projectHeader(project)
                             .frame(height: FrameMetrics.toolbarHeight)
                             .offset(x: markStart(windowWidth: geometry.size.width))
@@ -87,7 +87,7 @@ struct OrionFrameView<Content: View>: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar(removing: frame.isAvailable ? .title : nil)
         .toolbar {
-            if frame.isAvailable {
+            if frame.isAvailable && !frame.showsWorkspace {
                 ToolbarItem(placement: .navigation) {
                     SquareIconButton(
                         frame.isSidebarOpen ? "Hide Sidebar" : "Show Sidebar",
@@ -262,7 +262,7 @@ struct OrionFrameView<Content: View>: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
-                if frame.currentProject != nil {
+                if frame.isClassicProjectView {
                     Rectangle()
                         .fill(.primary.opacity(FrameMetrics.columnDividerOpacity))
                         .frame(height: FrameMetrics.columnDividerWidth)

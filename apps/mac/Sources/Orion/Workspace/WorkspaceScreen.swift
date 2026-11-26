@@ -16,13 +16,14 @@ struct WorkspaceScreen: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let projectID = frame.currentProject?.id {
-            content(frame.workspace(for: projectID), projectID: projectID)
+        if let project = frame.currentProject {
+            content(frame.workspace(for: project.id), project: project)
         }
     }
 
-    private func content(_ model: WorkspaceModel, projectID: String) -> some View {
-        ZStack(alignment: .bottom) {
+    private func content(_ model: WorkspaceModel, project: FrameProject) -> some View {
+        let projectID = project.id
+        return ZStack(alignment: .bottom) {
             // Keeps the app's one web view mounted: its frame bridge feeds the sidebar.
             if !model.panes.tools.contains(.canvas) {
                 WebViewHost(webView: webView)
@@ -35,52 +36,26 @@ struct WorkspaceScreen: View {
             DottedBackground()
                 .contentShape(.rect)
                 .onTapGesture { model.clearFocus(); rootFocused = true }
-            GeometryReader { geometry in
-                let rects = PaneLayout.frames(count: model.panes.tools.count, in: geometry.size, gap: OrionSpacing.xs)
-                ZStack(alignment: .topLeading) {
-                    if model.panes.tools.isEmpty {
-                        EmptyStateKeyboard { tourTool = $0.tool }
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    }
-                    ForEach(Array(model.panes.tools.enumerated()), id: \.element) { index, tool in
-                        let rect = rects[index]
-                        PaneChrome(tool: tool, isFocused: model.focused == tool, isFlashing: model.flashing == tool,
-                                   close: {
-                                       let wasFocused = model.focused == tool
-                                       model.close(tool)
-                                       if wasFocused { rootFocused = true }
-                                   }) {
-                            paneContent(tool, model: model, projectID: projectID)
-                                .id(projectID)
-                        }
-                        .frame(width: rect.width, height: rect.height)
-                        .background {
-                            PanePointerObserver {
-                                if !frame.isShowingDialog, model.panes.tools.contains(tool) {
-                                    model.focused = tool
-                                }
-                            }
-                            .allowsHitTesting(false)
-                        }
-                        .offset(x: rect.minX, y: rect.minY)
-                        .transition(tool == .canvas ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
-                    }
-                }
-                .animation(.snappy(duration: OrionMotion.standard), value: model.panes.tools)
+            VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+                projectNavigation(project)
+                paneArea(model, projectID: projectID)
             }
-            .padding(OrionSpacing.md)
+            .padding(.horizontal, OrionSpacing.md)
+            .padding(.bottom, OrionSpacing.md)
             WalyLayer(message: model.waly)
                 .padding(.trailing, OrionSpacing.lg)
-                .padding(.bottom, OrionSpacing.md)
+                .padding(.bottom, OrionSpacing.xxl * 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .allowsHitTesting(false)
+            WorkspaceToolPalette(open: model.panes.tools, highlighted: model.panes.tools.isEmpty ? tourTool : model.focused) {
+                model.clearFocus()
+                rootFocused = true
+                model.request($0)
+            }
+            .padding(.bottom, WorkspaceToolPalette.bottomInset)
             if isDropTargeted {
                 dropHighlight
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ToolDock(open: model.panes.tools, highlighted: model.panes.tools.isEmpty ? tourTool : nil) { model.request($0) }
-                .padding(.bottom, OrionSpacing.md)
         }
         .font(OrionFont.ui(size: 13))
         .focusable()
@@ -113,6 +88,70 @@ struct WorkspaceScreen: View {
             else { return .ignored }
             model.request(tool)
             return .handled
+        }
+    }
+
+    private func projectNavigation(_ project: FrameProject) -> some View {
+        HStack(spacing: OrionSpacing.xs) {
+            navigationButton(.house, title: "Home") { frame.open(.home) }
+            HStack(spacing: OrionSpacing.xs) {
+                ProjectMark(project: project, revision: frame.logoRevision)
+                Text(project.displayName)
+                    .font(OrionFont.ui(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .padding(OrionSpacing.xs)
+            .background(OrionColorRole.surface.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
+            navigationButton(.plus, title: "New Project") { frame.isCreatingProject = true }
+        }
+        .padding(.vertical, OrionSpacing.xs)
+    }
+
+    private func navigationButton(_ icon: OrionIcon, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            PixelIconView(icon)
+                .padding(OrionSpacing.xs)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private func paneArea(_ model: WorkspaceModel, projectID: String) -> some View {
+        GeometryReader { geometry in
+            let rects = PaneLayout.frames(count: model.panes.tools.count, in: geometry.size, gap: OrionSpacing.xs)
+            ZStack(alignment: .topLeading) {
+                if model.panes.tools.isEmpty {
+                    EmptyStateKeyboard { tourTool = $0.tool }
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+                ForEach(Array(model.panes.tools.enumerated()), id: \.element) { index, tool in
+                    let rect = rects[index]
+                    PaneChrome(tool: tool, isFocused: model.focused == tool, isFlashing: model.flashing == tool,
+                               close: {
+                                   let wasFocused = model.focused == tool
+                                   model.close(tool)
+                                   if wasFocused { rootFocused = true }
+                               }) {
+                        paneContent(tool, model: model, projectID: projectID)
+                            .id(projectID)
+                            .padding(.bottom, abs(rect.maxY - geometry.size.height) < 1 ? WorkspaceToolPalette.clearance : 0)
+                    }
+                    .frame(width: rect.width, height: rect.height)
+                    .background {
+                        PanePointerObserver {
+                            if !frame.isShowingDialog, model.panes.tools.contains(tool) {
+                                model.focused = tool
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    .offset(x: rect.minX, y: rect.minY)
+                    .transition(tool == .canvas ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .animation(.snappy(duration: OrionMotion.standard), value: model.panes.tools)
         }
     }
 

@@ -143,9 +143,12 @@ final class FrameModel {
     /// lights, View ▸ Hide Sidebar, ⌃⌘S).
     var isSidebarOpen = true
 
+    var showsWorkspace: Bool { currentProject != nil && !isClassicProjectView }
+    var showsSidebar: Bool { isAvailable && isSidebarOpen && !showsWorkspace }
+
     /// Hide or show the sidebar. Used by the toolbar button and ⌃⌘S.
     func toggleSidebar() {
-        guard isAvailable else { return }
+        guard isAvailable, !showsWorkspace else { return }
         isSidebarOpen.toggle()
     }
 

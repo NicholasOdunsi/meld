@@ -17,7 +17,7 @@ struct FrameCommands: Commands {
                 frame.toggleSidebar()
             }
             .keyboardShortcut("s", modifiers: [.control, .command])
-            .disabled(!frame.isAvailable)
+            .disabled(!frame.isAvailable || frame.showsWorkspace)
         }
         CommandGroup(after: .sidebar) {
             Toggle("Classic View", isOn: Binding(get: { frame.isClassicProjectView },

@@ -6,6 +6,8 @@ import OrionAppCore
 enum WorkspaceArt: String {
     case wand = "waly-wand", docs = "tool-docs", canvas = "tool-canvas", browser = "tool-browser", terminal = "tool-terminal"
 
+    case docsSelected = "tool-docs-selected"
+
     static func tool(_ tool: WorkspaceTool) -> WorkspaceArt {
         switch tool {
         case .docs: .docs
