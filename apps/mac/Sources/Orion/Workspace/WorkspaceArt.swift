@@ -20,10 +20,14 @@ enum WorkspaceArt: String {
     @MainActor
     static func image(_ art: WorkspaceArt) -> NSImage? {
         if let cached = cache[art] { return cached }
-        let roots = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
-        // Bundle.module is last so the packaged app never reaches its fatalError path;
-        // it is what finds the resources under `swift test`.
-        let bundles = roots.compactMap { Bundle(url: $0.appendingPathComponent("OrionMac_Orion.bundle")) } + [Bundle.module]
+        // Same lookup as ProviderMark: SwiftPM puts the resource bundle next to the
+        // executable in a dev build and in Contents/Resources in the packaged app.
+        // Bundle.module is never used (its accessor fatalErrors when the bundle isn't
+        // where it expects). The test host (xctest) is found through the bundles that
+        // are loaded: the resource bundle is copied into the .xctest bundle's Resources.
+        var roots = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
+        roots += (Bundle.allBundles + [Bundle(for: BundleToken.self)]).flatMap { [$0.resourceURL, $0.bundleURL.deletingLastPathComponent()].compactMap { $0 } }
+        let bundles = roots.compactMap { Bundle(url: $0.appendingPathComponent("OrionMac_Orion.bundle")) }
         for bundle in bundles {
             guard let url = bundle.url(forResource: art.rawValue, withExtension: "svg", subdirectory: "Workspace"),
                   let image = NSImage(contentsOf: url) else { continue }
@@ -33,3 +37,5 @@ enum WorkspaceArt: String {
         return nil
     }
 }
+
+private final class BundleToken {}

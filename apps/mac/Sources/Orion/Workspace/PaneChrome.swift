@@ -11,6 +11,7 @@ struct PaneChrome<Content: View>: View {
     let close: () -> Void
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
+    @State private var pulse = 0.0
 
     private var gold: Color { OrionColor.summerYellow.color }
 
@@ -42,9 +43,19 @@ struct PaneChrome<Content: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: OrionRadius.medium))
         .overlay {
             RoundedRectangle(cornerRadius: OrionRadius.medium)
-                .stroke(gold.opacity(isFlashing ? 1 : (isFocused ? 0.7 : 0)), lineWidth: 2)
-                .animation(.easeInOut(duration: OrionMotion.standard).repeatCount(isFlashing ? 3 : 1, autoreverses: true),
-                           value: isFlashing)
+                .stroke(gold.opacity(max(isFocused ? 0.7 : 0, pulse)), lineWidth: 2)
+                .animation(.easeOut(duration: OrionMotion.standard), value: isFocused)
+        }
+        .onChange(of: isFlashing) { _, flashing in
+            guard flashing else { return }
+            Task { @MainActor in
+                for _ in 0..<3 {
+                    withAnimation(.easeInOut(duration: 0.12)) { pulse = 1 }
+                    try? await Task.sleep(for: .milliseconds(120))
+                    withAnimation(.easeInOut(duration: 0.12)) { pulse = 0 }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+            }
         }
     }
 }

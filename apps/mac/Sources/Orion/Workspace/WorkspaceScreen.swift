@@ -52,7 +52,8 @@ struct WorkspaceScreen: View {
                 .animation(.snappy(duration: OrionMotion.standard), value: model.panes.tools)
             }
             .padding(OrionSpacing.md)
-            .padding(.bottom, 0)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             ToolDock(open: model.panes.tools, highlighted: nil) { model.request($0) }
                 .padding(.bottom, OrionSpacing.md)
         }
