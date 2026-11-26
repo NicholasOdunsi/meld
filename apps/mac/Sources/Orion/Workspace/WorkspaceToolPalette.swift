@@ -6,7 +6,6 @@ import SwiftUI
 struct WorkspaceToolPalette: View {
     private static let buttonSize = OrionSpacing.xl
     private static let height = buttonSize + 2 * OrionSpacing.xxs
-    private static let expandedWidth = 4 * buttonSize + 4 * OrionSpacing.xxs + 2 * OrionSpacing.xs + 1
     static let bottomInset = OrionSpacing.md
     static let overlayHeight = height + bottomInset
 
@@ -19,12 +18,14 @@ struct WorkspaceToolPalette: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isDragging = false
     @State private var hoveredTool: WorkspaceTool?
+    @State private var expandedWidth: CGFloat?
 
     var body: some View {
         ZStack {
             if isExpanded {
                 toolStrip
                     .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { expandedWidth = $0 }
                     .transition(contentTransition)
             } else {
                 toggle(title: "Show workspace tools") {
@@ -34,7 +35,7 @@ struct WorkspaceToolPalette: View {
                 .transition(contentTransition)
             }
         }
-        .frame(width: isExpanded ? Self.expandedWidth : OrionSpacing.xxl, height: Self.height)
+        .frame(width: isExpanded ? expandedWidth : OrionSpacing.xxl, height: Self.height)
         .background(WorkspaceChrome.surface(in: scheme, tint: 0.14))
         .clipShape(.rect(cornerRadius: isExpanded ? OrionRadius.medium : WorkspaceChrome.cornerRadius))
         .shadow(color: OrionColor.black.color.opacity(0.28), radius: OrionSpacing.xs, y: OrionSpacing.xxs)
@@ -49,16 +50,29 @@ struct WorkspaceToolPalette: View {
             ForEach(WorkspaceTool.available, id: \.self) { tool in
                 let isOpen = open.contains(tool)
                 let isHovered = hoveredTool == tool
+                let shortcut = String(tool.key).uppercased()
                 Button { choose(tool) } label: {
-                    WorkspaceToolGlyph(tool: tool)
-                        .foregroundStyle(isOpen || isHovered ? OrionColorRole.textPrimary.resolve(in: scheme)
-                                         : OrionColorRole.textSecondary.resolve(in: scheme))
-                        .frame(width: Self.buttonSize, height: Self.buttonSize)
-                        .background(
-                            isOpen || isHovered ? WorkspaceChrome.surface(in: scheme, tint: isHovered ? 0.27 : 0.22) : .clear,
-                            in: .rect(cornerRadius: OrionRadius.small)
-                        )
-                        .contentShape(.rect)
+                    HStack(spacing: OrionSpacing.xxs) {
+                        WorkspaceToolGlyph(tool: tool)
+                        Text(tool.title)
+                            .font(OrionFont.ui(size: 12, weight: .semibold))
+                        Text(shortcut)
+                            .font(OrionFont.ui(size: 10, weight: .semibold))
+                            .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                            .padding(.horizontal, OrionSpacing.xxs)
+                            .padding(.vertical, OrionSpacing.xxs / 2)
+                            .background(WorkspaceChrome.surface(in: scheme, tint: 0.25),
+                                        in: .rect(cornerRadius: OrionRadius.small / 2))
+                    }
+                    .foregroundStyle(isOpen || isHovered ? OrionColorRole.textPrimary.resolve(in: scheme)
+                                     : OrionColorRole.textSecondary.resolve(in: scheme))
+                    .padding(.horizontal, OrionSpacing.xs)
+                    .frame(height: Self.buttonSize)
+                    .background(
+                        isOpen || isHovered ? WorkspaceChrome.surface(in: scheme, tint: isHovered ? 0.27 : 0.22) : .clear,
+                        in: .rect(cornerRadius: OrionRadius.small)
+                    )
+                    .contentShape(.rect)
                 }
                 .buttonStyle(ToolPressStyle())
                 .onHover { hovering in
@@ -66,8 +80,9 @@ struct WorkspaceToolPalette: View {
                     else if hoveredTool == tool { hoveredTool = nil }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: hoveredTool)
-                .help("\(tool.title) (\(String(tool.key).uppercased()))")
+                .help("\(tool.title) (\(shortcut))")
                 .accessibilityLabel(tool.title)
+                .accessibilityHint("Shortcut: \(shortcut)")
                 .accessibilityAddTraits(isOpen ? .isSelected : [])
                 .highPriorityGesture(
                     DragGesture(minimumDistance: OrionSpacing.xxs, coordinateSpace: .named(WorkspaceToolDrag.coordinateSpace))
