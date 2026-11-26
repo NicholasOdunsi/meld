@@ -9,7 +9,7 @@ struct DocsPane: View {
     let projectID: String
     @Binding var droppedFile: URL?
     @State private var doc = WorkspaceDoc.empty
-    @State private var loaded = false
+    @State private var lastLoaded: WorkspaceDoc?
     @Environment(\.colorScheme) private var scheme
     private let store = WorkspaceDocStore.standard
 
@@ -34,11 +34,16 @@ struct DocsPane: View {
             }
         }
         .task(id: projectID) {
-            loaded = false
-            doc = store.load(projectID: projectID)
-            loaded = true
+            guard !projectID.isEmpty else { lastLoaded = nil; doc = .empty; return }
+            let fresh = store.load(projectID: projectID)
+            lastLoaded = fresh
+            doc = fresh
         }
-        .onChange(of: doc) { _, new in if loaded { try? store.save(new, projectID: projectID) } }
+        .onChange(of: doc) { _, new in
+            // Only save real edits for a real project, never the initial load itself.
+            guard !projectID.isEmpty, let lastLoaded, new != lastLoaded else { return }
+            try? store.save(new, projectID: projectID)
+        }
     }
 
     private var pad: some View {
@@ -77,10 +82,11 @@ struct DocsPane: View {
 private struct QuickLookView: NSViewRepresentable {
     let url: URL
     func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
+        let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
         view.previewItem = url as NSURL
         return view
     }
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
     func updateNSView(_ view: QLPreviewView, context: Context) {
         if (view.previewItem as? NSURL) != url as NSURL { view.previewItem = url as NSURL }
     }
