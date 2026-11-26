@@ -42,7 +42,7 @@ struct DocsPane: View {
         .onChange(of: doc) { _, new in
             // Only save real edits for a real project, never the initial load itself.
             guard !projectID.isEmpty, let lastLoaded, new != lastLoaded else { return }
-            try? store.save(new, projectID: projectID)
+            if (try? store.save(new, projectID: projectID)) != nil { self.lastLoaded = new }
         }
     }
 
