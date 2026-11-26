@@ -6,9 +6,10 @@ public enum PaneShortcutResult: Equatable, Sendable {
 public struct WorkspacePanes: Equatable, Sendable {
     public private(set) var tools: [WorkspaceTool]
 
-    public init(tools: [WorkspaceTool] = []) { self.tools = Array(tools.prefix(PaneLayout.maxPanes)) }
+    public init(tools: [WorkspaceTool] = []) { self.tools = Array(tools.filter { WorkspaceTool.available.contains($0) }.prefix(PaneLayout.maxPanes)) }
 
     public mutating func request(_ tool: WorkspaceTool) -> PaneShortcutResult {
+        guard WorkspaceTool.available.contains(tool) else { return .ignore }
         if tools.contains(tool) { return .flash(tool) }
         guard tools.count < PaneLayout.maxPanes else { return .full }
         tools.append(tool)

@@ -1,6 +1,9 @@
-/// The four tools a workspace can show. The letter is the empty-workspace shortcut.
+/// Workspace tools and their letter shortcuts. The letter is the empty-workspace shortcut.
 public enum WorkspaceTool: String, CaseIterable, Codable, Sendable {
     case docs, canvas, browser, terminal
+
+    /// Terminal remains implemented for when it is enabled again.
+    public static let available: [WorkspaceTool] = [.docs, .canvas, .browser]
 
     public var key: Character {
         switch self {
@@ -21,7 +24,7 @@ public enum WorkspaceTool: String, CaseIterable, Codable, Sendable {
     }
 
     public init?(key: Character) {
-        guard let tool = Self.allCases.first(where: { $0.key == Character(key.lowercased()) }) else { return nil }
+        guard let tool = Self.available.first(where: { $0.key == Character(key.lowercased()) }) else { return nil }
         self = tool
     }
 }

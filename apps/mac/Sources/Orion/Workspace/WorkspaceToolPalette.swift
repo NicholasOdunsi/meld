@@ -18,11 +18,12 @@ struct WorkspaceToolPalette: View {
 
     var body: some View {
         HStack(spacing: OrionSpacing.xs) {
-            ForEach(WorkspaceTool.allCases, id: \.self) { tool in
+            ForEach(WorkspaceTool.available, id: \.self) { tool in
                 let isOpen = open.contains(tool)
                 let shortcut = String(tool.key).uppercased()
                 Button { choose(tool) } label: {
                     icon(tool)
+                        .offset(y: tool == .docs ? OrionSpacing.xs : 0)
                         .padding(OrionSpacing.xxs)
                         .background {
                             if isOpen || highlighted == tool {
@@ -51,6 +52,7 @@ struct WorkspaceToolPalette: View {
         .padding(.horizontal, OrionSpacing.xs)
         .background(WorkspaceChrome.surface(in: scheme, tint: 0.13),
                     in: .rect(cornerRadius: WorkspaceChrome.cornerRadius))
+        .clipShape(.rect(cornerRadius: WorkspaceChrome.cornerRadius))
         .shadow(color: OrionColor.black.color.opacity(0.45), radius: OrionSpacing.sm, y: OrionSpacing.xxs)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace tools")
@@ -60,12 +62,14 @@ struct WorkspaceToolPalette: View {
         Group {
             if let art = WorkspaceArt.image(WorkspaceArt.tool(tool)) {
                 Image(nsImage: art)
+                    .renderingMode(tool == .docs ? .template : .original)
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
             }
         }
         .frame(width: Self.artworkSize, height: Self.artworkSize)
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
     }
 }
 

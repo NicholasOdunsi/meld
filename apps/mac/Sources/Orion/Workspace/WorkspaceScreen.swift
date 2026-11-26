@@ -5,13 +5,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// A project's workspace: up to four tool panes over a dotted surface, the
+/// A project's workspace: up to three tool panes over a dotted surface, the
 /// pixel toolbox, and Waly. Replaces the chat screen (Classic view keeps it).
 struct WorkspaceScreen: View {
     @Bindable var frame: FrameModel
     let webView: WKWebView
     @FocusState private var rootFocused: Bool
-    @State private var tourTool: WorkspaceTool?
+    @State private var summonID: UUID?
     @State private var isDropTargeted = false
     @State private var toolDrag: WorkspaceToolDrag?
     @State private var paneBounds: CGRect = .zero
@@ -41,14 +41,15 @@ struct WorkspaceScreen: View {
                 .onTapGesture { model.clearFocus(); rootFocused = true }
             paneArea(model, projectID: projectID)
                 .padding(OrionSpacing.md)
-            WalyLayer(message: model.waly)
-                .padding(.trailing, OrionSpacing.lg)
-                .padding(.bottom, OrionSpacing.xxl * 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .allowsHitTesting(false)
+            if let summonID, !model.panes.tools.isEmpty {
+                WalyLayer(message: model.waly)
+                    .id(summonID)
+                    .padding(.bottom, WorkspaceToolPalette.clearance + OrionSpacing.xs)
+                    .allowsHitTesting(false)
+            }
             WorkspaceToolPalette(
                 open: model.panes.tools,
-                highlighted: model.panes.tools.isEmpty ? tourTool : model.focused,
+                highlighted: model.focused,
                 choose: { openTool($0, in: model) },
                 moveDrag: { toolDrag = $0 },
                 endDrag: { tool, location in
@@ -65,16 +66,24 @@ struct WorkspaceScreen: View {
             }
             if let toolDrag, let art = WorkspaceArt.image(WorkspaceArt.tool(toolDrag.tool)) {
                 Image(nsImage: art)
+                    .renderingMode(toolDrag.tool == .docs ? .template : .original)
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
                     .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+                    .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
                     .position(toolDrag.location)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
+        .background {
+            WalyOptionObserver {
+                if !frame.isShowingDialog { summonID = UUID() }
+            }
+            .allowsHitTesting(false)
+        }
         .font(OrionFont.ui(size: 13))
         .focusable()
         .focused($rootFocused)
@@ -88,10 +97,16 @@ struct WorkspaceScreen: View {
         }
         .onChange(of: projectID, initial: true) { _, _ in
             toolDrag = nil
+            summonID = nil
             model.clearFocus()
             rootFocused = true
         }
-        .onExitCommand { model.clearFocus(); rootFocused = true }
+        .task(id: summonID) {
+            guard let summonID else { return }
+            try? await Task.sleep(for: model.waly == nil ? .milliseconds(800) : .seconds(3))
+            if !Task.isCancelled, self.summonID == summonID { self.summonID = nil }
+        }
+        .onExitCommand { summonID = nil; model.clearFocus(); rootFocused = true }
         .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
             frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
         }
@@ -99,7 +114,12 @@ struct WorkspaceScreen: View {
             frame.setWorkspaceCanvas(visible)
         }
         .onKeyPress(phases: .down) { press in
-            if press.key == .escape { model.clearFocus(); rootFocused = true; return .handled }
+            if press.key == .escape {
+                summonID = nil
+                model.clearFocus()
+                rootFocused = true
+                return .handled
+            }
             guard let character = press.characters.first,
                   let tool = WorkspacePanes.shortcut(key: character,
                                                      commandOrControl: press.modifiers.contains(.command) || press.modifiers.contains(.control),
@@ -125,7 +145,12 @@ struct WorkspaceScreen: View {
             let rects = PaneLayout.frames(count: model.panes.tools.count, in: geometry.size, gap: OrionSpacing.xs)
             ZStack(alignment: .topLeading) {
                 if model.panes.tools.isEmpty {
-                    EmptyStateKeyboard { tourTool = $0.tool }
+                    EmptyStateKeyboard(
+                        summon: { summonID = UUID() },
+                        openTool: { openTool($0, in: model) },
+                        summonID: summonID,
+                        message: model.waly
+                    )
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }
                 ForEach(Array(model.panes.tools.enumerated()), id: \.element) { index, tool in
@@ -164,14 +189,14 @@ struct WorkspaceScreen: View {
 
     private var dropHighlight: some View {
         let outline = RoundedRectangle(cornerRadius: OrionRadius.large)
-        let gold = OrionColor.summerYellow.color
+        let highlight = OrionColorRole.focus.resolve(in: scheme)
         return outline
-            .fill(gold.opacity(0.06))
-            .overlay(outline.strokeBorder(gold, style: StrokeStyle(lineWidth: 3, dash: [10, 8])))
+            .fill(highlight.opacity(0.06))
+            .overlay(outline.strokeBorder(highlight, style: StrokeStyle(lineWidth: 3, dash: [10, 8])))
             .overlay {
                 Text("Let go to open")
                     .font(OrionFont.ui(size: 14, weight: .bold))
-                    .foregroundStyle(gold)
+                    .foregroundStyle(highlight)
                     .padding(OrionSpacing.sm)
                     .background(OrionColorRole.canvas.resolve(in: scheme), in: RoundedRectangle(cornerRadius: OrionRadius.small))
             }

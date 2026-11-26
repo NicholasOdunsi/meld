@@ -9,30 +9,31 @@ struct WorkspaceRulesTests {
         #expect(WorkspaceTool(key: "d") == .docs)
         #expect(WorkspaceTool(key: "C") == .canvas)
         #expect(WorkspaceTool(key: "o") == .browser)
-        #expect(WorkspaceTool(key: "t") == .terminal)
+        #expect(WorkspaceTool(key: "t") == nil)
         #expect(WorkspaceTool(key: "x") == nil)
     }
 
     @Test func shortcutOnlyWhenNothingFocusedAndNoCommandOrControl() {
         #expect(WorkspacePanes.shortcut(key: "d", commandOrControl: false, focusedPane: nil) == .docs)
         #expect(WorkspacePanes.shortcut(key: "d", commandOrControl: false, focusedPane: .docs) == nil)
-        #expect(WorkspacePanes.shortcut(key: "c", commandOrControl: false, focusedPane: .terminal) == nil)
+        #expect(WorkspacePanes.shortcut(key: "c", commandOrControl: false, focusedPane: .canvas) == nil)
         #expect(WorkspacePanes.shortcut(key: "c", commandOrControl: true, focusedPane: nil) == nil)
     }
 
-    @Test func requestOpensFlashesAndCapsAtFour() {
+    @Test func requestOpensFlashesAndIgnoresTerminal() {
         var panes = WorkspacePanes()
         #expect(panes.request(.docs) == .open(.docs))
         #expect(panes.request(.docs) == .flash(.docs))
         #expect(panes.request(.canvas) == .open(.canvas))
         #expect(panes.request(.browser) == .open(.browser))
-        #expect(panes.request(.terminal) == .open(.terminal))
-        #expect(panes.tools == [.docs, .canvas, .browser, .terminal])
+        #expect(panes.request(.terminal) == .ignore)
+        #expect(panes.tools == [.docs, .canvas, .browser])
         #expect(panes.request(.browser) == .flash(.browser))
         panes.close(.canvas)
-        #expect(panes.tools == [.docs, .browser, .terminal])
+        #expect(panes.tools == [.docs, .browser])
         #expect(panes.request(.canvas) == .open(.canvas))
         #expect(panes.tools.last == .canvas)
+        #expect(WorkspacePanes(tools: [.terminal, .docs]).tools == [.docs])
     }
 
     // MARK: layout
@@ -72,14 +73,5 @@ struct WorkspaceRulesTests {
         #expect(DroppedItem.file(file).tool == .docs)
         #expect(DroppedItem.file(file).displayName == "brief.pdf")
         #expect(DroppedItem.text("hi").tool == .docs)
-    }
-
-    // MARK: tour
-    @Test func tourCyclesThroughOptionThenDCOT() {
-        #expect(EmptyStateTour.steps.map(\.keyID) == ["option", "d", "c", "o", "t"])
-        #expect(EmptyStateTour.step(atElapsed: 0, reduceMotion: false).keyID == "option")
-        #expect(EmptyStateTour.step(atElapsed: EmptyStateTour.interval * 1.5, reduceMotion: false).keyID == "d")
-        #expect(EmptyStateTour.step(atElapsed: EmptyStateTour.interval * 5, reduceMotion: false).keyID == "option")
-        #expect(EmptyStateTour.step(atElapsed: 99, reduceMotion: true).keyID == "option")
     }
 }

@@ -12,7 +12,7 @@ struct PaneChrome<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     @State private var pulse = 0.0
 
-    private var gold: Color { OrionColor.summerYellow.color }
+    private var focusColor: Color { OrionColorRole.focus.resolve(in: scheme) }
 
     var body: some View {
         content
@@ -33,7 +33,7 @@ struct PaneChrome<Content: View>: View {
             .clipShape(.rect(cornerRadius: WorkspaceChrome.cornerRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: WorkspaceChrome.cornerRadius)
-                    .stroke(gold.opacity(max(isFocused ? 0.7 : 0, pulse)), lineWidth: 2)
+                    .stroke(focusColor.opacity(max(isFocused ? 0.7 : 0, pulse)), lineWidth: 2)
                     .animation(.easeOut(duration: OrionMotion.standard), value: isFocused)
                     .allowsHitTesting(false)
             }

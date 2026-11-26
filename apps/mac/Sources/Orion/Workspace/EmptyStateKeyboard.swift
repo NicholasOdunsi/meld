@@ -2,94 +2,131 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// A drawn Mac keyboard that lights one key at a time (⌥, D, C, O, T) with a
-/// line above explaining it. Holds still on ⌥ under Reduce Motion.
+/// A quiet keyboard with live keycaps for the workspace shortcuts.
 struct EmptyStateKeyboard: View {
-    var onStep: (EmptyStateTour.Step) -> Void = { _ in }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let summon: () -> Void
+    let openTool: (WorkspaceTool) -> Void
+    let summonID: UUID?
+    let message: WalyMessage?
     @Environment(\.colorScheme) private var scheme
-    @State private var start = Date()
 
+    private static let keyHeight = OrionSpacing.xl
+    private static let gap = OrionSpacing.xxs
     private static let rows: [[(String, CGFloat)]] = [
-        [("`", 1)] + "1234567890".map { (String($0), 1) } + [("-", 1), ("=", 1), ("⌫", 1.5)],
-        [("⇥", 1.5)] + "QWERTYUIOP".map { (String($0), 1) } + [("[", 1), ("]", 1), ("\\", 1)],
-        [("⇪", 1.8)] + "ASDFGHJKL".map { (String($0), 1) } + [(";", 1), ("'", 1), ("↩", 1.8)],
-        [("⇧", 2.3)] + "ZXCVBNM".map { (String($0), 1) } + [(",", 1), (".", 1), ("/", 1), ("⇧", 2.3)],
-        [("fn", 1), ("⌃", 1), ("⌥", 1.1), ("⌘", 1.4), (" ", 5.4), ("⌘", 1.4), ("⌥", 1.1), ("◀ ▲▼ ▶", 3)],
+        [("`", 1)] + "1234567890".map { (String($0), 1) } + [("-", 1), ("=", 1), ("⌫", 1.55)],
+        [("⇥", 1.55)] + "QWERTYUIOP".map { (String($0), 1) } + [("[", 1), ("]", 1), ("\\", 1)],
+        [("⇪", 1.85)] + "ASDFGHJKL".map { (String($0), 1) } + [(";", 1), ("'", 1), ("↩", 1.7)],
+        [("⇧", 2.35)] + "ZXCVBNM".map { (String($0), 1) } + [(",", 1), (".", 1), ("/", 1), ("⇧", 2.2)],
+        [("fn", 1), ("⌃", 1), ("⌥", 1.1), ("⌘", 1.25), (" ", 5.3), ("⌘", 1.25), ("⌥", 1.1), ("◀ ▲▼ ▶", 2.55)],
     ]
 
     var body: some View {
-        TimelineView(.periodic(from: start, by: 0.25)) { context in
-            let step = EmptyStateTour.step(atElapsed: context.date.timeIntervalSince(start), reduceMotion: reduceMotion)
-            VStack(spacing: OrionSpacing.md) {
-                VStack(spacing: OrionSpacing.xs) {
-                    HStack(spacing: OrionSpacing.xs) {
-                        Text(step.keyLabel)
-                            .font(OrionFont.ui(size: 15, weight: .bold))
-                            .foregroundStyle(OrionColor.black.color)
-                            .padding(.horizontal, OrionSpacing.xs).padding(.vertical, OrionSpacing.xxs / 2)
-                            .background(OrionColor.summerYellow.color, in: RoundedRectangle(cornerRadius: OrionRadius.small))
-                        Text(step.title).font(OrionFont.ui(size: 22, weight: .semibold))
-                    }
-                    Text(step.detail).font(OrionFont.ui(size: 13))
-                        .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                }
-                .id(step.keyID)
-                .transition(.opacity)
-                .animation(.easeInOut(duration: OrionMotion.standard), value: step.keyID)
-                keyboard(lit: step.keyID)
-                Text("or **drop a file, a link or a GitHub repo** anywhere")
-                    .font(OrionFont.ui(size: 12))
+        VStack(spacing: OrionSpacing.md) {
+            VStack(spacing: OrionSpacing.xxs) {
+                Text("Summon Waly")
+                    .font(OrionFont.ui(size: 22, weight: .semibold))
+                Text("Click ⌥ on the keyboard")
+                    .font(OrionFont.ui(size: 13))
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
-            .onChange(of: step.keyID, initial: true) { _, _ in onStep(step) }
+            keyboard
+            Text("Or drop a file, link, or GitHub repo anywhere")
+                .font(OrionFont.ui(size: 12))
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Press Option to summon Waly. D opens Docs, C Canvas, O Browser, T Terminal. Or drop a file, link or GitHub repo.")
     }
 
-    private func keyboard(lit: String) -> some View {
-        VStack(spacing: 5) {
-            ForEach(Self.rows.indices, id: \.self) { row in
-                HStack(spacing: 5) {
-                    ForEach(Self.rows[row].indices, id: \.self) { index in
-                        let (label, width) = Self.rows[row][index]
-                        key(label, width: width, lit: isLit(label, row: row, index: index, lit: lit))
+    private var keyboard: some View {
+        GeometryReader { geometry in
+            VStack(spacing: Self.gap) {
+                ForEach(Self.rows.indices, id: \.self) { row in
+                    let keys = Self.rows[row]
+                    let units = keys.reduce(0) { $0 + $1.1 }
+                    let available = max(0, geometry.size.width - CGFloat(keys.count - 1) * Self.gap)
+                    HStack(spacing: Self.gap) {
+                        ForEach(keys.indices, id: \.self) { index in
+                            let (label, width) = keys[index]
+                            key(label, isSummon: row == 4 && index == 2)
+                                .frame(width: available * width / units, height: Self.keyHeight)
+                        }
                     }
                 }
             }
         }
+        .frame(height: CGFloat(Self.rows.count) * Self.keyHeight + CGFloat(Self.rows.count - 1) * Self.gap)
         .padding(OrionSpacing.sm)
-        // Keys flex (minWidth 0), so in a narrow window the whole board scales down instead of clipping.
         .frame(maxWidth: 560)
-        .background(WorkspaceChrome.surface(in: scheme, tint: 0.14),
+        .background(WorkspaceChrome.surface(in: scheme, tint: 0.10),
                     in: .rect(cornerRadius: WorkspaceChrome.cornerRadius))
         .overlay {
             RoundedRectangle(cornerRadius: WorkspaceChrome.cornerRadius)
-                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
+                .strokeBorder(OrionColorRole.textPrimary.resolve(in: scheme).opacity(0.12))
                 .allowsHitTesting(false)
         }
     }
 
-    /// Only the left ⌥ lights for "option" (row 4, index 2).
-    private func isLit(_ label: String, row: Int, index: Int, lit: String) -> Bool {
-        lit == "option" ? (row == 4 && index == 2) : label.lowercased() == lit
+    @ViewBuilder
+    private func key(_ label: String, isSummon: Bool) -> some View {
+        if isSummon {
+            Button(action: summon) { Keycap(label: label, primary: true, isActive: summonID != nil) }
+                .buttonStyle(KeycapPress())
+                .accessibilityLabel("Summon Waly")
+                .help("Summon Waly (⌥)")
+                .overlay(alignment: .bottom) {
+                    if let summonID {
+                        WalyLayer(message: message)
+                            .id(summonID)
+                            .fixedSize()
+                            .offset(y: -Self.keyHeight - OrionSpacing.xxs)
+                            .allowsHitTesting(false)
+                    }
+                }
+        } else if let letter = label.first, let tool = WorkspaceTool(key: letter) {
+            Button { openTool(tool) } label: { Keycap(label: label, primary: false) }
+                .buttonStyle(KeycapPress())
+                .accessibilityLabel("Open \(tool.title)")
+                .help("Open \(tool.title) (\(label))")
+        } else {
+            Keycap(label: label, primary: false)
+                .accessibilityHidden(true)
+        }
     }
+}
 
-    private func key(_ label: String, width: CGFloat, lit: Bool) -> some View {
+private struct Keycap: View {
+    let label: String
+    let primary: Bool
+    var isActive = false
+    @State private var hovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let ink = OrionColorRole.textPrimary.resolve(in: scheme)
+        let surface = WorkspaceChrome.surface(in: scheme, tint: hovered ? 0.24 : 0.17)
+        let shape = RoundedRectangle(cornerRadius: OrionRadius.small)
         Text(label)
-            .font(OrionFont.ui(size: 9))
+            .font(OrionFont.ui(size: primary ? 15 : 11, weight: .semibold))
             .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .foregroundStyle(lit ? OrionColor.black.color : OrionColorRole.textSecondary.resolve(in: scheme))
-            .background(lit ? OrionColor.summerYellow.color : WorkspaceChrome.surface(in: scheme, tint: 0.23),
-                        in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(OrionColorRole.border.resolve(in: scheme)))
-            .offset(y: lit ? 1 : 0)
-            .layoutPriority(Double(width))
-            .frame(minWidth: 0, idealWidth: 30 * width, maxWidth: 30 * width)
-            .animation(.snappy(duration: OrionMotion.quick), value: lit)
+            .minimumScaleFactor(0.55)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(primary ? OrionColorRole.canvas.resolve(in: scheme) : ink.opacity(hovered ? 1 : 0.72))
+            .background(primary ? ink.opacity(isActive ? 0.78 : 1) : surface, in: shape)
+            .overlay(shape.strokeBorder(ink.opacity(0.10)))
+            .shadow(color: OrionColor.black.color.opacity(0.25), radius: 1, y: 1)
+            .contentShape(shape)
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: hovered)
+    }
+}
+
+private struct KeycapPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .offset(y: configuration.isPressed && !reduceMotion ? 2 : 0)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: configuration.isPressed)
     }
 }

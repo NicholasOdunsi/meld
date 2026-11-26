@@ -11,11 +11,11 @@ struct WorkspaceModelTests {
         model.request(.docs)
         #expect(model.flashing == .docs)
         #expect(model.panes.tools == [.docs])
-        model.request(.canvas); model.request(.browser); model.request(.terminal)
-        #expect(model.panes.tools == [.docs, .canvas, .browser, .terminal])
+        model.request(.canvas); model.request(.browser)
+        #expect(model.panes.tools == [.docs, .canvas, .browser])
         model.close(.docs)
         model.request(.docs)
-        #expect(model.panes.tools == [.canvas, .browser, .terminal, .docs])
+        #expect(model.panes.tools == [.canvas, .browser, .docs])
     }
 
     @Test func closingTheFocusedPaneClearsFocus() {

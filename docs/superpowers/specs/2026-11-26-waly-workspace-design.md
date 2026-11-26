@@ -15,16 +15,14 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
 
 1. **Open a project and see the empty workspace.** The project fills the Orion window
    with the sidebar hidden. Home, the selected project tab and New Project sit
-   beside the traffic lights. Hover the project tab to reveal its close button. In the middle, a drawing of a Mac keyboard slowly cycles through the keys that matter, with one line above it
-   explaining each:
-   ⌥ = summon Waly · D = Docs · C = Canvas · O = Browser · T = Terminal.
-   Under it: *"or drop a file, a link or a GitHub repo anywhere."*
-2. **Open tools.** Press D, C, O or T, or click the icon in the toolbox. Up to **four
-   tools** can be on screen at once:
+   beside the traffic lights. Hover the project tab to reveal its close button.
+   The keyboard stays still at rest. Click ⌥ for a single pop-up and swing from
+   Waly. D, C and O open Docs, Canvas and Browser.
+2. **Open tools.** Press D, C or O, click their keycaps, or use the floating palette.
+   Up to **three tools** can be on screen at once:
    - 1 tool fills the space.
    - 2 tools sit side by side.
    - 3 tools: one big on the left, two stacked on the right.
-   - 4 tools make a 2×2 grid.
 
    The letter keys only work when **you haven't clicked into a tool**. While you're
    typing in a Doc or working on the Canvas, every key goes to that tool. If the tool is
@@ -33,9 +31,8 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
 3. **Drop anything.** Drag in a file, a web link or a GitHub link, or paste one with ⌘V.
    It opens in the right tool: a file in Docs, a web page in Browser, a GitHub repo in
    Browser. The whole surface lights up while you drag, so there's nothing small to
-   aim at. **Waly only asks "What do you want me to do with it?"** It doesn't summarise
-   unless you ask.
-4. **Summon Waly by tapping ⌥ (Option).** Your arrow turns into the wand, so **Waly is
+   aim at. Summon Waly to see the question **"What do you want me to do with it?"**
+4. **Summon Waly by tapping ⌥ (Option).** In the current workspace, the wand appears briefly. In the planned voice experience, your arrow turns into the wand, so **Waly is
    your cursor**. Talk normally and your words appear right beside the wand as you
    speak. While it's listening you can **drag to circle things** ("make *this* bigger").
    **Tap ⌥ again to send.** Press esc to cancel. Nothing is typed anywhere.
@@ -56,12 +53,12 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
 
 | State | When | What you see |
 |---|---|---|
-| Resting | Nothing happening | Wand floats in a corner, bobbing |
+| Resting | Nothing happening | Wand is hidden |
 | Summoned | You tapped ⌥ | Your arrow pops into the wand with a sparkle |
 | Listening | Until you tap ⌥ again | Star glows with your voice; your words trail beside it |
-| Pointing | You drag while listening | Gold trail circles what "this" means |
+| Pointing | You drag while listening | Orion blue trail circles what "this" means |
 | Thinking | You tapped ⌥ to send | Star spins for a beat |
-| Working | The AI is doing it | Wand sways at the spot; gold shimmer on what's changing; normal arrow back |
+| Working | The AI is doing it | Wand sways at the spot; Orion blue shimmer on what's changing; normal arrow back |
 | Needs you | Waly asked a question | Wand hops (same as the hats); bubble shows the question |
 | Didn't catch that | Too quiet or unclear | Wand shakes and dims: "Didn't catch that. Tap ⌥ and try again" |
 | Done | Finished | Small star burst, "Done" pill, back to resting |
@@ -82,11 +79,10 @@ System Settings. Everything else in the workspace still works.
 - No web version. The web app keeps today's chat.
 - No "always listening" or wake word. Waly only hears you between your two ⌥ taps.
 - Waly doesn't talk out loud unless you turn the setting on.
-- No more than four tools on screen, which is all of them: each tool opens at most once.
+- Each of the three enabled tools opens at most once.
 - Docs is a simple writing pad plus a viewer for dropped files (PDF, images, Word and
   so on). Not a full word processor.
-- The Terminal pane is a real terminal on your Mac. Waly can *suggest* commands in its
-  bubble, but **never runs anything in your Terminal by itself**.
+- Terminal is disabled in the workspace. Its native implementation remains in the app.
 - Window chrome (the sidebar versus the tab bar in your screenshot) is **not** part of
   this spec. It's the next step of the front-end review.
 
@@ -133,10 +129,10 @@ System Settings. Everything else in the workspace still works.
   keeps a monospace font. The pixel Silkscreen labels from the first mockups are
   dropped; small labels are Segoe/Selawik Bold in capitals.
 - **Your art** lives in `assets/brand/workspace/`:
-  - `waly-wand.svg`: Waly, everywhere. Mirrored, it's the cursor, with the hot spot at
-    the star.
-  - `tool-docs.svg`, `tool-canvas.svg`, `tool-browser.svg`, `tool-terminal.svg`: the
-    floating tool palette. The Docs artwork uses its gold fill by default.
+  - `waly-wand.svg`: Waly appears on summons. The planned cursor uses the mirrored SVG, with the hot spot at the star.
+  - `tool-docs.svg`, `tool-canvas.svg` and `tool-browser.svg` make up the floating
+    palette. Docs uses monochrome artwork inset into the lower edge. Terminal
+    remains implemented and is disabled in the workspace.
   - The **Orion logo stays as it is**. The wand is Waly only.
   - They ship as SVG in `apps/mac/Sources/Orion/Resources/Workspace/` and load like the
     provider marks (`NSImage(contentsOf:)` reads SVG), so they stay crisp at any size.
@@ -151,25 +147,24 @@ System Settings. Everything else in the workspace still works.
 | Type | Job |
 |---|---|
 | `PaneLayout` | Given open tools in order (max 4), returns the frames: 1 full; 2 halves; 3 = first opened is the left column, the other two stacked; 4 = 2×2. Gap and corner radius come from tokens. |
-| `PaneShortcut` | `(key, focusedPane?, openTools) → .open(tool) / .flash(tool) / .ignore`. Ignores when a pane has focus, when ⌘ or ⌃ is held, or when the key isn't D/C/O/T. An already-open tool flashes. |
+| `PaneShortcut` | `(key, focusedPane?, openTools) → .open(tool) / .flash(tool) / .ignore`. Ignores when a pane has focus, when ⌘ or ⌃ is held, or when the key isn't D/C/O. An already-open tool flashes. |
 | `OptionTapDetector` | Event-driven state machine. Inputs are flagsChanged (option down or up, other modifiers), keyDown, mouseDown and timestamps. It emits `.tap` only for option down then up within 350 ms with nothing else between. Left and right ⌥ both count. |
 | `DropClassifier` | Item → `.file(URL)`, `.githubRepo(owner, repo, URL)`, `.webLink(URL)`, `.text(String)`. GitHub means `github.com/<owner>/<repo>[/…]`. |
 | `WalyState` | The nine states and their legal transitions, plus a timeout for each one (Done → Resting after 2 s, Didn't catch that → Resting after 3 s). |
 | `WalyReplyStyle` | Agent message → `.bubble` (question, suggestion or needs-you) or `.pill` (anything else, shortened to the first sentence and at most 60 characters). Uses the existing Star status first and only falls back to "ends with ?". |
-| `EmptyStateTour` | The keyboard loop: five steps (⌥, D, C, O, T) at 2.3 s each. Holds still on the first step when Reduce Motion is on. |
 
 ### The workspace view (`WorkspaceScreen`)
 
 - The dotted workspace holds project navigation and the panes laid out by
-  `PaneLayout`, or `EmptyStateKeyboard` when there are none. The four tools sit in
+  `PaneLayout`, or `EmptyStateKeyboard` when there are none. The three available tools sit in
   `WorkspaceToolPalette`, floating above the bottom edge. Tooltips show shortcuts
   and the button background indicates which tools are open. Click a tool or drag it
   from the palette onto the workspace to open its pane. A small close control
   sits on each opaque tool surface. The drop highlight, `WalyLayer`, and the
   planned `CircleOverlay` layer above the workspace.
 - **Pane focus.** `@FocusState` per pane. The workspace root is focusable, and when it
-  has focus, `onKeyPress` routes D/C/O/T through `PaneShortcut`. Clicking empty space or
-  pressing esc puts focus back on the root. The focused pane gets a soft gold outline.
+  has focus, `onKeyPress` routes D/C/O through `PaneShortcut`. Clicking empty space or
+  pressing esc puts focus back on the root. The focused pane gets an Orion blue outline.
 - **Panes:**
   - **Docs.** A writing pad: title and body as a plain `TextEditor`, saved as Markdown
     in the project's local workspace store. When a file was dropped, it shows a
@@ -180,14 +175,14 @@ System Settings. Everything else in the workspace still works.
     Build previews and live edit keep working.
   - **Browser.** A SwiftUI WebKit view with an address and search field. Classic
     view’s “Run it” action continues to open Build previews in the system browser.
-  - **Terminal.** [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)
+  - **Terminal (disabled).** [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)
     (`LocalProcessTerminalView`, MIT licence, a new SwiftPM dependency) running the
     user's login shell in `~`. Starting in the linked Build folder is a follow-up
     once Build exposes that folder to the native app.
 - **Drop and paste.** `.onDrop(of: [.fileURL, .url, .plainText])` on the whole
   workspace. ⌘V while the root has focus reads the pasteboard. Both go through
   `DropClassifier`, open the right pane, then set Waly to **Needs you** with the bubble
-  "What do you want me to do with <name>?". Plain text opens in a temporary Docs
+  "What do you want me to do with <name>?" when Waly is summoned. Plain text opens in a temporary Docs
   preview so it does not replace the saved draft. Dropped files are staged with the same
   upload path as `ChatComposer` (around `ChatComposer.swift:299`), so they become
   attachments on the next request. Answering Waly by voice arrives in Part 2.
@@ -212,7 +207,7 @@ System Settings. Everything else in the workspace still works.
   `com.apple.security.device.audio-input` to `AppBundle/Orion.entitlements`, which is
   required under the hardened runtime that `scripts/build-app.sh` signs with.
 - **Circle.** While Listening, `CircleOverlay` (a transparent `NSView` above the panes)
-  captures drags as a gold polyline. On send, it takes the bounding box of each stroke,
+  captures drags as an Orion blue polyline. On send, it takes the bounding box of each stroke,
   finds the pane under it, and captures a picture:
   - web panes (Canvas, Browser): `WKWebView.takeSnapshot(with:)` limited to the rect;
   - native panes: `bitmapImageRepForCachingDisplay` and `cacheDisplay`.
