@@ -137,11 +137,12 @@ System Settings. Everything else in the workspace still works.
   - `tool-docs.svg`, `tool-canvas.svg`, `tool-terminal.svg`: the toolbox and the
     pane headers.
   - **Browser has no icon yet.** The mockup uses a placeholder pixel globe.
-  - Convert them to PDF vector assets in the app's asset catalogue, with "Preserve
-    Vector Data" off and nearest-neighbour scaling, so the pixels stay crisp.
+  - The app has no asset catalogue (it's built with SwiftPM), so copy them into
+    `apps/mac/Sources/Orion/Resources/Workspace/` as PNGs at 1×, 2× and 3×, and draw
+    them with `.interpolation(.none)` so the pixels stay crisp.
 - **Every other icon is Phosphor (bold weight), pixelated.** `scripts/pixelate-phosphor.mjs`
   draws each Phosphor icon onto a 16×16 grid and keeps only the lit squares. It's run
-  once per icon, and the result is checked in as PDF assets, so no rendering happens at
+  once per icon, and the result is checked in as PNGs next to the art, so no rendering happens at
   runtime. Icons used so far: house, plus, x, file-arrow-up, microphone, globe,
   magnifying-glass, arrow-clockwise, caret-left/right, gear, link, github-logo, lock,
   arrow-up, speaker-high/slash, sparkle, question, check, warning, dots-three. Phosphor
