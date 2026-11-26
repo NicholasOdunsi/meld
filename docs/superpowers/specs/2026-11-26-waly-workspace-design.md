@@ -28,7 +28,8 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
    typing in a Doc or working on the Canvas, every key goes to that tool. If the tool is
    already open, its pane just flashes. Click empty space or press esc to "let go"
    of a pane.
-   The bottom-center chevron opens the tool strip upward and closes it again.
+   The tool strip is open by default, floating above the panes. Its X collapses it
+   into the Orion logo, and clicking the logo opens it again.
 
 3. **Drop anything.** Drag in a file, a web link or a GitHub link, or paste one with ⌘V.
    It opens in the right tool: a file in Docs, a web page in Browser, a GitHub repo in
@@ -133,7 +134,7 @@ System Settings. Everything else in the workspace still works.
 - **Your art** lives in `assets/brand/workspace/`:
   - `waly-wand.svg`: Waly appears on summons. The planned cursor uses the mirrored SVG, with the hot spot at the star.
   - `tool-docs.svg`, `tool-canvas.svg` and `tool-browser.svg` make up the floating
-    palette. The gold Docs artwork is cropped into the lower edge. Terminal
+    palette’s earlier illustrated version. The current strip uses monochrome pixel icons. Terminal
     remains implemented and is disabled in the workspace.
   - The **Orion logo stays as it is**. The wand is Waly only.
   - They ship as SVG in `apps/mac/Sources/Orion/Resources/Workspace/` and load like the
@@ -159,7 +160,7 @@ System Settings. Everything else in the workspace still works.
 
 - The dotted workspace holds project navigation and the panes laid out by
   `PaneLayout`, or `EmptyStateKeyboard` when there are none. The three available tools sit in
-  `WorkspaceToolPalette`, revealed above a bottom-center chevron. Tooltips show shortcuts
+  `WorkspaceToolPalette`, an overlay that contracts into the Orion mark without resizing the panes. Tooltips show shortcuts
   and the button background indicates which tools are open. Click a tool or drag it
   from the palette onto the workspace to open its pane. Releasing a drag over
   the palette or outside the workspace leaves the panes as they were. A plain X
