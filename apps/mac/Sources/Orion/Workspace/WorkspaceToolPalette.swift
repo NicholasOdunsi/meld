@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The floating workspace palette. Each button invokes a tool in the current project.
 struct WorkspaceToolPalette: View {
-    static let artworkSize: CGFloat = 46
+    private static let artworkSize = OrionSpacing.lg
     static let bottomInset = OrionSpacing.lg
     static let clearance = artworkSize + 2 * OrionSpacing.xxs + bottomInset
 
@@ -14,7 +14,7 @@ struct WorkspaceToolPalette: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: OrionSpacing.md) {
+        HStack(spacing: OrionSpacing.xxs) {
             ForEach(WorkspaceTool.allCases, id: \.self) { tool in
                 let isOpen = open.contains(tool)
                 let isHighlighted = highlighted == tool
@@ -45,7 +45,7 @@ struct WorkspaceToolPalette: View {
                 .accessibilityAddTraits(isOpen ? .isSelected : [])
             }
         }
-        .padding(.horizontal, OrionSpacing.md)
+        .padding(.horizontal, OrionSpacing.xs)
         .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.large))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace tools")
