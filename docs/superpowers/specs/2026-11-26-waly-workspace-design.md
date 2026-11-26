@@ -28,6 +28,8 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
    typing in a Doc or working on the Canvas, every key goes to that tool. If the tool is
    already open, its pane just flashes. Click empty space or press esc to "let go"
    of a pane.
+   The bottom-center chevron opens the tool strip upward and closes it again.
+
 3. **Drop anything.** Drag in a file, a web link or a GitHub link, or paste one with ⌘V.
    It opens in the right tool: a file in Docs, a web page in Browser, a GitHub repo in
    Browser. The whole surface lights up while you drag, so there's nothing small to
@@ -157,7 +159,7 @@ System Settings. Everything else in the workspace still works.
 
 - The dotted workspace holds project navigation and the panes laid out by
   `PaneLayout`, or `EmptyStateKeyboard` when there are none. The three available tools sit in
-  `WorkspaceToolPalette`, floating above the bottom edge. Tooltips show shortcuts
+  `WorkspaceToolPalette`, revealed above a bottom-center chevron. Tooltips show shortcuts
   and the button background indicates which tools are open. Click a tool or drag it
   from the palette onto the workspace to open its pane. Releasing a drag over
   the palette or outside the workspace leaves the panes as they were. A plain X

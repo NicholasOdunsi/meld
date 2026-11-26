@@ -2,12 +2,17 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// The floating workspace palette. Each button invokes a tool in the current project.
+/// A bottom-edge handle with a retractable strip of project tools.
 struct WorkspaceToolPalette: View {
     private static let artworkSize = OrionSpacing.xl
-    static let bottomInset = OrionSpacing.lg
-    static let clearance = artworkSize + 2 * OrionSpacing.xs + bottomInset
+    private static let handleHeight = OrionSpacing.lg
+    private static let stripHeight = artworkSize + 2 * OrionSpacing.xs
 
+    static func clearance(isExpanded: Bool) -> CGFloat {
+        isExpanded ? handleHeight + OrionSpacing.xxs + stripHeight : handleHeight
+    }
+
+    @Binding var isExpanded: Bool
     let open: [WorkspaceTool]
     let highlighted: WorkspaceTool?
     let choose: (WorkspaceTool) -> Void
@@ -19,6 +24,35 @@ struct WorkspaceToolPalette: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        VStack(spacing: OrionSpacing.xxs) {
+            if isExpanded {
+                toolStrip
+                    .transition(reduceMotion ? .identity : .offset(y: OrionSpacing.xs).combined(with: .opacity))
+            }
+            handle
+        }
+    }
+
+    private var handle: some View {
+        let title = isExpanded ? "Hide workspace tools" : "Show workspace tools"
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: OrionMotion.standard)) {
+                isExpanded.toggle()
+            }
+        } label: {
+            PixelIconView(.caretDown)
+                .rotationEffect(.degrees(isExpanded ? 0 : 180))
+                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+                .frame(width: OrionSpacing.xxl + OrionSpacing.xs, height: Self.handleHeight)
+                .background(WorkspaceChrome.surface(in: scheme, tint: 0.16), in: PaletteHandleShape())
+                .contentShape(PaletteHandleShape())
+        }
+        .buttonStyle(ToolPressStyle())
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private var toolStrip: some View {
         HStack(spacing: OrionSpacing.xs) {
             ForEach(WorkspaceTool.available, id: \.self) { tool in
                 let isOpen = open.contains(tool)
@@ -57,18 +91,9 @@ struct WorkspaceToolPalette: View {
         }
         .padding(.vertical, OrionSpacing.xxs)
         .padding(.horizontal, OrionSpacing.xs)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: WorkspaceChrome.cornerRadius)
-            shape.fill(
-                LinearGradient(
-                    colors: [WorkspaceChrome.surface(in: scheme, tint: 0.18), WorkspaceChrome.surface(in: scheme, tint: 0.11)],
-                    startPoint: .top, endPoint: .bottom
-                )
-            )
-            .overlay(shape.strokeBorder(OrionColorRole.textPrimary.resolve(in: scheme).opacity(0.13)))
-        }
-        .clipShape(.rect(cornerRadius: WorkspaceChrome.cornerRadius))
-        .shadow(color: OrionColor.black.color.opacity(0.45), radius: OrionSpacing.sm, y: OrionSpacing.xxs)
+        .background(WorkspaceChrome.surface(in: scheme, tint: 0.14),
+                    in: .rect(cornerRadius: OrionRadius.medium))
+        .clipShape(.rect(cornerRadius: OrionRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace tools")
     }
@@ -87,6 +112,23 @@ struct WorkspaceToolPalette: View {
                         .allowsHitTesting(false)
                 }
             }
+    }
+}
+
+private struct PaletteHandleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let shoulder = min(rect.width / 4, OrionSpacing.sm)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addCurve(to: CGPoint(x: rect.minX + shoulder, y: rect.minY),
+                      control1: CGPoint(x: rect.minX + shoulder * 0.72, y: rect.maxY),
+                      control2: CGPoint(x: rect.minX + shoulder * 0.35, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - shoulder, y: rect.minY))
+        path.addCurve(to: CGPoint(x: rect.maxX, y: rect.maxY),
+                      control1: CGPoint(x: rect.maxX - shoulder * 0.35, y: rect.minY),
+                      control2: CGPoint(x: rect.maxX - shoulder * 0.72, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

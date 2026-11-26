@@ -12,6 +12,7 @@ struct WorkspaceScreen: View {
     let webView: WKWebView
     @FocusState private var rootFocused: Bool
     @State private var summonID: UUID?
+    @State private var isToolStripExpanded = false
     @State private var isDropTargeted = false
     @State private var toolDrag: WorkspaceToolDrag?
     @State private var paneBounds: CGRect = .zero
@@ -44,10 +45,11 @@ struct WorkspaceScreen: View {
             if let summonID, !model.panes.tools.isEmpty {
                 WalyLayer(message: model.waly)
                     .id(summonID)
-                    .padding(.bottom, WorkspaceToolPalette.clearance + OrionSpacing.xs)
+                    .padding(.bottom, WorkspaceToolPalette.clearance(isExpanded: isToolStripExpanded) + OrionSpacing.xs)
                     .allowsHitTesting(false)
             }
             WorkspaceToolPalette(
+                isExpanded: $isToolStripExpanded,
                 open: model.panes.tools,
                 highlighted: model.focused,
                 choose: { openTool($0, in: model) },
@@ -60,7 +62,6 @@ struct WorkspaceScreen: View {
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(WorkspaceToolDrag.coordinateSpace))
             } action: { paletteBounds = $0 }
-            .padding(.bottom, WorkspaceToolPalette.bottomInset)
             if isDropTargeted || toolDrag.map({ canDropTool(at: $0.location) }) == true {
                 dropHighlight
             }
@@ -94,6 +95,7 @@ struct WorkspaceScreen: View {
             _ = accept(providers, into: model)
         }
         .onChange(of: projectID, initial: true) { _, _ in
+            isToolStripExpanded = false
             toolDrag = nil
             summonID = nil
             model.clearFocus()
@@ -161,7 +163,7 @@ struct WorkspaceScreen: View {
                                }) {
                         paneContent(tool, model: model, projectID: projectID)
                             .id(projectID)
-                            .padding(.bottom, abs(rect.maxY - geometry.size.height) < 1 ? WorkspaceToolPalette.clearance : 0)
+                            .padding(.bottom, abs(rect.maxY - geometry.size.height) < 1 ? WorkspaceToolPalette.clearance(isExpanded: isToolStripExpanded) : 0)
                     }
                     .frame(width: rect.width, height: rect.height)
                     .background {
