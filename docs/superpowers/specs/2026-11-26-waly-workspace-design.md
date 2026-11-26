@@ -134,9 +134,9 @@ System Settings. Everything else in the workspace still works.
 - **Your art** lives in `assets/brand/workspace/`:
   - `waly-wand.svg`: Waly, everywhere. Mirrored, it's the cursor, with the hot spot at
     the star.
-  - `tool-docs.svg`, `tool-canvas.svg`, `tool-terminal.svg`: the toolbox and the
-    pane headers.
-  - **Browser has no icon yet.** The mockup uses a placeholder pixel globe.
+  - `tool-docs.svg`, `tool-canvas.svg`, `tool-browser.svg`, `tool-terminal.svg`: the
+    toolbox and the pane headers.
+  - The **Orion logo stays as it is**. The wand is Waly only.
   - The app has no asset catalogue (it's built with SwiftPM), so copy them into
     `apps/mac/Sources/Orion/Resources/Workspace/` as PNGs at 1×, 2× and 3×, and draw
     them with `.interpolation(.none)` so the pixels stay crisp.
