@@ -46,14 +46,14 @@ struct OrionFrameView<Content: View>: View {
                     // the traffic lights and the toggle, not to our sidebar,
                     // so a fixed offset there drifted into the sidebar. Here
                     // they start from the detail column's real left edge.
-                    if !frame.isCanvasExpanded {
+                    if !frame.isClassicProjectView || !frame.isCanvasExpanded {
                         projectHeader(project)
                             .frame(height: FrameMetrics.toolbarHeight)
                             .offset(x: markStart(windowWidth: geometry.size.width))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .allowsHitTesting(false)
                     }
-                    if let panel = frame.projectPanel {
+                    if frame.isClassicProjectView, let panel = frame.projectPanel {
                         // The one divider between chat and panel, full height
                         // (through the header), centred on the slot the
                         // project screen leaves for it.
@@ -104,7 +104,7 @@ struct OrionFrameView<Content: View>: View {
                     .padding(.leading, FrameMetrics.toolbarToggleLeading)
                 }
                 .sharedBackgroundVisibility(.hidden)
-                if frame.currentProject != nil {
+                if frame.currentProject != nil, frame.isClassicProjectView {
                     ToolbarSpacer(.flexible, placement: .primaryAction)
                     // The icons end `panelIconGap` before the panel divider:
                     // after them comes a spacer as wide as the panel, with the

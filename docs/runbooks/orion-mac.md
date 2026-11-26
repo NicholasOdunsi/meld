@@ -104,3 +104,16 @@ on this Mac:
   item deleted. Shared outbox at `~/Library/Application Support/Orion/shelf-outbox`
   kept. Orion 1.0.3 and `com.orion.app` keychain left in place.
 - [x] Owner disconnected the old Shelf device row in web Settings → Shelf.
+
+## Workspace (Part 1)
+
+Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project.
+
+- Check that the dotted workspace shows the animated keyboard and four-tool dock. Watch the caption and highlighted key cycle through ⌥, D, C, O and T. With Reduce Motion on, the tour holds on ⌥.
+- Open Docs, Canvas, Browser and Terminal with D, C, O and T. Check the full pane, side-by-side, three-pane and 2×2 layouts. Close a pane and check that the others reflow. Press the letter for an open tool from the workspace background and check that its pane flashes.
+- Click into a pane and check that it receives the keyboard and gains an outline. Click the workspace background or press Escape to release pane focus. Use ⇧⌘K to switch to Classic view and back.
+- Type a title and body in Docs, switch projects and return. The draft should survive. Import a PDF, check the Quick Look preview, then return with “Your doc.” Type `cot` in the editor and check that it opens no tools.
+- In Browser, submit `apple.com` and check that the page loads and the HTTPS lock appears. Search for `pixel art` and check that DuckDuckGo opens. Typing in the address field should open no tools.
+- In Terminal, run `pwd` and `ls`. Check that the shell starts in your home directory and that typing letters goes to the shell. Close the pane and check from a separate terminal that the pane's shell process has exited.
+- Open Canvas, pan and zoom, and check that clicking the board gives Canvas focus. Open a Build Star preview from Classic view, switch back, and open Canvas. Check the preview position and the live edit pencil. Close Canvas, then check that Classic chat still loads.
+- Drag a PDF over the workspace and check the gold drop outline. Release it and check Quick Look and Waly's question. Drop a second file and check that it replaces the preview. From the workspace background, paste a GitHub URL and check that Browser opens it and that Waly names the repo. Paste into Docs and check that it inserts text into the draft. Paste plain text from the workspace background and check that Docs previews it and preserves the draft.

@@ -28,20 +28,31 @@ struct BrowserPane: View {
         }
         .onChange(of: url, initial: true) { _, new in
             guard let new else { return }
-            address = new.absoluteString
-            _ = page.load(URLRequest(url: new))
+            navigate(to: new)
         }
         .onChange(of: page.url) { _, new in if let new { address = new.absoluteString } }
     }
 
     private func go() {
+        let destination: URL?
         switch DropClassifier.classify(text: address) {
         case .webLink(let link), .githubRepo(_, _, let link):
-            url = link
+            destination = link
         default:
             var search = URLComponents(string: "https://duckduckgo.com/")!
             search.queryItems = [URLQueryItem(name: "q", value: address)]
-            url = search.url
+            destination = search.url
         }
+        guard let destination else { return }
+        if destination == url {
+            navigate(to: destination)
+        } else {
+            url = destination
+        }
+    }
+
+    private func navigate(to destination: URL) {
+        address = destination.absoluteString
+        _ = page.load(URLRequest(url: destination))
     }
 }

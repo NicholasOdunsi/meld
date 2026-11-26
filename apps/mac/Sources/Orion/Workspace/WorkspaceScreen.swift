@@ -1,6 +1,8 @@
+import AppKit
 import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// A project's workspace: up to four tool panes over a dotted surface, the
@@ -10,24 +12,26 @@ struct WorkspaceScreen: View {
     let webView: WKWebView
     @FocusState private var rootFocused: Bool
     @State private var tourTool: WorkspaceTool?
+    @State private var isDropTargeted = false
     @Environment(\.colorScheme) private var scheme
 
-    private var model: WorkspaceModel? { frame.currentProject.map { frame.workspace(for: $0.id) } }
-
     var body: some View {
-        if let model {
-            content(model)
+        if let projectID = frame.currentProject?.id {
+            content(frame.workspace(for: projectID), projectID: projectID)
         }
     }
 
-    private func content(_ model: WorkspaceModel) -> some View {
+    private func content(_ model: WorkspaceModel, projectID: String) -> some View {
         ZStack(alignment: .bottom) {
             // Keeps the app's one web view mounted: its frame bridge feeds the sidebar.
-            WebViewHost(webView: webView)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if !model.panes.tools.contains(.canvas) {
+                WebViewHost(webView: webView)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.identity)
+            }
             DottedBackground()
                 .contentShape(.rect)
                 .onTapGesture { model.clearFocus(); rootFocused = true }
@@ -41,18 +45,38 @@ struct WorkspaceScreen: View {
                     ForEach(Array(model.panes.tools.enumerated()), id: \.element) { index, tool in
                         let rect = rects[index]
                         PaneChrome(tool: tool, isFocused: model.focused == tool, isFlashing: model.flashing == tool,
-                                   close: { model.close(tool) }) {
-                            paneContent(tool, model: model)
+                                   close: {
+                                       let wasFocused = model.focused == tool
+                                       model.close(tool)
+                                       if wasFocused { rootFocused = true }
+                                   }) {
+                            paneContent(tool, model: model, projectID: projectID)
+                                .id(projectID)
                         }
-                        .simultaneousGesture(TapGesture().onEnded { model.focused = tool })
                         .frame(width: rect.width, height: rect.height)
+                        .background {
+                            PanePointerObserver {
+                                if !frame.isShowingDialog, model.panes.tools.contains(tool) {
+                                    model.focused = tool
+                                }
+                            }
+                            .allowsHitTesting(false)
+                        }
                         .offset(x: rect.minX, y: rect.minY)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        .transition(tool == .canvas ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
                     }
                 }
                 .animation(.snappy(duration: OrionMotion.standard), value: model.panes.tools)
             }
             .padding(OrionSpacing.md)
+            WalyLayer(message: model.waly)
+                .padding(.trailing, OrionSpacing.lg)
+                .padding(.bottom, OrionSpacing.md)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .allowsHitTesting(false)
+            if isDropTargeted {
+                dropHighlight
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ToolDock(open: model.panes.tools, highlighted: model.panes.tools.isEmpty ? tourTool : nil) { model.request($0) }
@@ -62,7 +86,24 @@ struct WorkspaceScreen: View {
         .focusable()
         .focused($rootFocused)
         .focusEffectDisabled()
-        .onAppear { rootFocused = true }
+        .onDrop(of: Self.inputTypes, isTargeted: $isDropTargeted) { providers in
+            accept(providers, into: model)
+        }
+        .onPasteCommand(of: Self.inputTypes) { providers in
+            guard rootFocused, model.focused == nil else { return }
+            _ = accept(providers, into: model)
+        }
+        .onChange(of: projectID, initial: true) { _, _ in
+            model.clearFocus()
+            rootFocused = true
+        }
+        .onExitCommand { model.clearFocus(); rootFocused = true }
+        .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
+            frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
+        }
+        .onChange(of: model.panes.tools.contains(.canvas)) { _, visible in
+            frame.setWorkspaceCanvas(visible)
+        }
         .onKeyPress(phases: .down) { press in
             if press.key == .escape { model.clearFocus(); rootFocused = true; return .handled }
             guard let character = press.characters.first,
@@ -75,17 +116,101 @@ struct WorkspaceScreen: View {
         }
     }
 
-    /// Tasks 5–8 replace each placeholder with the real pane.
+    private static let inputTypes: [UTType] = [.fileURL, .url, .plainText]
+
+    private var dropHighlight: some View {
+        let outline = RoundedRectangle(cornerRadius: OrionRadius.large)
+        let gold = OrionColor.summerYellow.color
+        return outline
+            .fill(gold.opacity(0.06))
+            .overlay(outline.strokeBorder(gold, style: StrokeStyle(lineWidth: 3, dash: [10, 8])))
+            .overlay {
+                Text("Let go to open")
+                    .font(OrionFont.ui(size: 14, weight: .bold))
+                    .foregroundStyle(gold)
+                    .padding(OrionSpacing.sm)
+                    .background(OrionColorRole.canvas.resolve(in: scheme), in: RoundedRectangle(cornerRadius: OrionRadius.small))
+            }
+            .padding(OrionSpacing.md)
+            .allowsHitTesting(false)
+    }
+
+    private func accept(_ providers: [NSItemProvider], into model: WorkspaceModel) -> Bool {
+        guard let projectID = frame.currentProject?.id else { return false }
+        for provider in providers {
+            guard let type = Self.inputTypes.first(where: {
+                provider.hasItemConformingToTypeIdentifier($0.identifier)
+            }) else { continue }
+
+            // Begin loading while the drop still has access to the provider.
+            provider.loadItem(forTypeIdentifier: type.identifier) { @Sendable value, _ in
+                let item: DroppedItem?
+                if type == .plainText, let text = (value as? String) ?? (value as? Data).flatMap({ String(data: $0, encoding: .utf8) }) {
+                    item = DropClassifier.classify(text: text)
+                } else if let url = (value as? URL) ?? (value as? Data).flatMap({ URL(dataRepresentation: $0, relativeTo: nil) }) {
+                    item = url.isFileURL ? DropClassifier.classify(fileURL: url) : DropClassifier.classify(text: url.absoluteString)
+                } else {
+                    item = nil
+                }
+                guard let item else { return }
+                Task { @MainActor in
+                    model.receive(item)
+                    if case .file(let url) = item,
+                       frame.currentProject?.id == projectID,
+                       let id = await frame.stageStreamAttachment(url) {
+                        model.pendingAttachmentIDs.append(id)
+                    }
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     @ViewBuilder
-    func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel) -> some View {
+    func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(projectID: frame.currentProject?.id ?? "",
-                     droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }))
+            DocsPane(projectID: projectID,
+                     droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
+                     droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:
             BrowserPane(url: Binding(get: { model.browserURL }, set: { model.browserURL = $0 }))
-        case .canvas, .terminal:
-            Text(tool.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .canvas:
+            CanvasBoard(frame: frame, webView: webView)
+        case .terminal:
+            TerminalPane(directory: FileManager.default.homeDirectoryForCurrentUser)
+        }
+    }
+}
+
+/// Native pane contents handle mouse events directly. Observe the click without
+/// consuming it so SwiftUI and AppKit panes use the same focus outline.
+private struct PanePointerObserver: NSViewRepresentable {
+    let onClick: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+
+    func updateNSView(_ view: ObserverView, context: Context) { view.onClick = onClick }
+
+    final class ObserverView: NSView {
+        var onClick: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                if let self, event.window === window, !isHiddenOrHasHiddenAncestor,
+                   bounds.contains(convert(event.locationInWindow, from: nil)) {
+                    onClick?()
+                }
+                return event
+            }
         }
     }
 }

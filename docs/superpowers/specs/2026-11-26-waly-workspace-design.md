@@ -174,17 +174,19 @@ System Settings. Everything else in the workspace still works.
   - **Canvas.** The existing web canvas board, moved out of `ProjectScreen`'s side
     panel into a pane. Reuse the same `WKWebView` and the `canvasPreviews` overlay so
     Build previews and live edit keep working.
-  - **Browser.** A new `WKWebView` with a URL field. Build previews ("Run it") open
-    here.
+  - **Browser.** A SwiftUI WebKit view with an address and search field. Classic
+    view’s “Run it” action continues to open Build previews in the system browser.
   - **Terminal.** [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)
     (`LocalProcessTerminalView`, MIT licence, a new SwiftPM dependency) running the
-    user's login shell in the linked build folder or `~`.
+    user's login shell in `~`. Starting in the linked Build folder is a follow-up
+    once Build exposes that folder to the native app.
 - **Drop and paste.** `.onDrop(of: [.fileURL, .url, .plainText])` on the whole
   workspace. ⌘V while the root has focus reads the pasteboard. Both go through
   `DropClassifier`, open the right pane, then set Waly to **Needs you** with the bubble
-  "What do you want me to do with <name>?". Dropped files are staged with the same
+  "What do you want me to do with <name>?". Plain text opens in a temporary Docs
+  preview so it does not replace the saved draft. Dropped files are staged with the same
   upload path as `ChatComposer` (around `ChatComposer.swift:299`), so they become
-  attachments on the next request.
+  attachments on the next request. Answering Waly by voice arrives in Part 2.
 
 ### Waly input (`Workspace/Waly/`)
 

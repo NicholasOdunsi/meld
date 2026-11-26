@@ -47,8 +47,14 @@ final class FrameModel {
     private(set) var canvasPreviewFocus: (starID: String, requestID: UUID)?
 
     var canvasPreviews: [CanvasPreview] {
-        guard projectPanel == .canvas, let room = snapshot?.currentRoomID,
-              let stars = previewStars[room] else { return [] }
+        let room: String? = if isClassicProjectView {
+            projectPanel == .canvas ? snapshot?.currentRoomID : nil
+        } else if let project = currentProject, workspaces[project.id]?.panes.tools.contains(.canvas) == true {
+            workspaceCanvasRoomID
+        } else {
+            nil
+        }
+        guard let room, let stars = previewStars[room] else { return [] }
         return stars.keys.sorted().compactMap { id in
             guard let url = buildPreview.runningURL(for: id), let title = stars[id] else { return nil }
             return CanvasPreview(id: id, title: title, url: url)
@@ -59,10 +65,14 @@ final class FrameModel {
         guard let stream = visibleStream, let star = stream.stars.first(where: { $0.id == starID }) else { return }
         guard await buildPreview.start(starID) != nil else { return }
         previewStars[stream.roomID, default: [:]][starID] = star.title
-        guard snapshot?.currentRoomID == stream.roomID else { return }
-        if projectPanel != .canvas { togglePanel(.canvas) }
-        canvasStarID = starID
-        canvasScreenID = nil
+        guard visibleStream?.roomID == stream.roomID else { return }
+        if isClassicProjectView {
+            if projectPanel != .canvas { togglePanel(.canvas) }
+            canvasStarID = starID
+            canvasScreenID = nil
+        } else {
+            workspace(for: stream.projectID).request(.canvas)
+        }
         canvasPreviewFocus = (starID, UUID())
     }
 
@@ -158,8 +168,25 @@ final class FrameModel {
     var isClassicProjectView: Bool {
         get { currentProject.map { classicProjectIDs.contains($0.id) } ?? false }
         set {
-            guard let id = currentProject?.id else { return }
-            if newValue { classicProjectIDs.insert(id) } else { classicProjectIDs.remove(id) }
+            guard newValue != isClassicProjectView, let id = currentProject?.id else { return }
+            if newValue {
+                classicProjectIDs.insert(id)
+                guard let snapshot, snapshot.destination == .project(id) else { return }
+                if projectPanel == .canvas {
+                    sidebarWasOpenBeforeCanvas = isSidebarOpen
+                    isSidebarOpen = false
+                }
+                if let room = snapshot.currentRoomID {
+                    let tab = projectPanel == .canvas ? "user-flows" : "conversation"
+                    navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)")
+                }
+            } else {
+                classicProjectIDs.remove(id)
+                if let sidebarWasOpenBeforeCanvas {
+                    isSidebarOpen = sidebarWasOpenBeforeCanvas
+                    self.sidebarWasOpenBeforeCanvas = nil
+                }
+            }
         }
     }
 
@@ -231,6 +258,20 @@ final class FrameModel {
     }
 
     func updateStream(_ value: StreamSnapshot) { stream = value }
+
+    /// Only route the board once the bridge confirms the room for the selected project.
+    var workspaceCanvasRoomID: String? {
+        guard !isClassicProjectView, let projectID = currentProject?.id,
+              let snapshot, snapshot.destination == .project(projectID) else { return nil }
+        return snapshot.currentRoomID
+    }
+
+    /// The workspace pane shares the board's web route while Classic keeps its own panel state.
+    func setWorkspaceCanvas(_ visible: Bool) {
+        guard let workspaceID = snapshot?.workspaceID, let room = workspaceCanvasRoomID else { return }
+        let tab = visible ? "user-flows" : "conversation"
+        navigate(to: "/\(workspaceID)/rooms/\(room)?tab=\(tab)")
+    }
 
     /// Opens `panel`, or closes it when it's already open. A Star lives inside
     /// Constellations, so the Constellations icon while a Star is open goes
@@ -476,7 +517,7 @@ final class FrameModel {
             canvasStarID = nil
             canvasScreenID = nil
             openStarID = newProjectID.flatMap { starByProject[$0] }
-            if projectPanel == .canvas {
+            if projectPanel == .canvas, let newProjectID, classicProjectIDs.contains(newProjectID) {
                 sidebarWasOpenBeforeCanvas = isSidebarOpen
                 isSidebarOpen = false
             }

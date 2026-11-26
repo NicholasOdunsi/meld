@@ -15,8 +15,9 @@ final class WorkspaceModel {
     var focused: WorkspaceTool?
     private(set) var flashing: WorkspaceTool?
     var waly: WalyMessage?
-    /// Item dropped into Docs; Task 4 shows it in QuickLook.
+    /// File or text currently previewed in Docs.
     var droppedFile: URL?
+    var droppedText: String?
     /// URL the Browser pane should show next.
     var browserURL: URL?
     /// Attachment IDs staged for Waly's next request (Part 2 sends them).
@@ -32,10 +33,29 @@ final class WorkspaceModel {
         }
     }
 
+    func receive(_ item: DroppedItem) {
+        switch item {
+        case .file(let url):
+            droppedFile = url
+            droppedText = nil
+        case .githubRepo(_, _, let url), .webLink(let url):
+            browserURL = url
+        case .text(let text):
+            guard !text.isEmpty else { return }
+            droppedFile = nil
+            droppedText = text
+        }
+        if !panes.tools.contains(item.tool) { request(item.tool) }
+        waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)
+    }
+
     func close(_ tool: WorkspaceTool) {
         panes.close(tool)
         if focused == tool { focused = nil }
-        if tool == .docs { droppedFile = nil }
+        if tool == .docs {
+            droppedFile = nil
+            droppedText = nil
+        }
     }
 
     func clearFocus() { focused = nil }

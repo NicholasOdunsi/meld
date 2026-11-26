@@ -128,6 +128,50 @@ struct FrameModelTests {
         #expect(model.isSidebarOpen)
     }
 
+    @Test func workspaceCanvasRoutesOnlyTheSelectedProjectWithoutChangingClassicPanels() async {
+        let model = FrameModel()
+        let commander = FakeFrameCommander()
+        model.commander = commander
+        model.update(snapshot("/rooms/main"))
+        model.setWorkspaceCanvas(true)
+        await settle()
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=user-flows"])
+        #expect(model.projectPanel == nil)
+        #expect(model.isSidebarOpen)
+
+        model.open(.project("p2"))
+        model.setWorkspaceCanvas(false)
+        await settle()
+        #expect(commander.navigatedPaths().last == "/ws/rooms/other")
+        #expect(commander.navigatedPaths().count == 2)
+
+        model.update(snapshot("/rooms/other"))
+        model.setWorkspaceCanvas(false)
+        await settle()
+        #expect(commander.navigatedPaths().last == "/ws/rooms/other?tab=conversation")
+    }
+
+    @Test func returningToClassicFromWorkspaceCanvasRestoresTheConversationRoute() async {
+        let model = FrameModel()
+        let commander = FakeFrameCommander()
+        let projectID = UUID().uuidString
+        model.commander = commander
+        model.update(FrameSnapshot(
+            workspaceID: ws,
+            path: "/\(ws)/rooms/main?tab=user-flows",
+            projects: [FrameProject(id: projectID, name: "Orion", icon: "rocket", color: "teal")],
+            tabs: [FrameTab(id: "main", projectID: projectID, name: "Main", createdAt: "1")],
+            hasTasteUpdates: false
+        ))
+        model.workspace(for: projectID).request(.canvas)
+        defer { model.isClassicProjectView = false }
+
+        model.isClassicProjectView = true
+        await settle()
+        #expect(model.projectPanel == nil)
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=conversation"])
+    }
+
     @Test func canvasOpenedFromAStarKeepsThatConversationUntilReturnOrClose() {
         let model = FrameModel()
         model.update(snapshot("/rooms/main"))

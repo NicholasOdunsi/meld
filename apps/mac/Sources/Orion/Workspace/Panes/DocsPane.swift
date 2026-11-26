@@ -8,6 +8,7 @@ import SwiftUI
 struct DocsPane: View {
     let projectID: String
     @Binding var droppedFile: URL?
+    @Binding var droppedText: String?
     @State private var doc = WorkspaceDoc.empty
     @State private var lastLoaded: WorkspaceDoc?
     @Environment(\.colorScheme) private var scheme
@@ -17,17 +18,18 @@ struct DocsPane: View {
         Group {
             if let droppedFile {
                 VStack(spacing: 0) {
-                    HStack {
-                        Button { self.droppedFile = nil } label: {
-                            HStack(spacing: OrionSpacing.xxs) { PixelIconView(.caretLeft); Text("Your doc") }
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Text(droppedFile.lastPathComponent).foregroundStyle(.secondary)
-                    }
-                    .font(OrionFont.ui(size: 12))
-                    .padding(OrionSpacing.xs)
+                    previewHeader(droppedFile.lastPathComponent)
                     QuickLookView(url: droppedFile)
+                }
+            } else if let droppedText {
+                VStack(spacing: 0) {
+                    previewHeader("Dropped text")
+                    ScrollView {
+                        Text(droppedText)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(OrionSpacing.md)
+                    }
                 }
             } else {
                 pad
@@ -44,6 +46,22 @@ struct DocsPane: View {
             guard !projectID.isEmpty, let lastLoaded, new != lastLoaded else { return }
             if (try? store.save(new, projectID: projectID)) != nil { self.lastLoaded = new }
         }
+    }
+
+    private func previewHeader(_ title: String) -> some View {
+        HStack {
+            Button {
+                droppedFile = nil
+                droppedText = nil
+            } label: {
+                HStack(spacing: OrionSpacing.xxs) { PixelIconView(.caretLeft); Text("Your doc") }
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Text(title).foregroundStyle(.secondary)
+        }
+        .font(OrionFont.ui(size: 12))
+        .padding(OrionSpacing.xs)
     }
 
     private var pad: some View {
