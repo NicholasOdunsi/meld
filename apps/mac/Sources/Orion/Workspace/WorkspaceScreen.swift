@@ -9,6 +9,7 @@ struct WorkspaceScreen: View {
     @Bindable var frame: FrameModel
     let webView: WKWebView
     @FocusState private var rootFocused: Bool
+    @State private var tourTool: WorkspaceTool?
     @Environment(\.colorScheme) private var scheme
 
     private var model: WorkspaceModel? { frame.currentProject.map { frame.workspace(for: $0.id) } }
@@ -34,7 +35,7 @@ struct WorkspaceScreen: View {
                 let rects = PaneLayout.frames(count: model.panes.tools.count, in: geometry.size, gap: OrionSpacing.xs)
                 ZStack(alignment: .topLeading) {
                     if model.panes.tools.isEmpty {
-                        EmptyStatePlaceholder()   // Task 4 replaces with EmptyStateKeyboard()
+                        EmptyStateKeyboard { tourTool = $0.tool }
                             .frame(width: geometry.size.width, height: geometry.size.height)
                     }
                     ForEach(Array(model.panes.tools.enumerated()), id: \.element) { index, tool in
@@ -54,7 +55,7 @@ struct WorkspaceScreen: View {
             .padding(OrionSpacing.md)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ToolDock(open: model.panes.tools, highlighted: nil) { model.request($0) }
+            ToolDock(open: model.panes.tools, highlighted: model.panes.tools.isEmpty ? tourTool : nil) { model.request($0) }
                 .padding(.bottom, OrionSpacing.md)
         }
         .font(OrionFont.ui(size: 13))
@@ -82,10 +83,6 @@ struct WorkspaceScreen: View {
             Text(tool.title).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-}
-
-private struct EmptyStatePlaceholder: View {
-    var body: some View { Text("Press D, C, O or T").foregroundStyle(.secondary) }
 }
 
 /// The dotted surface from the mockups (22 pt grid, faint dots). Colour only, no shadows.
