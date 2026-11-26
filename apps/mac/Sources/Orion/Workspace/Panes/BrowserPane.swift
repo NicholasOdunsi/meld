@@ -24,7 +24,7 @@ struct BrowserPane: View {
             .padding(.horizontal, OrionSpacing.sm).padding(.vertical, OrionSpacing.xs)
             .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: RoundedRectangle(cornerRadius: OrionRadius.small))
             .padding(OrionSpacing.xs)
-            .padding(.trailing, OrionSpacing.xxl)
+            .padding(.trailing, OrionSpacing.xl)
             WebView(page)
         }
         .onChange(of: url, initial: true) { _, new in

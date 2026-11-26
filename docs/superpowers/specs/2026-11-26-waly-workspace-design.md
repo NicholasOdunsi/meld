@@ -160,8 +160,8 @@ System Settings. Everything else in the workspace still works.
   `WorkspaceToolPalette`, floating above the bottom edge. Tooltips show shortcuts
   and the button background indicates which tools are open. Click a tool or drag it
   from the palette onto the workspace to open its pane. Releasing a drag over
-  the palette or outside the workspace leaves the panes as they were. A colored
-  close tab sits at the top edge of each opaque tool surface. The drop highlight, `WalyLayer`, and the
+  the palette or outside the workspace leaves the panes as they were. A plain X
+  closes each pane from its top-right corner. The drop highlight, `WalyLayer`, and the
   planned `CircleOverlay` layer above the workspace.
 - **Pane focus.** `@FocusState` per pane. The workspace root is focusable, and when it
   has focus, `onKeyPress` routes D/C/O through `PaneShortcut`. Clicking empty space or

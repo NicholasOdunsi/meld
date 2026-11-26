@@ -14,32 +14,18 @@ struct PaneChrome<Content: View>: View {
 
     private var focusColor: Color { OrionColorRole.focus.resolve(in: scheme) }
 
-    private var tabColor: Color {
-        switch tool {
-        case .docs: OrionColor.summerYellow.color
-        case .canvas: OrionColor.kryptoniteGreen.color
-        case .browser: OrionColor.dayBreakBlue.color
-        case .terminal: OrionColor.candyPink.color
-        }
-    }
-
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 Button(action: close) {
                     PixelIconView(.x)
-                        .foregroundStyle(scheme == .dark ? tabColor : OrionColor.black.color)
-                        .padding(.horizontal, OrionSpacing.sm)
-                        .frame(height: OrionSpacing.lg)
-                        .background(
-                            WorkspaceChrome.surface(in: scheme, tint: 0.15).mix(with: tabColor, by: 0.16),
-                            in: UnevenRoundedRectangle(bottomLeadingRadius: OrionRadius.medium, bottomTrailingRadius: OrionRadius.medium)
-                        )
+                        .padding(OrionSpacing.xs)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, OrionSpacing.md)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                .padding(OrionSpacing.xxs)
                 .help("Close \(tool.title)")
                 .accessibilityLabel("Close \(tool.title)")
             }
