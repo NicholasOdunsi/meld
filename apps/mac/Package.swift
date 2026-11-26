@@ -12,6 +12,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../packages/orion-design-system"),
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.4"),
     ],
     targets: [
         .target(name: "ShelfCore", swiftSettings: [.swiftLanguageMode(.v6)]),
@@ -23,6 +24,7 @@ let package = Package(
                 "OrionAppCore",
                 .product(name: "OrionDesignSystem", package: "orion-design-system"),
                 .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             resources: [.copy("Resources/ProviderMarks"), .copy("Resources/PreviewEdit"), .copy("Resources/Workspace")],
             swiftSettings: [.swiftLanguageMode(.v6)]
