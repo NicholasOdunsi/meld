@@ -79,7 +79,13 @@ struct WorkspaceScreen: View {
         .background {
             WalyInputObserver(
                 tap: { if !frame.isShowingDialog { waly.tap() } },
-                pointer: { waly.pointer = $0 }
+                pointer: { waly.pointer = $0 },
+                // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
+                escape: {
+                    guard !frame.isShowingDialog, waly.state.isVisible || waly.reply != nil else { return false }
+                    waly.cancel()
+                    return true
+                }
             )
             .allowsHitTesting(false)
         }
@@ -101,32 +107,42 @@ struct WorkspaceScreen: View {
             model.clearFocus()
             rootFocused = true
         }
-        .onChange(of: model.waly) { _, question in
-            guard let question else { return }
-            waly.pendingQuestion = question
-            model.waly = nil
-        }
         .onAppear {
             waly.speaker = { WalyVoice.speak($0) }
             waly.stopSpeaking = { WalyVoice.stop() }
-            // Captures only the frame, the model and a weak controller (never `self`,
-            // whose @State holds the controller), so the controller can't retain itself.
+            // Captures only the frame and a weak controller (never `self`, whose @State
+            // holds the controller), so the controller can't retain itself. The project's
+            // model is looked up when it's needed: this view stays the same across projects.
             let controller = waly
             let frame = frame
+            controller.takePendingQuestion = {
+                frame.currentProject.map { frame.workspace(for: $0.id) }?.takeWalyQuestion()
+            }
             controller.onSend = { [weak controller] transcript, strokes in
-                guard let controller else { return }
+                guard let controller, let project = frame.currentProject else { return }
+                let session = controller.session
+                let model = frame.workspace(for: project.id)
                 let captured = await WalyCapture.circles(for: strokes, model: model)
                 var ids: [String] = []
                 for item in captured {
+                    guard controller.isCurrent(session) else { return }
                     guard let png = item.png else { continue }
                     let url = FileManager.default.temporaryDirectory.appending(path: "waly-circle-\(UUID().uuidString).png")
                     guard (try? png.write(to: url)) != nil else { continue }
-                    if let id = await frame.stageStreamAttachment(url) { ids.append(id) }
+                    if let id = await frame.stageStreamAttachment(url) {
+                        ids.append(id)
+                    } else {
+                        frame.errorMessage = nil // The picture is just left out; no alert.
+                    }
                     try? FileManager.default.removeItem(at: url)
                 }
-                await Self.sendToWaly(transcript, frame: frame, waly: controller, model: model,
+                await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
                                       circles: captured.map(\.circle), extraAttachmentIDs: ids)
             }
+        }
+        // Orion went to the background: the microphone turns off.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if waly.state.isListening { waly.cancel() }
         }
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
@@ -140,6 +156,7 @@ struct WorkspaceScreen: View {
         .onDisappear {
             waly.cancel()
             waly.onSend = nil
+            waly.takePendingQuestion = nil
         }
         .onExitCommand { waly.cancel(); model.clearFocus(); rootFocused = true }
         .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
@@ -165,17 +182,15 @@ struct WorkspaceScreen: View {
         }
     }
 
-    @MainActor
-    func sendToWaly(_ transcript: String, model: WorkspaceModel, circles: [WalyCircle], extraAttachmentIDs: [String]) async {
-        await Self.sendToWaly(transcript, frame: frame, waly: waly, model: model,
-                              circles: circles, extraAttachmentIDs: extraAttachmentIDs)
-    }
-
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
     /// Static so closures stored on the controller (`onSend`) can call it without capturing the view.
+    /// `session` is the controller's session when the send began; esc or a new summon since then
+    /// makes this do nothing.
     @MainActor
-    static func sendToWaly(_ transcript: String, frame: FrameModel, waly: WalyController, model: WorkspaceModel,
-                           circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+    static func sendToWaly(_ transcript: String, frame: FrameModel, waly: WalyController, session: Int,
+                           model: WorkspaceModel, circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+        // Cancelled while the circled pictures were taken or staged: open nothing, send nothing.
+        guard waly.isCurrent(session), waly.state == .thinking else { return }
         let (tool, rest) = WalyIntent.parse(transcript)
         if let tool {
             model.request(tool)
@@ -195,10 +210,11 @@ struct WorkspaceScreen: View {
         let known = Set(frame.visibleStream?.messages.map(\.id) ?? [])
         let (provider, chosen) = frame.selectedStreamModel
         let attachments = model.pendingAttachmentIDs + extraAttachmentIDs
+        guard waly.isCurrent(session), waly.state == .thinking else { return }
         let sent = await frame.sendStream(body, provider: provider, model: chosen, attachmentIDs: attachments)
         if sent { model.pendingAttachmentIDs.removeAll() }
         // Cancelled (esc, or the workspace went away) while sending: stay quiet.
-        guard waly.state == .thinking else { return }
+        guard waly.isCurrent(session), waly.state == .thinking else { return }
         guard sent else {
             frame.errorMessage = nil // Waly says it; no second alert.
             waly.say(.pill("I couldn't send that. Tap ⌥ to try again"))

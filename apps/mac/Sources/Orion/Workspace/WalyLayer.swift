@@ -47,17 +47,21 @@ struct WalyLayer: View {
 struct WalyInputObserver: NSViewRepresentable {
     let tap: () -> Void
     let pointer: (CGPoint) -> Void
+    /// esc was pressed; returns true when Waly used it (the event then goes no further).
+    let escape: () -> Bool
 
     func makeNSView(context: Context) -> ObserverView { ObserverView() }
     func updateNSView(_ view: ObserverView, context: Context) {
         view.tap = tap
         view.pointer = pointer
+        view.escape = escape
     }
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) { view.stop() }
 
     final class ObserverView: NSView {
         var tap: (() -> Void)?
         var pointer: ((CGPoint) -> Void)?
+        var escape: (() -> Bool)?
         private var monitor: Any?
         private weak var observedWindow: NSWindow?
         private var previousAcceptsMouseMoved = false
@@ -75,8 +79,8 @@ struct WalyInputObserver: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved, .leftMouseDragged]
             ) { [weak self] event in
-                self?.observe(event)
-                return event
+                guard let self else { return event }
+                return self.observe(event) ? nil : event
             }
         }
 
@@ -88,10 +92,11 @@ struct WalyInputObserver: NSViewRepresentable {
             detector = OptionTapDetector()
         }
 
-        private func observe(_ event: NSEvent) {
+        /// Returns true when the event was used up and must not reach the view under it.
+        private func observe(_ event: NSEvent) -> Bool {
             guard event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor else {
                 detector.interrupt()
-                return
+                return false
             }
             switch event.type {
             case .flagsChanged:
@@ -111,7 +116,9 @@ struct WalyInputObserver: NSViewRepresentable {
                 if event.type == .leftMouseDown || event.type == .rightMouseDown {
                     pointer?(convert(event.locationInWindow, from: nil))
                 }
+                if event.type == .keyDown, event.keyCode == 53, escape?() == true { return true }
             }
+            return false
         }
     }
 }

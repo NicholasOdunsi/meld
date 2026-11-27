@@ -80,10 +80,62 @@ struct WalyControllerTests {
 
     @Test func aDroppedQuestionShowsOnSummon() async {
         let (waly, _, _) = make()
-        waly.pendingQuestion = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        let model = WorkspaceModel()
+        model.waly = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        waly.takePendingQuestion = { model.takeWalyQuestion() }
         waly.tap(); await waly.settle()
         #expect(waly.reply?.text == "What do you want me to do with brief.pdf?")
-        #expect(waly.pendingQuestion == nil)
+        #expect(model.waly == nil)
+    }
+
+    @Test func aDroppedQuestionStaysWithItsProject() async {
+        let (waly, _, _) = make()
+        let a = WorkspaceModel(), b = WorkspaceModel()
+        let current = CurrentProject(a)
+        waly.takePendingQuestion = { current.model.takeWalyQuestion() }
+        a.waly = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        current.model = b // switch project before summoning
+        waly.cancel()
+        waly.tap(); await waly.settle()
+        #expect(waly.reply == nil)
+        waly.cancel()
+        current.model = a
+        waly.tap(); await waly.settle()
+        #expect(waly.reply?.text == "What do you want me to do with brief.pdf?")
+    }
+
+    @Test func aSecondTapBeforeTheMicOpensNeverStartsIt() async {
+        let (waly, listener, cursor) = make()
+        var sent: [String] = []
+        waly.onSend = { text, _ in sent.append(text) }
+        listener.holdStart = true
+        listener.heard = "hello"
+        waly.tap()
+        await drain()
+        waly.tap() // still waiting for permission / the speech model
+        #expect(listener.cancelled == 1)
+        #expect(waly.state == .didntCatch)
+        #expect(waly.reply == .pill("Didn't catch that. Tap ⌥ and try again"))
+        #expect(cursor.events == [true, false])
+        listener.release() // the start finishes late
+        await drain()
+        #expect(listener.stopped == 0)
+        #expect(sent.isEmpty)
+        #expect(waly.state == .didntCatch)
+    }
+
+    @Test func aSendIsNoLongerCurrentAfterEscAndSummon() async {
+        let (waly, listener, _) = make()
+        var session: Int?
+        waly.onSend = { [weak waly] _, _ in session = waly?.session }
+        listener.heard = "make it blue"
+        waly.tap(); await waly.settle()
+        waly.tap(); await waly.settle()
+        guard let sent = session else { Issue.record("onSend was not called"); return }
+        #expect(waly.isCurrent(sent))
+        waly.cancel()
+        waly.tap(); await waly.settle()
+        #expect(!waly.isCurrent(sent))
     }
 
     @Test func tappingAgainClearsTheBubble() async {
@@ -256,7 +308,8 @@ extension WalyControllerTests {
         var stops = 0
         waly.speaker = { spoken.append($0) }
         waly.stopSpeaking = { stops += 1 }
-        waly.pendingQuestion = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        let question = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        waly.takePendingQuestion = { question }
         waly.tap(); await waly.settle()
         #expect(waly.reply?.text == "What do you want me to do with brief.pdf?")
         #expect(spoken.isEmpty)
@@ -321,3 +374,8 @@ extension WalyControllerTests {
 }
 
 @MainActor final class CursorLog { var events: [Bool] = [] }
+
+@MainActor final class CurrentProject {
+    var model: WorkspaceModel
+    init(_ model: WorkspaceModel) { self.model = model }
+}

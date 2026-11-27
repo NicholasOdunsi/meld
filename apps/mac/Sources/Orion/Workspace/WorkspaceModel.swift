@@ -48,6 +48,12 @@ final class WorkspaceModel {
         waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)
     }
 
+    /// Waly's question about the last drop, handed over once (Waly shows it on the next summon).
+    func takeWalyQuestion() -> WalyMessage? {
+        defer { waly = nil }
+        return waly
+    }
+
     func close(_ tool: WorkspaceTool) {
         panes.close(tool)
         paneRects[tool] = nil

@@ -10,7 +10,9 @@ final class WalyController {
     private(set) var reply: WalyReply?
     var anchor: CGPoint = .zero
     var pointer: CGPoint = .zero
-    var pendingQuestion: WalyReply?
+    /// Hands over (and clears) the current project's question about a dropped file, shown on summon.
+    /// Each project keeps its own on its `WorkspaceModel`, so a question never follows you to another project.
+    @ObservationIgnored var takePendingQuestion: (@MainActor () -> WalyReply?)?
     /// Circles drawn while listening, in workspace coordinates.
     private(set) var strokes: [[CGPoint]] = []
     /// The trail was handed to a send and is fading out.
@@ -32,7 +34,7 @@ final class WalyController {
     @ObservationIgnored private var fadeTimer: Task<Void, Never>?
     /// Bumped by every summon and cancel; a start or stop from an older summon
     /// checks it and does nothing.
-    @ObservationIgnored private var session = 0
+    @ObservationIgnored private(set) var session = 0
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
     /// Follows Orion's answer to the last request Waly sent.
@@ -52,6 +54,9 @@ final class WalyController {
     func tap() {
         if state.isListening { send() } else if state.next(.tap) != nil { summon() }
     }
+
+    /// True while nothing has summoned or cancelled Waly since `session` was read.
+    func isCurrent(_ session: Int) -> Bool { self.session == session }
 
     /// Waly sent a request and is following Orion's answer.
     var isAwaitingReply: Bool { tracker != nil }
@@ -185,9 +190,8 @@ final class WalyController {
         clearStrokes()
         apply(.tap)
         anchor = pointer
-        if let pendingQuestion {
-            say(pendingQuestion)
-            self.pendingQuestion = nil
+        if let question = takePendingQuestion?() {
+            say(question)
         } else {
             reply = nil
         }
@@ -210,6 +214,21 @@ final class WalyController {
     }
 
     private func send() {
+        // Tapped again before the microphone opened (permission prompt, model download):
+        // stop the start so the microphone never turns on after the second tap.
+        if state == .summoned {
+            session += 1
+            work?.cancel()
+            work = nil
+            listener.cancel()
+            micOpen = false
+            apply(.tap) // → thinking
+            anchor = pointer
+            showCursor(false)
+            say(.pill("Didn't catch that. Tap ⌥ and try again"))
+            apply(.nothingHeard)
+            return
+        }
         let session = session
         let previous = work
         apply(.tap) // → thinking
