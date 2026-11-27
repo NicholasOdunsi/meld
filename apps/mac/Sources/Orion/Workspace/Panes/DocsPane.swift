@@ -74,8 +74,10 @@ struct DocsPane: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     growingEditor(minimumHeight: max(0, viewport.size.height - headerHeight - OrionSpacing.lg * 2 - OrionSpacing.xs))
                 }
-                .padding(.horizontal, OrionSpacing.xl)
-                .padding(.vertical, OrionSpacing.lg)
+                .padding(.horizontal, OrionSpacing.xxl)
+                .padding(.vertical, OrionSpacing.xl)
+                .frame(maxWidth: OrionSize.contentWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .background(CompactScrollerProbe(hidesWhenContentFits: true))
             }
         }
@@ -85,7 +87,7 @@ struct DocsPane: View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             TextField("Untitled", text: $doc.title)
                 .textFieldStyle(.plain)
-                .font(OrionFont.ui(size: 44, weight: .bold))
+                .font(OrionFont.ui(size: 28, weight: .semibold))
             if doc.body.isEmpty {
                 HStack(spacing: OrionSpacing.xs) {
                     Text("Start typing or")

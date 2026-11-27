@@ -146,9 +146,7 @@ struct WorkspaceScreen: View {
                 if model.panes.tools.isEmpty {
                     EmptyStateKeyboard(
                         summon: { summonID = UUID() },
-                        openTool: { openTool($0, in: model) },
-                        summonID: summonID,
-                        message: model.waly
+                        openTool: { openTool($0, in: model) }
                     )
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }
@@ -226,6 +224,10 @@ struct WorkspaceScreen: View {
                        frame.currentProject?.id == projectID,
                        let id = await frame.stageStreamAttachment(url) {
                         model.pendingAttachmentIDs.append(id)
+                    } else if case .file = item {
+                        // The file is already open in Docs. A failed chat upload
+                        // should not cover that preview with an error.
+                        frame.errorMessage = nil
                     }
                 }
             }

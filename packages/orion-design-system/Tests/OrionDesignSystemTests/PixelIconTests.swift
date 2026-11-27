@@ -11,6 +11,15 @@ struct PixelIconTests {
         }
     }
 
+    @Test func toolbarGlyphsHaveReadableLighterMasks() {
+        for icon in [OrionIcon.fileArrowUp, .palette, .globe, .x] {
+            let regular = PixelIcon.pixels(icon, weight: .regular).filter { $0 }.count
+            let bold = PixelIcon.pixels(icon).filter { $0 }.count
+            #expect(regular > 4)
+            #expect(regular < bold)
+        }
+    }
+
     @Test func xIsMirrorSymmetric() {
         let p = PixelIcon.pixels(.x)
         for row in 0..<16 { for col in 0..<16 { #expect(p[row * 16 + col] == p[row * 16 + (15 - col)]) } }

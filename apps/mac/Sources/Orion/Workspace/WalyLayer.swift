@@ -2,7 +2,7 @@ import AppKit
 import OrionDesignSystem
 import SwiftUI
 
-/// Mounted only for a summons. The wand pops up, swings once, and falls away.
+/// Mounted only for a summons beside an open pane. The wand swings once and falls away.
 struct WalyLayer: View {
     let message: WalyMessage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,10 +32,10 @@ struct WalyLayer: View {
                     .accessibilityLabel("Waly")
             }
         }
-        .task { await playSummon() }
+        .task { await playSwing() }
     }
 
-    private func playSummon() async {
+    private func playSwing() async {
         if reduceMotion {
             opacity = 1
         } else {
@@ -62,6 +62,7 @@ struct WalyLayer: View {
             // A new summons or leaving the workspace removes this animation.
         }
     }
+
 }
 
 /// Observe a standalone Option tap within the workspace window without consuming events.

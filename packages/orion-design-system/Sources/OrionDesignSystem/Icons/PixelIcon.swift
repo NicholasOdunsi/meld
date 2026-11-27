@@ -1,15 +1,15 @@
 import CoreGraphics
 import SwiftUI
 
-/// Phosphor (bold) drawn onto a coarse grid and kept as hard squares, so the
+/// Phosphor drawn onto a coarse grid and kept as hard squares, so the
 /// icons match Orion's pixel art. Rasterised once per icon and cached.
 public enum PixelIcon {
     @MainActor private static var cache: [String: [Bool]] = [:]
 
     /// Row-major, top row first. A pixel is lit when the antialiased coverage passes ~43%.
     @MainActor
-    public static func pixels(_ icon: OrionIcon, grid: Int = 16) -> [Bool] {
-        let key = "\(icon.rawValue)-\(grid)"
+    public static func pixels(_ icon: OrionIcon, grid: Int = 16, weight: OrionIcon.Weight = .bold) -> [Bool] {
+        let key = "\(icon.rawValue)-\(grid)-\(weight)"
         if let cached = cache[key] { return cached }
         var alpha = [UInt8](repeating: 0, count: grid * grid)
         alpha.withUnsafeMutableBytes { buffer in
@@ -20,7 +20,7 @@ public enum PixelIcon {
             // SVG is y-down; flip so memory row 0 is the icon's top row.
             context.translateBy(x: 0, y: CGFloat(grid))
             context.scaleBy(x: scale, y: -scale)
-            context.addPath(icon.path(.bold).cgPath)
+            context.addPath(icon.path(weight).cgPath)
             context.fillPath()
         }
         let lit = alpha.map { $0 > 110 }
@@ -33,14 +33,16 @@ public enum PixelIcon {
 public struct PixelIconView: View {
     private let icon: OrionIcon
     private let scale: Int
+    private let weight: OrionIcon.Weight
 
-    public init(_ icon: OrionIcon, scale: Int = 1) {
+    public init(_ icon: OrionIcon, scale: Int = 1, weight: OrionIcon.Weight = .bold) {
         self.icon = icon
         self.scale = max(1, min(scale, 3))
+        self.weight = weight
     }
 
     public var body: some View {
-        let lit = PixelIcon.pixels(icon)
+        let lit = PixelIcon.pixels(icon, weight: weight)
         let side = CGFloat(16 * scale)
         Canvas { context, _ in
             var path = Path()

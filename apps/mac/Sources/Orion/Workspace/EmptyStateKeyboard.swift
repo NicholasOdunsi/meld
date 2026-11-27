@@ -6,8 +6,6 @@ import SwiftUI
 struct EmptyStateKeyboard: View {
     let summon: () -> Void
     let openTool: (WorkspaceTool) -> Void
-    let summonID: UUID?
-    let message: WalyMessage?
     @Environment(\.colorScheme) private var scheme
 
     private static let keyHeight = OrionSpacing.xl
@@ -68,19 +66,10 @@ struct EmptyStateKeyboard: View {
     @ViewBuilder
     private func key(_ label: String, isSummon: Bool) -> some View {
         if isSummon {
-            Button(action: summon) { Keycap(label: label, primary: true, isActive: summonID != nil) }
+            Button(action: summon) { Keycap(label: label, primary: true) }
                 .buttonStyle(KeycapPress())
                 .accessibilityLabel("Summon Waly")
                 .help("Summon Waly (⌥)")
-                .overlay(alignment: .bottom) {
-                    if let summonID {
-                        WalyLayer(message: message)
-                            .id(summonID)
-                            .fixedSize()
-                            .offset(y: -Self.keyHeight - OrionSpacing.xxs)
-                            .allowsHitTesting(false)
-                    }
-                }
         } else if let letter = label.first, let tool = WorkspaceTool(key: letter) {
             Button { openTool(tool) } label: { Keycap(label: label, primary: false) }
                 .buttonStyle(KeycapPress())
@@ -96,8 +85,8 @@ struct EmptyStateKeyboard: View {
 private struct Keycap: View {
     let label: String
     let primary: Bool
-    var isActive = false
     @State private var hovered = false
+    @State private var glow = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -105,23 +94,24 @@ private struct Keycap: View {
         let ink = OrionColorRole.textPrimary.resolve(in: scheme)
         let surface = WorkspaceChrome.surface(in: scheme, tint: hovered ? 0.24 : 0.17)
         let shape = RoundedRectangle(cornerRadius: OrionRadius.small)
+        let restingGlow = primary && glow
         KeyboardGlyph(label: label)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(primary ? OrionColor.black.color : ink.opacity(hovered ? 1 : 0.72))
+            .foregroundStyle(primary ? OrionColor.dayBreakBlue.textForeground.color : ink.opacity(hovered ? 1 : 0.72))
             .background {
                 if primary {
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                OrionColor.gray.color.mix(with: OrionColor.offWhite.color, by: hovered ? 0.75 : 0.61),
-                                OrionColor.gray.color.mix(with: OrionColor.offWhite.color, by: isActive ? 0.24 : 0.42),
+                                OrionColor.dayBreakBlue.color.mix(with: OrionColor.offWhite.color, by: hovered || restingGlow ? 0.22 : 0.08),
+                                OrionColor.dayBreakBlue.color.mix(with: OrionColor.electricBlue.color, by: 0.1),
                             ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
-                    .overlay(shape.strokeBorder(OrionColor.offWhite.color.opacity(0.42)))
-                    .shadow(color: OrionColor.offWhite.color.opacity(hovered ? 0.24 : 0.11), radius: OrionSpacing.xxs)
+                    .overlay(shape.strokeBorder(OrionColor.offWhite.color.opacity(restingGlow ? 0.72 : 0.4)))
+                    .shadow(color: OrionColor.dayBreakBlue.color.opacity(restingGlow ? 0.7 : 0.32), radius: restingGlow ? OrionSpacing.xs : OrionSpacing.xxs)
                 } else {
                     shape.fill(surface)
                         .overlay(shape.strokeBorder(ink.opacity(0.10)))
@@ -130,6 +120,10 @@ private struct Keycap: View {
             .shadow(color: OrionColor.black.color.opacity(0.25), radius: 1, y: 1)
             .contentShape(shape)
             .onHover { hovered = $0 }
+            .onAppear {
+                guard primary, !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { glow = true }
+            }
             .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: hovered)
     }
 }

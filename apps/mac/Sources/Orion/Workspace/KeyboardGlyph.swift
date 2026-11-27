@@ -8,21 +8,22 @@ struct KeyboardGlyph: View {
     var body: some View {
         if let rows = Self.glyphs[label] {
             Canvas { context, _ in
-                let pixel = 1.5
+                let pixel = 1.7
+                let step = 2.15
                 var path = Path()
                 for (row, mask) in rows.enumerated() {
                     for column in 0..<5 where mask & (1 << (4 - column)) != 0 {
-                        path.addRect(CGRect(x: Double(column) * pixel, y: Double(row) * pixel, width: pixel, height: pixel))
+                        path.addRect(CGRect(x: Double(column) * step, y: Double(row) * step, width: pixel, height: pixel))
                     }
                 }
                 context.fill(path, with: .foreground)
             }
-            .frame(width: 7.5, height: 10.5)
+            .frame(width: 4 * 2.15 + 1.7, height: 6 * 2.15 + 1.7)
         } else {
             Text(label)
-                .font(OrionFont.ui(size: label == "⌥" ? 15 : 11, weight: .semibold))
+                .font(OrionFont.ui(size: label == "⌥" ? 16 : 12, weight: .regular))
                 .lineLimit(1)
-                .minimumScaleFactor(0.55)
+                .minimumScaleFactor(0.6)
         }
     }
 

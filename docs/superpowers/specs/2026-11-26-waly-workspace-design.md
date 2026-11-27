@@ -16,8 +16,8 @@ plus **Waly**, the pixel star-wand who listens to you and does the work.
 1. **Open a project and see the empty workspace.** The project fills the Orion window
    with the sidebar hidden. Home, the selected project tab and New Project sit
    beside the traffic lights. The project tab has a close button.
-   The pixel-lettered keyboard stays still at rest. Click ⌥ for a single pop-up and swing from
-   Waly. D, C and O open Docs, Canvas and Browser.
+   The pixel-lettered keyboard rests quietly, with ⌥ in Orion blue. Clicking ⌥ does not
+   show a wand; that arrives with the real summon. D, C and O open Docs, Canvas and Browser.
 2. **Open tools.** Press D, C or O, click their keycaps, or use the floating palette.
    Up to **three tools** can be on screen at once:
    - 1 tool fills the space.
@@ -142,7 +142,8 @@ System Settings. Everything else in the workspace still works.
 - **Every other icon is Phosphor (bold weight), pixelated.** The design system already
   carries Phosphor's shapes (`OrionIcon` / `PhosphorPaths`). It gains the bold weight, and
   `PixelIcon` draws each icon onto a 16×16 grid at runtime, keeping only the squares
-  more than ~43% covered. `PixelIconView` shows them at 16, 32 or 48 pt only (whole
+  more than ~43% covered. The toolbar uses the regular outlines for thinner glyphs.
+  `PixelIconView` shows them at 16, 32 or 48 pt only (whole
   multiples), never in between. Phosphor is MIT-licensed.
 
 ### Pure logic in OrionAppCore (unit-tested)
