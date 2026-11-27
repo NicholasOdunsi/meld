@@ -12,6 +12,8 @@ final class WalyController {
     var pointer: CGPoint = .zero
     var pendingQuestion: WalyReply?
     @ObservationIgnored var onSend: (@MainActor (String) async -> Void)?
+    /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
+    @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
 
     let listener: any WalyListening
     @ObservationIgnored private let cursor: @MainActor (Bool) -> Void
@@ -24,6 +26,10 @@ final class WalyController {
     @ObservationIgnored private var session = 0
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
+    /// Follows Orion's answer to the last request Waly sent.
+    @ObservationIgnored private var tracker: WalyReplyTracker?
+    /// The room the tracked request was sent in; a stream from any other room ends tracking.
+    @ObservationIgnored private var trackedRoomID: String?
 
     static let pillLifetime: Duration = .seconds(4)
 
@@ -38,10 +44,45 @@ final class WalyController {
         if state.isListening { send() } else if state.next(.tap) != nil { summon() }
     }
 
+    /// Waly sent a request and is following Orion's answer.
+    var isAwaitingReply: Bool { tracker != nil }
+
+    /// Call right after a successful send with the message IDs that existed before it.
+    func track(knownMessageIDs: Set<String>) {
+        tracker = WalyReplyTracker(knownMessageIDs: knownMessageIDs)
+        trackedRoomID = nil
+    }
+
+    /// Call whenever the visible stream changes.
+    func observe(_ stream: StreamSnapshot?) {
+        guard let stream, var tracker else { return }
+        if let trackedRoomID, trackedRoomID != stream.roomID {
+            stopTracking()
+            return
+        }
+        trackedRoomID = stream.roomID
+        let events = tracker.update(messages: stream.messages, stars: stream.stars, busy: stream.orionBusy)
+        self.tracker = tracker
+        for event in events {
+            switch event {
+            case .say(let reply): say(reply)
+            case .state(let event):
+                apply(event)
+                if event == .done || event == .stuck { stopTracking() }
+            }
+        }
+    }
+
+    private func stopTracking() {
+        tracker = nil
+        trackedRoomID = nil
+    }
+
     /// esc: stop listening, or dismiss what Waly is showing.
     /// Also used when the workspace goes away, so it tears down the microphone
     /// and the wand cursor even when the state machine has nothing to cancel.
     func cancel() {
+        stopTracking()
         let cancellable = state.next(.cancel) != nil
         guard cancellable || cursorShown || micOpen || reply != nil else { return }
         session += 1
@@ -73,6 +114,7 @@ final class WalyController {
 
     func say(_ reply: WalyReply) {
         self.reply = reply
+        speaker?(reply.text)
         replyTimer?.cancel()
         guard reply.style == .pill else { return }
         replyTimer = Task { [weak self] in
@@ -86,6 +128,7 @@ final class WalyController {
     func settle() async { await work?.value }
 
     private func summon() {
+        stopTracking() // A new request replaces the old one.
         session += 1
         let session = session
         apply(.tap)

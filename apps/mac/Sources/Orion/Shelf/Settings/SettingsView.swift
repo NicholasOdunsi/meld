@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var appModel
+    @AppStorage(WalyVoice.defaultsKey) private var speakWaly = false
 
     var body: some View {
         @Bindable var appModel = appModel
@@ -22,6 +23,9 @@ struct SettingsView: View {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                 Button("Check for Updates…") { appModel.checkForUpdates?() }
                     .pointerStyle(.link)
+            }
+            Section("Waly") {
+                Toggle("Read Waly's replies aloud", isOn: $speakWaly)
             }
             Section("Waiting images") {
                 Button("Open outbox folder", systemImage: "folder", action: appModel.openOutboxFolder)

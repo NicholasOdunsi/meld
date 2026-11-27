@@ -179,4 +179,84 @@ extension WalyControllerTests {
     }
 }
 
+extension WalyControllerTests {
+    private typealias Message = (id: String, orion: Bool, text: String)
+
+    /// Messages get one-second-apart timestamps so `decode`'s sort keeps their order.
+    private func stream(messages: [Message], busy: Bool = false, room: String = "r") -> StreamSnapshot? {
+        StreamSnapshot.decode([
+            "roomId": room, "projectId": "p", "currentUserName": "Me", "orionBusy": busy,
+            "send": ["canSend": true],
+            "messages": messages.enumerated().map { index, message in
+                ["id": message.id, "authorName": message.orion ? "Orion" : "Me",
+                 "authorKind": message.orion ? "orion" : "human", "text": message.text,
+                 "createdAt": "2026-11-27T10:00:0\(index)Z", "delivery": "sent"]
+            },
+            "stars": [[String: Any]](),
+        ])
+    }
+
+    @Test func repliesDriveWaly() async {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap) // → thinking
+        waly.track(knownMessageIDs: [])
+        #expect(waly.isAwaitingReply)
+        let me: Message = ("me", false, "hi")
+        let answer: Message = ("a", true, "Which colour?")
+        let first = stream(messages: [me])
+        #expect(first != nil)
+        waly.observe(first)
+        #expect(waly.state == .working)
+        waly.observe(stream(messages: [me, answer]))
+        #expect(waly.state == .needsYou)
+        #expect(waly.reply == WalyReply(text: "Which colour?", style: .bubble))
+    }
+
+    @Test func aBusyAcknowledgementKeepsTrackingUntilBusyEnds() async {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap) // → thinking
+        waly.track(knownMessageIDs: [])
+        let me: Message = ("me", false, "write a welcome message")
+        let ack: Message = ("a", true, "On it.")
+        waly.observe(stream(messages: [me], busy: true))
+        waly.observe(stream(messages: [me, ack], busy: true))
+        #expect(waly.isAwaitingReply)
+        #expect(waly.state == .working)
+        waly.observe(stream(messages: [me, ack], busy: false))
+        #expect(!waly.isAwaitingReply)
+    }
+
+    @Test func summoningAgainStopsTracking() async {
+        let (waly, _, _) = make()
+        waly.track(knownMessageIDs: [])
+        waly.tap(); await waly.settle()
+        #expect(!waly.isAwaitingReply)
+    }
+
+    @Test func cancelStopsTracking() {
+        let (waly, _, _) = make()
+        waly.track(knownMessageIDs: [])
+        waly.cancel()
+        #expect(!waly.isAwaitingReply)
+    }
+
+    @Test func aDifferentRoomEndsTracking() async {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap) // → thinking
+        waly.track(knownMessageIDs: [])
+        let me: Message = ("me", false, "hi")
+        waly.observe(stream(messages: [me]))
+        waly.observe(stream(messages: [me], room: "other"))
+        #expect(!waly.isAwaitingReply)
+    }
+
+    @Test func spokenRepliesUseTheSpeaker() {
+        let (waly, _, _) = make()
+        var spoken: [String] = []
+        waly.speaker = { spoken.append($0) }
+        waly.say(.pill("Done"))
+        #expect(spoken == ["Done"])
+    }
+}
+
 @MainActor final class CursorLog { var events: [Bool] = [] }

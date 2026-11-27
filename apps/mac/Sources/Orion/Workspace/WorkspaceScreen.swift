@@ -103,12 +103,19 @@ struct WorkspaceScreen: View {
             waly.pendingQuestion = question
             model.waly = nil
         }
-        // Placeholder until Task 5 sends for real: keeps the loop closed.
         .onAppear {
+            waly.speaker = { WalyVoice.speak($0) }
             let controller = waly
-            controller.onSend = { [weak controller] _ in
-                controller?.say(.pill("Done"))
-                controller?.apply(.done)
+            controller.onSend = { [weak controller] transcript in
+                guard let controller else { return }
+                await sendToWaly(transcript, waly: controller, model: model, circles: [], extraAttachmentIDs: [])
+            }
+        }
+        .onChange(of: frame.visibleStream) { old, new in
+            waly.observe(new)
+            // A reply that adds canvas screens opens the Canvas (build previews show there too).
+            if let old, let new, new.screens.count > old.screens.count, waly.isAwaitingReply {
+                model.request(.canvas)
             }
         }
         // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
@@ -135,6 +142,44 @@ struct WorkspaceScreen: View {
             model.request(tool)
             return .handled
         }
+    }
+
+    @MainActor
+    func sendToWaly(_ transcript: String, model: WorkspaceModel, circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+        await sendToWaly(transcript, waly: waly, model: model, circles: circles, extraAttachmentIDs: extraAttachmentIDs)
+    }
+
+    /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
+    @MainActor
+    private func sendToWaly(_ transcript: String, waly: WalyController, model: WorkspaceModel,
+                            circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+        let (tool, rest) = WalyIntent.parse(transcript)
+        if let tool {
+            model.request(tool)
+            if rest.isEmpty, circles.isEmpty {
+                waly.say(.pill("Opened \(tool.title)"))
+                waly.apply(.done)
+                return
+            }
+        }
+        let body = WalyRequest.body(transcript: tool == nil ? transcript : rest, openTools: model.panes.tools,
+                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent,
+                                    circles: circles)
+        let known = Set(frame.visibleStream?.messages.map(\.id) ?? [])
+        let (provider, chosen) = frame.selectedStreamModel
+        let attachments = model.pendingAttachmentIDs + extraAttachmentIDs
+        let sent = await frame.sendStream(body, provider: provider, model: chosen, attachmentIDs: attachments)
+        if sent { model.pendingAttachmentIDs.removeAll() }
+        // Cancelled (esc, or the workspace went away) while sending: stay quiet.
+        guard waly.state == .thinking else { return }
+        guard sent else {
+            frame.errorMessage = nil // Waly says it; no second alert.
+            waly.say(.pill("I couldn't send that. Tap ⌥ to try again"))
+            waly.apply(.stuck)
+            return
+        }
+        waly.track(knownMessageIDs: known)
+        waly.observe(frame.visibleStream)
     }
 
     private func canDropTool(at location: CGPoint) -> Bool {
