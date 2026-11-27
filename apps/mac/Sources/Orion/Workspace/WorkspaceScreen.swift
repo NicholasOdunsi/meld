@@ -18,6 +18,7 @@ struct WorkspaceScreen: View {
     @State private var toolDrag: WorkspaceToolDrag?
     @State private var paneBounds: CGRect = .zero
     @State private var paletteBounds: CGRect = .zero
+    @State private var canvasFrame = WalyFrameBox()
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -69,6 +70,8 @@ struct WorkspaceScreen: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            CircleOverlay(controller: waly)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay(alignment: .topLeading) { WalyLayer(controller: waly, bounds: surfaceSize) }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
@@ -110,10 +113,19 @@ struct WorkspaceScreen: View {
             // whose @State holds the controller), so the controller can't retain itself.
             let controller = waly
             let frame = frame
-            controller.onSend = { [weak controller] transcript in
+            controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller else { return }
+                let captured = await WalyCapture.circles(for: strokes, model: model)
+                var ids: [String] = []
+                for item in captured {
+                    guard let png = item.png else { continue }
+                    let url = FileManager.default.temporaryDirectory.appending(path: "waly-circle-\(UUID().uuidString).png")
+                    guard (try? png.write(to: url)) != nil else { continue }
+                    if let id = await frame.stageStreamAttachment(url) { ids.append(id) }
+                    try? FileManager.default.removeItem(at: url)
+                }
                 await Self.sendToWaly(transcript, frame: frame, waly: controller, model: model,
-                                      circles: [], extraAttachmentIDs: [])
+                                      circles: captured.map(\.circle), extraAttachmentIDs: ids)
             }
         }
         .onChange(of: frame.visibleStream) { old, new in
@@ -230,6 +242,10 @@ struct WorkspaceScreen: View {
                             .id(projectID)
                     }
                     .frame(width: rect.width, height: rect.height)
+                    // Measured inside the offset so the rect includes it.
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
+                        model.paneRects[tool] = $0
+                    }
                     .background {
                         PanePointerObserver {
                             if !frame.isShowingDialog, model.panes.tools.contains(tool) {
@@ -312,9 +328,23 @@ struct WorkspaceScreen: View {
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:
-            BrowserPane(url: Binding(get: { model.browserURL }, set: { model.browserURL = $0 }))
+            BrowserPane(url: Binding(get: { model.browserURL }, set: { model.browserURL = $0 }),
+                        register: { [weak model] in model?.captures[.browser] = $0 })
         case .canvas:
+            // CanvasBoard lays the web view out to fill the pane, so its frame is the web view's.
             CanvasBoard(frame: frame, webView: webView)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
+                    canvasFrame.rect = $0
+                }
+                .onAppear {
+                    // Captures only the web view and the frame box, never `self`.
+                    let webView = webView
+                    let box = canvasFrame
+                    model.captures[.canvas] = WalyPaneCapture { rect in
+                        let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
+                        return (await WalyCapture.snapshot(webView, local: local), nil)
+                    }
+                }
         case .terminal:
             TerminalPane(directory: FileManager.default.homeDirectoryForCurrentUser)
         }

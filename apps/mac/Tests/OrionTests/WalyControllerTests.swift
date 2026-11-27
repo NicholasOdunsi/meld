@@ -37,7 +37,7 @@ struct WalyControllerTests {
     @Test func tapListensThenTapSends() async {
         let (waly, listener, cursor) = make()
         var sent: [String] = []
-        waly.onSend = { sent.append($0) }
+        waly.onSend = { text, _ in sent.append(text) }
         waly.tap()
         await waly.settle()
         #expect(waly.state == .listening)
@@ -143,7 +143,7 @@ extension WalyControllerTests {
     @Test func escInThinkingIgnoresTheLateTranscript() async {
         let (waly, listener, _) = make()
         var sent: [String] = []
-        waly.onSend = { sent.append($0) }
+        waly.onSend = { text, _ in sent.append(text) }
         listener.holdStart = true
         listener.heard = "too late"
         waly.tap()
@@ -278,6 +278,45 @@ extension WalyControllerTests {
         waly.speaker = { spoken.append($0) }
         waly.say(.pill("Done"))
         #expect(spoken == ["Done"])
+    }
+    @Test func strokesOnlyWhileListening() async {
+        let (waly, _, _) = make()
+        waly.beginStroke(at: .zero)
+        #expect(waly.strokes.isEmpty)
+        waly.tap(); await waly.settle()
+        waly.beginStroke(at: CGPoint(x: 1, y: 1))
+        #expect(waly.state == .pointing)
+        waly.extendStroke(to: CGPoint(x: 5, y: 5))
+        waly.endStroke()
+        #expect(waly.state == .listening)
+        #expect(waly.strokes == [[CGPoint(x: 1, y: 1), CGPoint(x: 5, y: 5)]])
+        #expect(waly.takeStrokes().count == 1)
+        #expect(waly.strokesFading)
+    }
+
+    @Test func circleBoundsCoverTheStroke() {
+        #expect(WalyCapture.bounds(of: [CGPoint(x: 10, y: 20), CGPoint(x: 40, y: 5), CGPoint(x: 25, y: 60)])
+                == CGRect(x: 10, y: 5, width: 30, height: 55))
+    }
+
+    @Test func sendHandsOverTheStrokes() async {
+        let (waly, listener, _) = make()
+        var got: [[CGPoint]] = []
+        waly.onSend = { _, strokes in got = strokes }
+        listener.heard = "what is this"
+        waly.tap(); await waly.settle()
+        waly.beginStroke(at: .zero); waly.extendStroke(to: CGPoint(x: 3, y: 3)); waly.endStroke()
+        waly.tap(); await waly.settle()
+        #expect(got == [[.zero, CGPoint(x: 3, y: 3)]])
+        #expect(waly.strokesFading)
+    }
+
+    @Test func escClearsStrokes() async {
+        let (waly, _, _) = make()
+        waly.tap(); await waly.settle()
+        waly.beginStroke(at: .zero); waly.extendStroke(to: CGPoint(x: 3, y: 3)); waly.endStroke()
+        waly.cancel()
+        #expect(waly.strokes.isEmpty)
     }
 }
 

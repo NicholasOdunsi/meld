@@ -11,7 +11,12 @@ final class WalyController {
     var anchor: CGPoint = .zero
     var pointer: CGPoint = .zero
     var pendingQuestion: WalyReply?
-    @ObservationIgnored var onSend: (@MainActor (String) async -> Void)?
+    /// Circles drawn while listening, in workspace coordinates.
+    private(set) var strokes: [[CGPoint]] = []
+    /// The trail was handed to a send and is fading out.
+    private(set) var strokesFading = false
+    /// Called with what was heard and the circles drawn while listening (workspace coordinates).
+    @ObservationIgnored var onSend: (@MainActor (String, [[CGPoint]]) async -> Void)?
     /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
     /// Never called while Waly is listening, so the microphone doesn't hear it.
     @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
@@ -24,6 +29,7 @@ final class WalyController {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var stateTimer: Task<Void, Never>?
     @ObservationIgnored private var replyTimer: Task<Void, Never>?
+    @ObservationIgnored private var fadeTimer: Task<Void, Never>?
     /// Bumped by every summon and cancel; a start or stop from an older summon
     /// checks it and does nothing.
     @ObservationIgnored private var session = 0
@@ -87,6 +93,7 @@ final class WalyController {
     func cancel() {
         stopTracking()
         stopSpeaking?()
+        clearStrokes()
         let cancellable = state.next(.cancel) != nil
         guard cancellable || cursorShown || micOpen || reply != nil else { return }
         session += 1
@@ -100,6 +107,45 @@ final class WalyController {
         replyTimer?.cancel()
         reply = nil
         if cancellable { apply(.cancel) }
+    }
+
+    func beginStroke(at point: CGPoint) {
+        guard state == .listening || state == .pointing else { return }
+        if strokesFading { clearStrokes() }
+        strokes.append([point])
+        apply(.dragBegan)
+    }
+
+    func extendStroke(to point: CGPoint) {
+        guard state == .pointing, !strokes.isEmpty else { return }
+        strokes[strokes.count - 1].append(point)
+    }
+
+    func endStroke() {
+        guard state == .pointing else { return }
+        if let last = strokes.last, last.count < 2 { strokes.removeLast() }
+        apply(.dragEnded)
+    }
+
+    /// Hands the strokes to the sender and fades the trail out 600 ms later.
+    func takeStrokes() -> [[CGPoint]] {
+        let taken = strokes
+        strokesFading = true
+        fadeTimer?.cancel()
+        fadeTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self else { return }
+            self.strokes = []
+            self.strokesFading = false
+        }
+        return taken
+    }
+
+    private func clearStrokes() {
+        fadeTimer?.cancel()
+        fadeTimer = nil
+        strokes = []
+        strokesFading = false
     }
 
     func apply(_ event: WalyState.Event) {
@@ -136,6 +182,7 @@ final class WalyController {
         stopSpeaking?() // The microphone must not hear Waly.
         session += 1
         let session = session
+        clearStrokes()
         apply(.tap)
         anchor = pointer
         if let pendingQuestion {
@@ -166,6 +213,7 @@ final class WalyController {
         let session = session
         let previous = work
         apply(.tap) // → thinking
+        let strokes = takeStrokes() // Before the async work: the trail starts fading now.
         anchor = pointer
         showCursor(false)
         if reply?.style == .bubble { reply = nil }
@@ -182,7 +230,7 @@ final class WalyController {
                 self.apply(.nothingHeard)
                 return
             }
-            await self.onSend?(text)
+            await self.onSend?(text, strokes)
         }
     }
 

@@ -18,6 +18,9 @@ final class WorkspaceModel {
     var browserURL: URL?
     /// Attachment IDs staged for Waly's next request (Part 2 sends them).
     var pendingAttachmentIDs: [String] = []
+    /// Where each open pane sits (workspace coordinates) and how to take its picture.
+    var paneRects: [WorkspaceTool: CGRect] = [:]
+    var captures: [WorkspaceTool: WalyPaneCapture] = [:]
 
     func request(_ tool: WorkspaceTool) {
         switch panes.request(tool) {
@@ -47,6 +50,8 @@ final class WorkspaceModel {
 
     func close(_ tool: WorkspaceTool) {
         panes.close(tool)
+        paneRects[tool] = nil
+        captures[tool] = nil
         if focused == tool { focused = nil }
         if tool == .docs {
             droppedFile = nil
