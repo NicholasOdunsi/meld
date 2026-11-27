@@ -7,6 +7,7 @@ import type { Computed } from "./live-messages";
 import { useFieldText } from "./field-text";
 import { AutoIcon, ColourRow, FieldCell, FieldRow, Section, SelectField, TextField } from "./inspector-ui";
 import { ICON_SIZE } from "./inspector-theme";
+import { PixelIcon } from "../chrome/tool-icons";
 import { displayFontName, displayValues, FAMILIES, WEIGHTS, type FieldView } from "./inspector-values";
 
 export type TweakPanelProps = {
@@ -130,7 +131,7 @@ export function TweakPanel(props: TweakPanelProps) {
   const isPending = props.isPending ?? false;
   const onTweak = (tweak: Tweak) => { if (!isPending) props.onTweak(tweak); };
   const view = displayValues(props.fields, computed);
-  const icon = (Glyph: typeof Type) => <Glyph size={ICON_SIZE.field} aria-hidden />;
+  const icon = (Glyph: typeof Type) => <PixelIcon icon={Glyph} size={ICON_SIZE.field} />;
   // Keyed by field only: a refresh updates the box in place (see useFieldText), and another
   // element (a different selectionKey) resets the typed text without remounting.
   const literal = (field: Field, name: string, isNumber: boolean, look: { icon?: ReactNode; letter?: string }) => (

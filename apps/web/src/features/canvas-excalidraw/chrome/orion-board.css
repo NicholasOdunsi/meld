@@ -28,7 +28,8 @@
 }
 
 /* The tool dock: a filled, floating column in the same surface as the pill under a screen (see
-   live/inspector-theme.ts for the values). The tool in use is a light tile with a dark icon. Inside
+   live/inspector-theme.ts for the values). The tool in use is a gray tile, the same gray as the
+   workspace toolbar's selected chip, with a solid icon. Inside
    Orion Mac, app/global.css makes every [data-variant] element transparent with !important, so these
    rules are more specific and !important on purpose; without them the dock and the selected tool
    vanish into the board. */
@@ -57,6 +58,29 @@
 .orion-board .orion-dock[data-testid="canvas-dock"] hr {
   border-color: var(--orion-i-divider);
 }
+.orion-pixel-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  overflow: hidden;
+}
+.orion-pixel-icon svg,
+.orion-pixel-icon canvas {
+  width: 100%;
+  height: 100%;
+}
+.orion-pixel-icon.is-ready svg {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.orion-pixel-icon canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
 .orion-board .orion-dock[data-testid="canvas-dock"] button[aria-pressed="true"] {
   background: var(--orion-i-btn-active-bg) !important;
   color: var(--orion-i-btn-active-fg) !important;
@@ -75,12 +99,16 @@
   color: var(--orion-i-btn-active-fg) !important;
 }
 .orion-shapes-menu {
-  min-width: calc(var(--spacing-8) * 4);
+  width: max-content;
+  min-width: 168px;
 }
-/* Left-aligned rows of equal width: icons line up in one column. */
+/* Left-aligned rows of equal width: icons line up in one column, and the name
+   keeps its width. A percentage width alone collapsed each row to the icon. */
 .orion-shapes-menu button {
   justify-content: flex-start !important;
-  width: 100%;
+  width: 100% !important;
+  min-width: max-content;
+  color: var(--orion-i-dock-fg) !important;
 }
 
 /* While the Triangle tool is active, the board takes a crosshair like Excalidraw's own shape tools. */

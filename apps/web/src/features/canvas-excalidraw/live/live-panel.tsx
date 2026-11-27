@@ -9,6 +9,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { X } from "lucide-react";
+import { PixelIcon } from "../chrome/tool-icons";
 import type { ScreenSource } from "@meld/screen-runtime/source";
 import { ICON_SIZE, PANEL_LAYOUT } from "./inspector-theme";
 import type { LiveIssue } from "./live-state";
@@ -21,7 +22,7 @@ export const LIVE_PANEL_WIDTH = PANEL_LAYOUT.width;
 export function PanelCloseButton({ onClick }: { onClick: () => void }) {
   return (
     <button type="button" className="orion-i-iconbtn" aria-label="Close" onClick={onClick}>
-      <X size={ICON_SIZE.close} aria-hidden />
+      <PixelIcon icon={X} size={ICON_SIZE.close} />
     </button>
   );
 }

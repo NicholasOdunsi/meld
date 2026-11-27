@@ -16,7 +16,7 @@ describe("inspector theme", () => {
     expect(INSPECTOR_VARS["--orion-i-pill-radius"]).toBe("16px");
     expect(INSPECTOR_VARS["--orion-i-pill-btn"]).toBe("34px");
     expect(INSPECTOR_VARS["--orion-i-btn-radius"]).toBe("10px");
-    expect(INSPECTOR_VARS["--orion-i-btn-active-bg"]).toBe("#e8e8e8");
+    expect(INSPECTOR_VARS["--orion-i-btn-active-bg"]).toBe("#3e3e3e");
     expect(INSPECTOR_VARS["--orion-i-btn-disabled-fg"]).toBe("#6b6b6b");
     expect(INSPECTOR_VARS["--orion-i-divider"]).toBe("#3d3d3d");
     expect(INSPECTOR_VARS["--orion-i-dock-radius"]).toBe("18px");

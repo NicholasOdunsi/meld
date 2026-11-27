@@ -15,6 +15,7 @@ import type { FormFactor } from "@meld/prototype";
 import type { CompileError, CompileResult } from "@meld/screen-runtime";
 import type { ScreenSource } from "@meld/screen-runtime/source";
 import type { PasteInput } from "./create-pasted-screen";
+import { PixelIcon } from "../chrome/tool-icons";
 import { detectScreenKind } from "./detect-kind";
 import { pasteTheme } from "./paste-theme";
 import { buildPastedSource, stylesheetNotice } from "./paste-source";
@@ -78,7 +79,7 @@ export function PasteDialog({ isOpen, onOpenChange, compile, onCreate, onNotice 
           <SegmentedControl label="Device" layout="fill" value={formFactor} onChange={(value) => setFormFactor(value as FormFactor)}>
             {FORM_FACTOR_CHOICES.map((choice) => {
               const Icon = FORM_FACTOR_ICONS[choice.value];
-              return <SegmentedControlItem key={choice.value} value={choice.value} label={choice.label} icon={<Icon size={16} />} />;
+              return <SegmentedControlItem key={choice.value} value={choice.value} label={choice.label} icon={<PixelIcon icon={Icon} size={16} />} />;
             })}
           </SegmentedControl>
           <TextArea

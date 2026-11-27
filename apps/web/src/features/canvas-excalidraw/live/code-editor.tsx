@@ -11,6 +11,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Button } from "@astryxdesign/core/Button";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Copy, Download } from "lucide-react";
+import { PixelIcon } from "../chrome/tool-icons";
 import type { CompileError } from "@meld/screen-runtime";
 import type { ScreenSource } from "@meld/screen-runtime/source";
 import type { Files } from "@meld/screen-runtime/edit/types";
@@ -299,7 +300,7 @@ export function CodeEditor(props: CodeEditorProps) {
             title="Copy"
             onClick={() => void perform("copy")}
           >
-            <Copy size={ICON_SIZE.bar} aria-hidden />
+            <PixelIcon icon={Copy} size={ICON_SIZE.bar} />
           </button>
           <button
             type="button"
@@ -308,7 +309,7 @@ export function CodeEditor(props: CodeEditorProps) {
             title="Download"
             onClick={() => void perform("download")}
           >
-            <Download size={ICON_SIZE.bar} aria-hidden />
+            <PixelIcon icon={Download} size={ICON_SIZE.bar} />
           </button>
         </HStack>
       </header>

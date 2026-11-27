@@ -7,6 +7,7 @@ import { Blend, CaseSensitive, Ellipsis, Equal, Minus, SquareRoundCorner } from 
 import { useFieldText } from "../live/field-text";
 import { ColourRow, FieldCell, FieldRow, Section, SelectField, TextField } from "../live/inspector-ui";
 import { ICON_SIZE } from "../live/inspector-theme";
+import { PixelIcon } from "./tool-icons";
 import { LIVE_PANEL_WIDTH, PanelCloseButton } from "../live/live-panel";
 import { applicableControls, clamp, MAX_STROKE_WIDTH, MAX_TEXT_SIZE, MIN_STROKE_WIDTH, MIN_TEXT_SIZE, type ShapeStyle, type StrokeStyle } from "./shape-style";
 
@@ -17,7 +18,7 @@ const STYLES: readonly { value: StrokeStyle; label: string }[] = [
 ];
 const CORNERS = [{ value: "square", label: "Square" }, { value: "rounded", label: "Rounded" }];
 const WHOLE_NUMBER = /^\d+$/;
-const icon = (Glyph: typeof Minus) => <Glyph size={ICON_SIZE.field} aria-hidden />;
+const icon = (Glyph: typeof Minus) => <PixelIcon icon={Glyph} size={ICON_SIZE.field} />;
 
 // Number fields are text boxes that commit on Enter or blur (a native number box fires on every keystroke).
 // They are never re-keyed by value: the box follows the element's value in place (useFieldText), so

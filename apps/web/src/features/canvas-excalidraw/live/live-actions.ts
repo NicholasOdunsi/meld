@@ -1,9 +1,9 @@
 import { createElement } from "react";
 import { CodeXml, Redo2, SquareMousePointer, Undo2 } from "lucide-react";
+import { PixelIcon } from "../chrome/tool-icons";
 import type { PillItem } from "../chrome/screen-pill";
 
-const ICON_SIZE = 17;
-const icon = (Icon: typeof CodeXml) => createElement(Icon, { size: ICON_SIZE, strokeWidth: 1.75, "aria-hidden": true });
+const icon = (glyph: typeof CodeXml) => createElement(PixelIcon, { icon: glyph, size: 16 });
 
 // What the pill under a screen offers, asleep or awake: Edit (only when it can be edited), Undo and
 // Redo (only with history), Code, in groups.

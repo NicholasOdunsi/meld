@@ -1,6 +1,7 @@
 "use client";
 import { useId, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ComponentType } from "react";
 import { CircleDashed } from "lucide-react";
+import { PixelIcon } from "../chrome/tool-icons";
 import { Popover } from "@astryxdesign/core/Popover";
 import { HStack } from "@astryxdesign/core/HStack";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -164,7 +165,7 @@ export function ColourField({ label, value, used, isDisabled, onChange, onClear,
             setOpen(false);
           }}
         >
-          <CircleDashed size={ICON_SIZE.field} aria-hidden />
+          <PixelIcon icon={CircleDashed} size={ICON_SIZE.field} />
           None
         </button>
       ) : null}
