@@ -295,4 +295,7 @@ System Settings. Everything else in the workspace still works.
   manual checklist.
 - **Open question for later, not blocking:** the window chrome (sidebar versus tabs).
   This spec doesn't change it.
+- **Follow-up (not in Part 2):** circling the Canvas sends a picture but not the canvas node ID, and
+  circling a live Build preview doesn't yet ask `PreviewEditor` for the source location. Both need a
+  small "what's at this point" call in the web board and the preview overlay.
 - **Follow-up (not in Part 2):** Waly stands where you sent from; it doesn't yet fly to a pane it opened.
