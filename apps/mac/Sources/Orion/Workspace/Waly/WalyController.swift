@@ -19,6 +19,11 @@ final class WalyController {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var stateTimer: Task<Void, Never>?
     @ObservationIgnored private var replyTimer: Task<Void, Never>?
+    /// Bumped by every summon and cancel; a start or stop from an older summon
+    /// checks it and does nothing.
+    @ObservationIgnored private var session = 0
+    /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
+    @ObservationIgnored private var micOpen = false
 
     static let pillLifetime: Duration = .seconds(4)
 
@@ -34,13 +39,22 @@ final class WalyController {
     }
 
     /// esc: stop listening, or dismiss what Waly is showing.
+    /// Also used when the workspace goes away, so it tears down the microphone
+    /// and the wand cursor even when the state machine has nothing to cancel.
     func cancel() {
-        guard state.next(.cancel) != nil else { return }
+        let cancellable = state.next(.cancel) != nil
+        guard cancellable || cursorShown || micOpen || reply != nil else { return }
+        session += 1
         work?.cancel()
-        if state.isListening { listener.cancel() }
+        work = nil
+        if micOpen {
+            listener.cancel()
+            micOpen = false
+        }
         showCursor(false)
+        replyTimer?.cancel()
         reply = nil
-        apply(.cancel)
+        if cancellable { apply(.cancel) }
     }
 
     func apply(_ event: WalyState.Event) {
@@ -72,6 +86,8 @@ final class WalyController {
     func settle() async { await work?.value }
 
     private func summon() {
+        session += 1
+        let session = session
         apply(.tap)
         anchor = pointer
         if let pendingQuestion {
@@ -81,14 +97,16 @@ final class WalyController {
             reply = nil
         }
         showCursor(true)
+        micOpen = true
         work = Task { [weak self] in
             guard let self else { return }
             do throws(WalyListenerFailure) {
                 try await self.listener.start()
-                guard !Task.isCancelled, self.state == .summoned else { return }
+                guard self.session == session, self.state == .summoned else { return }
                 self.apply(.ready)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard self.session == session else { return }
+                self.micOpen = false
                 self.showCursor(false)
                 self.say(WalyReply(text: error.message, style: .bubble))
                 self.apply(.needsYou)
@@ -97,6 +115,7 @@ final class WalyController {
     }
 
     private func send() {
+        let session = session
         let previous = work
         apply(.tap) // → thinking
         anchor = pointer
@@ -105,8 +124,11 @@ final class WalyController {
         work = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            guard self.session == session else { return }
             let text = await self.listener.stop()
-            guard !Task.isCancelled, self.state == .thinking else { return }
+            guard self.session == session else { return }
+            self.micOpen = false
+            guard self.state == .thinking else { return }
             guard !text.isEmpty else {
                 self.say(.pill("Didn't catch that. Tap ⌥ and try again"))
                 self.apply(.nothingHeard)

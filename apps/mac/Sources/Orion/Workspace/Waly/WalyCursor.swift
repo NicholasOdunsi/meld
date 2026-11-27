@@ -21,6 +21,8 @@ enum WalyCursor {
     /// Web views and text views reset the cursor from their cursor rects as the
     /// mouse moves. While the wand is pushed, set it again so it stays visible.
     /// Doesn't touch the cursor stack, so push/pop stay balanced.
+    @MainActor static var isPushed: Bool { pushed }
+
     @MainActor static func reassert() {
         guard pushed else { return }
         cursor?.set()

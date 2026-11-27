@@ -11,11 +11,16 @@ final class FakeListener: WalyListening {
     var failure: WalyListenerFailure?
     var heard = ""
     var started = 0, stopped = 0, cancelled = 0
+    /// When true, each `start()` waits until `release()` lets it through (oldest first).
+    var holdStart = false
+    private var held: [CheckedContinuation<Void, Never>] = []
 
     func start() async throws(WalyListenerFailure) {
         started += 1
+        if holdStart { await withCheckedContinuation { held.append($0) } }
         if let failure { throw failure }
     }
+    func release() { if !held.isEmpty { held.removeFirst().resume() } }
     func stop() async -> String { stopped += 1; return heard }
     func cancel() { cancelled += 1 }
 }
@@ -89,6 +94,88 @@ struct WalyControllerTests {
         waly.tap(); await waly.settle()
         #expect(waly.state == .listening)
         #expect(waly.reply == nil)
+    }
+}
+
+extension WalyControllerTests {
+    /// Lets released listener tasks run to completion.
+    private func drain() async { for _ in 0..<20 { await Task.yield() } }
+
+    @Test func cancelThenSummonAgainListens() async {
+        let (waly, listener, _) = make()
+        waly.tap(); await waly.settle()
+        waly.cancel()
+        waly.tap(); await waly.settle()
+        #expect(waly.state == .listening)
+        #expect(listener.cancelled >= 1)
+    }
+
+    @Test func anOldStartCannotMakeANewSummonReady() async {
+        let (waly, listener, _) = make()
+        listener.holdStart = true
+        waly.tap()
+        await drain()
+        waly.cancel()
+        waly.tap()
+        await drain()
+        listener.release() // the first summon's start finishes late
+        await drain()
+        #expect(waly.state == .summoned)
+        listener.release()
+        await waly.settle()
+        #expect(waly.state == .listening)
+    }
+
+    @Test func anOldStartFailureLeavesNoBubble() async {
+        let (waly, listener, cursor) = make()
+        listener.holdStart = true
+        listener.failure = .microphoneDenied
+        waly.tap()
+        await drain()
+        waly.cancel()
+        listener.release()
+        await drain()
+        #expect(waly.state == .resting)
+        #expect(waly.reply == nil)
+        #expect(cursor.events == [true, false])
+    }
+
+    @Test func escInThinkingIgnoresTheLateTranscript() async {
+        let (waly, listener, _) = make()
+        var sent: [String] = []
+        waly.onSend = { sent.append($0) }
+        listener.holdStart = true
+        listener.heard = "too late"
+        waly.tap()
+        await drain()
+        waly.tap() // thinking, still waiting for start
+        waly.cancel()
+        listener.release()
+        await drain()
+        #expect(sent.isEmpty)
+        #expect(waly.state == .resting)
+        #expect(waly.reply == nil)
+    }
+
+    @Test func escClearsAFadingPill() {
+        let (waly, _, _) = make()
+        waly.say(.pill("Done"))
+        waly.cancel()
+        #expect(waly.reply == nil)
+    }
+
+    @Test func cancelTearsDownEvenWithNothingToCancel() async {
+        let (waly, listener, cursor) = make()
+        listener.holdStart = true
+        waly.tap()
+        await drain()
+        waly.tap() // thinking: mic still opening
+        waly.cancel()
+        waly.cancel() // a second cancel (e.g. leaving the workspace) is harmless
+        #expect(listener.cancelled == 1)
+        #expect(cursor.events == [true, false])
+        listener.release()
+        await drain()
     }
 }
 

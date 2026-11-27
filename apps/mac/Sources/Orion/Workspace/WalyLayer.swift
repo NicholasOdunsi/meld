@@ -17,7 +17,7 @@ struct WalyLayer: View {
                     if let reply = controller.reply, reply.style == .bubble { WalyBubble(text: reply.text) }
                     if !live.isEmpty { WalyPill(text: live, isLive: true) }
                 }
-                .offset(x: clampX(controller.pointer.x + 30, width: 280), y: controller.pointer.y + 26)
+                .offset(x: clampX(controller.pointer.x + 30, width: 280), y: clampLiveY(controller.pointer.y + 26))
             } else if controller.state.isVisible || controller.reply != nil {
                 HStack(alignment: .top, spacing: OrionSpacing.xs) {
                     WalyFigure(state: controller.state, level: controller.listener.level)
@@ -29,12 +29,17 @@ struct WalyLayer: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        // Fills whatever it is laid over; `bounds` is only for clamping, so it never sizes the workspace.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.snappy(duration: OrionMotion.standard), value: controller.state)
         .allowsHitTesting(false)
     }
 
     private func clampX(_ x: CGFloat, width: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, x), max(OrionSpacing.sm, bounds.width - width)) }
+    /// Keeps the live words on screen and clear of the tool palette.
+    private func clampLiveY(_ y: CGFloat) -> CGFloat {
+        min(max(OrionSpacing.sm, y), max(OrionSpacing.sm, bounds.height - WorkspaceToolPalette.overlayHeight - 120))
+    }
     private func clampY(_ y: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, y - OrionSpacing.xxl), max(OrionSpacing.sm, bounds.height - 140)) }
 }
 
@@ -54,6 +59,8 @@ struct WalyInputObserver: NSViewRepresentable {
         var tap: (() -> Void)?
         var pointer: ((CGPoint) -> Void)?
         private var monitor: Any?
+        private weak var observedWindow: NSWindow?
+        private var previousAcceptsMouseMoved = false
         private var detector = OptionTapDetector()
 
         override var isFlipped: Bool { true }
@@ -62,6 +69,8 @@ struct WalyInputObserver: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stop()
             guard let window else { return }
+            observedWindow = window
+            previousAcceptsMouseMoved = window.acceptsMouseMovedEvents
             window.acceptsMouseMovedEvents = true
             monitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved, .leftMouseDragged]
@@ -74,6 +83,8 @@ struct WalyInputObserver: NSViewRepresentable {
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            observedWindow?.acceptsMouseMovedEvents = previousAcceptsMouseMoved
+            observedWindow = nil
             detector = OptionTapDetector()
         }
 
@@ -94,7 +105,7 @@ struct WalyInputObserver: NSViewRepresentable {
                 pointer?(convert(event.locationInWindow, from: nil))
                 // The monitor runs before the event is dispatched; views under the
                 // mouse reset the cursor afterwards, so put the wand back after them.
-                DispatchQueue.main.async { WalyCursor.reassert() }
+                if WalyCursor.isPushed { DispatchQueue.main.async { WalyCursor.reassert() } }
             default:
                 detector.interrupt()
                 if event.type == .leftMouseDown || event.type == .rightMouseDown {

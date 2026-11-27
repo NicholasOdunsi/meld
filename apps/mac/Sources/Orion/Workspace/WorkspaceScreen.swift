@@ -69,9 +69,8 @@ struct WorkspaceScreen: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            WalyLayer(controller: waly, bounds: surfaceSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .overlay(alignment: .topLeading) { WalyLayer(controller: waly, bounds: surfaceSize) }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
         .background {
@@ -105,7 +104,15 @@ struct WorkspaceScreen: View {
             model.waly = nil
         }
         // Placeholder until Task 5 sends for real: keeps the loop closed.
-        .onAppear { waly.onSend = { _ in waly.say(.pill("Done")); waly.apply(.done) } }
+        .onAppear {
+            let controller = waly
+            controller.onSend = { [weak controller] _ in
+                controller?.say(.pill("Done"))
+                controller?.apply(.done)
+            }
+        }
+        // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
+        .onDisappear { waly.cancel() }
         .onExitCommand { waly.cancel(); model.clearFocus(); rootFocused = true }
         .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
             frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
