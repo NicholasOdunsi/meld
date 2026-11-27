@@ -40,7 +40,7 @@ public struct OrionHatMark: View {
 
     /// SkewX about a bottom-near pivot (web `transform-origin: 50% 95%`).
     /// For skewX only the y pivot matters: x' = x + k·(y − 0.95·h).
-    nonisolated static func workingSwayTransform(skewRadians: Double, height: CGFloat) -> CGAffineTransform {
+    public nonisolated static func workingSwayTransform(skewRadians: Double, height: CGFloat) -> CGAffineTransform {
         let k = CGFloat(tan(skewRadians))
         let py = height * 0.95
         return CGAffineTransform(a: 1, b: 0, c: k, d: 1, tx: -k * py, ty: 0)
@@ -76,7 +76,7 @@ public struct OrionHatMark: View {
     }
 
     /// Matches the web keyframes: squash 2%, leap 5% (38% of height), land 8%, rest from 10%.
-    static func hopPose(_ p: Double) -> (lift: CGFloat, sx: CGFloat, sy: CGFloat) {
+    public nonisolated static func hopPose(_ p: Double) -> (lift: CGFloat, sx: CGFloat, sy: CGFloat) {
         func mix(_ a: Double, _ b: Double, _ f: Double) -> Double { a + (b - a) * f }
         switch p {
         case ..<0.02: let f = p / 0.02; return (0, mix(1, 1.12, f), mix(1, 0.86, f))
