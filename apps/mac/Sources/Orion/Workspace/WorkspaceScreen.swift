@@ -105,21 +105,30 @@ struct WorkspaceScreen: View {
         }
         .onAppear {
             waly.speaker = { WalyVoice.speak($0) }
+            waly.stopSpeaking = { WalyVoice.stop() }
+            // Captures only the frame, the model and a weak controller (never `self`,
+            // whose @State holds the controller), so the controller can't retain itself.
             let controller = waly
+            let frame = frame
             controller.onSend = { [weak controller] transcript in
                 guard let controller else { return }
-                await sendToWaly(transcript, waly: controller, model: model, circles: [], extraAttachmentIDs: [])
+                await Self.sendToWaly(transcript, frame: frame, waly: controller, model: model,
+                                      circles: [], extraAttachmentIDs: [])
             }
         }
         .onChange(of: frame.visibleStream) { old, new in
+            let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
             waly.observe(new)
             // A reply that adds canvas screens opens the Canvas (build previews show there too).
-            if let old, let new, new.screens.count > old.screens.count, waly.isAwaitingReply {
+            if let old, let new, new.screens.count > old.screens.count, awaiting {
                 model.request(.canvas)
             }
         }
         // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
-        .onDisappear { waly.cancel() }
+        .onDisappear {
+            waly.cancel()
+            waly.onSend = nil
+        }
         .onExitCommand { waly.cancel(); model.clearFocus(); rootFocused = true }
         .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
             frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
@@ -146,18 +155,24 @@ struct WorkspaceScreen: View {
 
     @MainActor
     func sendToWaly(_ transcript: String, model: WorkspaceModel, circles: [WalyCircle], extraAttachmentIDs: [String]) async {
-        await sendToWaly(transcript, waly: waly, model: model, circles: circles, extraAttachmentIDs: extraAttachmentIDs)
+        await Self.sendToWaly(transcript, frame: frame, waly: waly, model: model,
+                              circles: circles, extraAttachmentIDs: extraAttachmentIDs)
     }
 
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
+    /// Static so closures stored on the controller (`onSend`) can call it without capturing the view.
     @MainActor
-    private func sendToWaly(_ transcript: String, waly: WalyController, model: WorkspaceModel,
-                            circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+    static func sendToWaly(_ transcript: String, frame: FrameModel, waly: WalyController, model: WorkspaceModel,
+                           circles: [WalyCircle], extraAttachmentIDs: [String]) async {
         let (tool, rest) = WalyIntent.parse(transcript)
         if let tool {
             model.request(tool)
+            let opened = model.panes.tools.contains(tool)
+            if !opened, model.panes.tools.count >= PaneLayout.maxPanes {
+                waly.say(.pill("Close a pane first"))
+            }
             if rest.isEmpty, circles.isEmpty {
-                waly.say(.pill("Opened \(tool.title)"))
+                if opened { waly.say(.pill("Opened \(tool.title)")) }
                 waly.apply(.done)
                 return
             }

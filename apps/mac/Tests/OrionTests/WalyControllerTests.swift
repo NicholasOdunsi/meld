@@ -190,7 +190,7 @@ extension WalyControllerTests {
             "messages": messages.enumerated().map { index, message in
                 ["id": message.id, "authorName": message.orion ? "Orion" : "Me",
                  "authorKind": message.orion ? "orion" : "human", "text": message.text,
-                 "createdAt": "2026-11-27T10:00:0\(index)Z", "delivery": "sent"]
+                 "createdAt": "2026-11-27T10:00:\(String(format: "%02d", index))Z", "delivery": "sent"]
             },
             "stars": [[String: Any]](),
         ])
@@ -248,6 +248,28 @@ extension WalyControllerTests {
         waly.observe(stream(messages: [me]))
         waly.observe(stream(messages: [me], room: "other"))
         #expect(!waly.isAwaitingReply)
+    }
+
+    @Test func aReplayedQuestionIsNotSpokenIntoTheMicrophone() async {
+        let (waly, _, _) = make()
+        var spoken: [String] = []
+        var stops = 0
+        waly.speaker = { spoken.append($0) }
+        waly.stopSpeaking = { stops += 1 }
+        waly.pendingQuestion = WalyReply(text: "What do you want me to do with brief.pdf?", style: .bubble)
+        waly.tap(); await waly.settle()
+        #expect(waly.reply?.text == "What do you want me to do with brief.pdf?")
+        #expect(spoken.isEmpty)
+        #expect(stops == 1)
+    }
+
+    @Test func cancelStopsSpeaking() async {
+        let (waly, _, _) = make()
+        var stops = 0
+        waly.stopSpeaking = { stops += 1 }
+        waly.say(.pill("Done"))
+        waly.cancel()
+        #expect(stops == 1)
     }
 
     @Test func spokenRepliesUseTheSpeaker() {

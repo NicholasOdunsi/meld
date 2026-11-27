@@ -13,7 +13,10 @@ final class WalyController {
     var pendingQuestion: WalyReply?
     @ObservationIgnored var onSend: (@MainActor (String) async -> Void)?
     /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
+    /// Never called while Waly is listening, so the microphone doesn't hear it.
     @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
+    /// Silences any reply being read aloud (called before the microphone opens and on cancel).
+    @ObservationIgnored var stopSpeaking: (@MainActor () -> Void)?
 
     let listener: any WalyListening
     @ObservationIgnored private let cursor: @MainActor (Bool) -> Void
@@ -83,6 +86,7 @@ final class WalyController {
     /// and the wand cursor even when the state machine has nothing to cancel.
     func cancel() {
         stopTracking()
+        stopSpeaking?()
         let cancellable = state.next(.cancel) != nil
         guard cancellable || cursorShown || micOpen || reply != nil else { return }
         session += 1
@@ -114,7 +118,7 @@ final class WalyController {
 
     func say(_ reply: WalyReply) {
         self.reply = reply
-        speaker?(reply.text)
+        if !state.isListening { speaker?(reply.text) }
         replyTimer?.cancel()
         guard reply.style == .pill else { return }
         replyTimer = Task { [weak self] in
@@ -129,6 +133,7 @@ final class WalyController {
 
     private func summon() {
         stopTracking() // A new request replaces the old one.
+        stopSpeaking?() // The microphone must not hear Waly.
         session += 1
         let session = session
         apply(.tap)

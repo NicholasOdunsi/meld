@@ -14,4 +14,9 @@ enum WalyVoice {
         synthesizer.stopSpeaking(at: .immediate)
         synthesizer.speak(AVSpeechUtterance(string: text))
     }
+
+    /// Silences Waly at once (before the microphone opens, or on esc).
+    @MainActor static func stop() {
+        synthesizer.stopSpeaking(at: .immediate)
+    }
 }
