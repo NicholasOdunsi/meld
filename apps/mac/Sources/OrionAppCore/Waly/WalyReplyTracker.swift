@@ -13,10 +13,12 @@ public struct WalyReplyTracker: Sendable {
     private var lastStatus: StreamStar.Status?
     private var finished = false
     private var reportedWorking = false
+    /// A pill was spoken before any Star existed while the agent was still busy.
+    private var awaitingEnd = false
 
     public init(knownMessageIDs: Set<String>) { known = knownMessageIDs }
 
-    public mutating func update(messages: [StreamMessage], stars: [StreamStar]) -> [Event] {
+    public mutating func update(messages: [StreamMessage], stars: [StreamStar], busy: Bool = false) -> [Event] {
         guard !finished else { return [] }
         var events: [Event] = []
         if requestID == nil {
@@ -39,14 +41,23 @@ public struct WalyReplyTracker: Sendable {
             let shown = WalyReply.classify(reply.text, status: status)
             events.append(.say(shown))
             if shown.style == .bubble {
+                reportedWorking = false
+                awaitingEnd = false
                 events.append(.state(.needsYou))
                 return events
             }
-            if status != .working, status != .stuck {
+            if status == nil, busy {
+                awaitingEnd = true // Acknowledgement before the Star exists: keep tracking.
+            } else if status != .working, status != .stuck {
                 finished = true
                 events.append(.state(.done))
                 return events
             }
+        }
+        if awaitingEnd, status == nil, !busy {
+            finished = true
+            events.append(.state(.done))
+            return events
         }
         guard statusChanged, let status else { return events }
         switch status {

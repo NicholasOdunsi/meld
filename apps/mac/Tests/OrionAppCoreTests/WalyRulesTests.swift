@@ -171,4 +171,29 @@ struct WalyRulesTests {
         _ = t.update(messages: [message("me", orion: false)], stars: [star("me", .working)])
         do { let result = t.update(messages: [message("me", orion: false)], stars: [star("me", .stuck)]) == [.say(.pill("I got stuck. Tap ⌥ to tell me more")), .state(.stuck)]; #expect(result) }
     }
+
+    @Test func trackerKeepsTrackingAnAcknowledgementWhileBusy() {
+        var t = WalyReplyTracker(knownMessageIDs: [])
+        _ = t.update(messages: [message("me", orion: false)], stars: [])
+        let msgs = [message("me", orion: false), message("a", orion: true, "On it.")]
+        do { let r = t.update(messages: msgs, stars: [], busy: true); #expect(r == [.say(.pill("On it."))]) }
+        do { let r = t.update(messages: msgs, stars: [star("me", .working)], busy: true); #expect(r.isEmpty) }
+        do { let r = t.update(messages: msgs, stars: [star("me", .done)]); #expect(r == [.state(.done)]) }
+    }
+
+    @Test func trackerFinishesWhenBusyEndsWithoutAStar() {
+        var t = WalyReplyTracker(knownMessageIDs: [])
+        _ = t.update(messages: [message("me", orion: false)], stars: [])
+        let msgs = [message("me", orion: false), message("a", orion: true, "On it.")]
+        do { let r = t.update(messages: msgs, stars: [], busy: true); #expect(r == [.say(.pill("On it."))]) }
+        do { let r = t.update(messages: msgs, stars: [], busy: false); #expect(r == [.state(.done)]) }
+    }
+
+    @Test func trackerReportsWorkingAgainAfterNeedsYou() {
+        var t = WalyReplyTracker(knownMessageIDs: [])
+        _ = t.update(messages: [message("me", orion: false)], stars: [])
+        let msgs = [message("me", orion: false), message("a", orion: true, "Which colour?", replyTo: "me")]
+        do { let r = t.update(messages: msgs, stars: [star("me", .needs_you)]); #expect(r == [.say(WalyReply(text: "Which colour?", style: .bubble)), .state(.needsYou)]) }
+        do { let r = t.update(messages: msgs, stars: [star("me", .working)]); #expect(r == [.state(.working)]) }
+    }
 }
