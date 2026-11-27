@@ -1,6 +1,6 @@
 # Waly workspace: talk, point and drop instead of chat (design)
 
-Date: 2026-11-26 · Status: draft for approval · Mac app only (the web app stays as it is)
+Date: 2026-11-26 · Status: Part 1 shipped; Part 2 (voice) built 2026-11-27 · Mac app only (the web app stays as it is)
 Mockups: `.context/artifacts/waly-workspace` (first flow), `.context/artifacts/waly-states`
 (empty state, panes, Waly's states, text styles) and `.context/artifacts/waly-brand` (the same,
 with your icons, Segoe UI/Selawik and the pixel Phosphor icons).
@@ -295,3 +295,4 @@ System Settings. Everything else in the workspace still works.
   manual checklist.
 - **Open question for later, not blocking:** the window chrome (sidebar versus tabs).
   This spec doesn't change it.
+- **Follow-up (not in Part 2):** Waly stands where you sent from; it doesn't yet fly to a pane it opened.

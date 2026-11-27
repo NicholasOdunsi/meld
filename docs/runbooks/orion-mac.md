@@ -117,3 +117,18 @@ Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project
 - In Browser, submit `apple.com` and check that the page loads and the HTTPS lock appears. Search for `pixel art` and check that DuckDuckGo opens. Typing in the address field should open no tools.
 - Open Canvas, pan and zoom, and check that clicking the board gives Canvas focus. Open a Build Star preview from Classic view, switch back, and open Canvas. Check the preview position and the live edit pencil. Close Canvas, then check that Classic chat still loads.
 - Drag a PDF over the workspace and check the blue drop outline. Release it, check Quick Look, and summon Waly to see its question. Drop a second file and check that it replaces the preview. From the workspace background, paste a GitHub URL and check that Browser opens it and that Waly names the repo when summoned. Paste into Docs and check that it inserts text into the draft. Paste plain text from the workspace background and check that Docs previews it and preserves the draft.
+
+### Waly voice (Part 2)
+
+1. First summon: tap ⌥ in a project. macOS asks for the microphone, then speech recognition. Allow both.
+2. Say "no" to the microphone (reset with `tccutil reset Microphone com.orion.app`): Waly's bubble explains and points to System Settings. Docs, Canvas and Browser still work.
+3. Live words: tap ⌥, talk; your words appear beside the wand as you speak. First time only: "Getting Waly's ears ready…" while the speech model downloads.
+4. Tap ⌥ to send: the arrow comes back, the wand sways at that spot, then a pill ("Done.") or a typing bubble for a question. The message is in Classic view's chat.
+5. Silence: tap ⌥ twice without talking → "Didn't catch that. Tap ⌥ and try again", gone after 3 s.
+6. esc while listening: nothing is sent; the wand and words disappear.
+7. "Open canvas" opens Canvas instantly with an "Opened Canvas" pill; nothing is sent.
+8. Circle: with Browser open, tap ⌥, drag round a button, say "make this blue", tap ⌥. The trail fades; the message ends "Circled: Browser button “…”." with a picture attached.
+9. Typing: ⌥E in Docs types é and does not summon Waly. Holding ⌥ for half a second does nothing.
+10. Drop a PDF: no wand appears. Tap ⌥: the bubble asks "What do you want me to do with <name>?".
+11. Settings → Waly → "Read Waly's replies aloud": the next reply is spoken. Off by default.
+12. Reduce Motion on: the wand stays still in every state; the bubble shows its text at once.
