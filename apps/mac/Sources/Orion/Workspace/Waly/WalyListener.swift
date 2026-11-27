@@ -40,15 +40,21 @@ final class WalyListener: WalyListening {
     @ObservationIgnored private var input: AsyncStream<AnalyzerInput>.Continuation?
     @ObservationIgnored private var results: Task<Void, Never>?
     @ObservationIgnored private var finalized = ""
+    @ObservationIgnored private var generation = 0
 
     func start() async throws(WalyListenerFailure) {
         cancel()
+        generation += 1
+        let session = generation
         transcript = ""
         finalized = ""
         level = 0
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw .microphoneDenied }
+        guard session == generation else { return }
         guard await Self.speechAuthorized() else { throw .speechDenied }
+        guard session == generation else { return }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else { throw .unsupportedLanguage }
+        guard session == generation else { return }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
                                             reportingOptions: [.volatileResults], attributeOptions: [])
         do {
@@ -57,12 +63,21 @@ final class WalyListener: WalyListening {
                 defer { isPreparing = false }
                 try await request.downloadAndInstall()
             }
+            guard session == generation else { return }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
                 throw WalyListenerFailure.audio("No audio format")
             }
+            guard session == generation else { return }
             let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
             try await analyzer.start(inputSequence: stream)
+            guard session == generation else {
+                continuation.finish()
+                await analyzer.cancelAndFinishNow()
+                return
+            }
+            self.analyzer = analyzer
+            input = continuation
             results = Task { [weak self] in
                 do {
                     for try await result in transcriber.results {
@@ -81,39 +96,42 @@ final class WalyListener: WalyListening {
             }
             let engine = AVAudioEngine()
             let node = engine.inputNode
-            let feed = WalyAudioFeed(from: node.outputFormat(forBus: 0), to: format, continuation: continuation) { [weak self] level in
+            let micFormat = node.outputFormat(forBus: 0)
+            guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else { throw WalyListenerFailure.audio("No microphone") }
+            guard let feed = WalyAudioFeed(from: micFormat, to: format, continuation: continuation, report: { [weak self] level in
                 Task { @MainActor in self?.level = level }
-            }
-            node.installTap(onBus: 0, bufferSize: 4096, format: node.outputFormat(forBus: 0)) { buffer, _ in
-                feed.push(buffer)
-            }
+            }) else { throw WalyListenerFailure.audio("Unsupported microphone format") }
+            Self.installTap(on: node, format: micFormat, feed: feed)
+            self.engine = engine
             engine.prepare()
             try engine.start()
-            self.engine = engine
-            self.analyzer = analyzer
-            self.input = continuation
         } catch let failure as WalyListenerFailure {
-            cancel()
+            if session == generation { cancel() }
             throw failure
         } catch {
-            cancel()
+            if session == generation { cancel() }
+            if session != generation { return }
             throw .audio(error.localizedDescription)
         }
     }
 
     func stop() async -> String {
+        let session = generation
         stopAudio()
         input?.finish()
         input = nil
         if let analyzer { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
         await results?.value
-        analyzer = nil
-        results = nil
-        level = 0
+        if session == generation {
+            analyzer = nil
+            results = nil
+            level = 0
+        }
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func cancel() {
+        generation += 1
         stopAudio()
         input?.finish()
         input = nil
@@ -121,6 +139,7 @@ final class WalyListener: WalyListening {
         results = nil
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         analyzer = nil
+        isPreparing = false
         level = 0
     }
 
@@ -130,12 +149,19 @@ final class WalyListener: WalyListening {
         engine = nil
     }
 
-    private static func speechAuthorized() async -> Bool {
+    /// Nonisolated so the tap closure is not inferred @MainActor (it runs on the audio thread).
+    private nonisolated static func installTap(on node: AVAudioInputNode, format: AVAudioFormat, feed: WalyAudioFeed) {
+        node.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable buffer, _ in
+            feed.push(buffer)
+        }
+    }
+
+    private nonisolated static func speechAuthorized() async -> Bool {
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized: return true
         case .notDetermined:
             return await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+                SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
             }
         default: return false
         }
@@ -150,9 +176,15 @@ private final class WalyAudioFeed: @unchecked Sendable {
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private let report: @Sendable (Float) -> Void
 
-    init(from source: AVAudioFormat, to format: AVAudioFormat,
-         continuation: AsyncStream<AnalyzerInput>.Continuation, report: @escaping @Sendable (Float) -> Void) {
-        converter = source == format ? nil : AVAudioConverter(from: source, to: format)
+    init?(from source: AVAudioFormat, to format: AVAudioFormat,
+          continuation: AsyncStream<AnalyzerInput>.Continuation, report: @escaping @Sendable (Float) -> Void) {
+        if source == format {
+            converter = nil
+        } else if let made = AVAudioConverter(from: source, to: format) {
+            converter = made
+        } else {
+            return nil
+        }
         self.format = format
         self.continuation = continuation
         self.report = report
