@@ -1,88 +1,71 @@
 import AppKit
+import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// Mounted only for a summons beside an open pane. The wand swings once and falls away.
+/// Waly on the workspace: the live transcript beside your wand cursor while it
+/// listens; afterwards the figure stands where you sent from, with its bubble or pill.
 struct WalyLayer: View {
-    let message: WalyMessage?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lift: CGFloat = 8
-    @State private var angle = -28.0
-    @State private var opacity = 0.0
+    let controller: WalyController
+    let bounds: CGSize
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: OrionSpacing.xs) {
-            if let message {
-                Text(message.text)
-                    .font(OrionFont.ui(size: 12))
-                    .foregroundStyle(OrionColor.black.color)
-                    .padding(OrionSpacing.sm)
-                    .frame(width: 220, alignment: .leading)
-                    .background(OrionColor.offWhite.color, in: PixelCorners())
-            }
-            if let wand = WorkspaceArt.image(.wand) {
-                Image(nsImage: wand)
-                    .resizable()
-                    .interpolation(.none)
-                    .scaledToFit()
-                    .frame(width: OrionSpacing.lg, height: OrionSpacing.xxl)
-                    .rotationEffect(.degrees(reduceMotion ? 0 : angle), anchor: .bottom)
-                    .offset(y: reduceMotion ? 0 : lift)
-                    .opacity(opacity)
-                    .accessibilityLabel("Waly")
-            }
-        }
-        .task { await playSwing() }
-    }
-
-    private func playSwing() async {
-        if reduceMotion {
-            opacity = 1
-        } else {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
-                lift = -8
-                opacity = 1
-            }
-        }
-        do {
-            try await Task.sleep(for: .milliseconds(170))
-            if !reduceMotion {
-                withAnimation(.easeOut(duration: 0.24)) {
-                    angle = 38
-                    lift = -16
+        ZStack(alignment: .topLeading) {
+            if controller.state.isListening {
+                let live = controller.listener.isPreparing ? "Getting Waly's ears ready…" : controller.listener.transcript
+                VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+                    if let reply = controller.reply, reply.style == .bubble { WalyBubble(text: reply.text) }
+                    if !live.isEmpty { WalyPill(text: live, isLive: true) }
                 }
+                .offset(x: clampX(controller.pointer.x + 30, width: 280), y: controller.pointer.y + 26)
+            } else if controller.state.isVisible || controller.reply != nil {
+                HStack(alignment: .top, spacing: OrionSpacing.xs) {
+                    WalyFigure(state: controller.state, level: controller.listener.level)
+                    if let reply = controller.reply {
+                        if reply.style == .bubble { WalyBubble(text: reply.text) } else { WalyPill(text: reply.text) }
+                    }
+                }
+                .offset(x: clampX(controller.anchor.x, width: 300), y: clampY(controller.anchor.y))
+                .transition(.opacity)
             }
-            try await Task.sleep(for: .milliseconds(320))
-            withAnimation(reduceMotion ? nil : .easeIn(duration: 0.23)) {
-                angle = 56
-                lift = 6
-                opacity = 0
-            }
-        } catch {
-            // A new summons or leaving the workspace removes this animation.
         }
+        .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        .animation(.snappy(duration: OrionMotion.standard), value: controller.state)
+        .allowsHitTesting(false)
     }
 
+    private func clampX(_ x: CGFloat, width: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, x), max(OrionSpacing.sm, bounds.width - width)) }
+    private func clampY(_ y: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, y - OrionSpacing.xxl), max(OrionSpacing.sm, bounds.height - 140)) }
 }
 
-/// Observe a standalone Option tap within the workspace window without consuming events.
-struct WalyOptionObserver: NSViewRepresentable {
-    let summon: () -> Void
+/// Watches ⌥ taps and the mouse inside the workspace window without consuming events.
+struct WalyInputObserver: NSViewRepresentable {
+    let tap: () -> Void
+    let pointer: (CGPoint) -> Void
 
     func makeNSView(context: Context) -> ObserverView { ObserverView() }
-    func updateNSView(_ view: ObserverView, context: Context) { view.summon = summon }
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.tap = tap
+        view.pointer = pointer
+    }
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) { view.stop() }
 
     final class ObserverView: NSView {
-        var summon: (() -> Void)?
+        var tap: (() -> Void)?
+        var pointer: ((CGPoint) -> Void)?
         private var monitor: Any?
-        private var pressed: (keyCode: UInt16, timestamp: TimeInterval)?
+        private var detector = OptionTapDetector()
+
+        override var isFlipped: Bool { true }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let window else { return }
+            window.acceptsMouseMovedEvents = true
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved, .leftMouseDragged]
+            ) { [weak self] event in
                 self?.observe(event)
                 return event
             }
@@ -91,46 +74,33 @@ struct WalyOptionObserver: NSViewRepresentable {
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            pressed = nil
+            detector = OptionTapDetector()
         }
 
         private func observe(_ event: NSEvent) {
-            guard event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor,
-                  event.type == .flagsChanged, event.keyCode == 58 || event.keyCode == 61 else {
-                pressed = nil
+            guard event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor else {
+                detector.interrupt()
                 return
             }
-            let modifiers = event.modifierFlags.intersection([.option, .control, .shift, .command, .function])
-            if modifiers == .option {
-                if pressed == nil { pressed = (event.keyCode, event.timestamp) }
-            } else {
-                if modifiers.isEmpty, let pressed, pressed.keyCode == event.keyCode,
-                   event.timestamp - pressed.timestamp <= 0.35 {
-                    summon?()
+            switch event.type {
+            case .flagsChanged:
+                let flags = event.modifierFlags
+                let others = !flags.intersection([.control, .shift, .command, .function]).isEmpty
+                if detector.flagsChanged(keyCode: event.keyCode, option: flags.contains(.option),
+                                         otherModifiers: others, at: event.timestamp) {
+                    tap?()
                 }
-                pressed = nil
+            case .mouseMoved, .leftMouseDragged:
+                pointer?(convert(event.locationInWindow, from: nil))
+                // The monitor runs before the event is dispatched; views under the
+                // mouse reset the cursor afterwards, so put the wand back after them.
+                DispatchQueue.main.async { WalyCursor.reassert() }
+            default:
+                detector.interrupt()
+                if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                    pointer?(convert(event.locationInWindow, from: nil))
+                }
             }
         }
-    }
-}
-
-private struct PixelCorners: Shape {
-    func path(in rect: CGRect) -> Path {
-        let notch = min(6, rect.width / 2, rect.height / 2)
-        let x = rect.minX
-        let y = rect.minY
-        let right = rect.maxX
-        let bottom = rect.maxY
-        var path = Path()
-        path.addLines([
-            CGPoint(x: x + notch, y: y), CGPoint(x: right - notch, y: y),
-            CGPoint(x: right - notch, y: y + notch), CGPoint(x: right, y: y + notch),
-            CGPoint(x: right, y: bottom - notch), CGPoint(x: right - notch, y: bottom - notch),
-            CGPoint(x: right - notch, y: bottom), CGPoint(x: x + notch, y: bottom),
-            CGPoint(x: x + notch, y: bottom - notch), CGPoint(x: x, y: bottom - notch),
-            CGPoint(x: x, y: y + notch), CGPoint(x: x + notch, y: y + notch),
-        ])
-        path.closeSubpath()
-        return path
     }
 }

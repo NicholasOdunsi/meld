@@ -2,11 +2,7 @@ import Foundation
 import Observation
 import OrionAppCore
 
-struct WalyMessage: Equatable {
-    enum Style: Equatable { case bubble, pill }
-    let text: String
-    let style: Style
-}
+typealias WalyMessage = WalyReply
 
 /// One project's workspace: open panes, which pane has keyboard focus, and what Waly is saying.
 @MainActor @Observable

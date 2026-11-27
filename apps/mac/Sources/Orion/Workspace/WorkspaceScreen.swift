@@ -11,7 +11,8 @@ struct WorkspaceScreen: View {
     @Bindable var frame: FrameModel
     let webView: WKWebView
     @FocusState private var rootFocused: Bool
-    @State private var summonID: UUID?
+    @State private var waly = WalyController()
+    @State private var surfaceSize: CGSize = .zero
     @State private var isToolStripExpanded = true
     @State private var isDropTargeted = false
     @State private var toolDrag: WorkspaceToolDrag?
@@ -42,12 +43,6 @@ struct WorkspaceScreen: View {
                 .onTapGesture { model.clearFocus(); rootFocused = true }
             paneArea(model, projectID: projectID)
                 .padding(OrionSpacing.md)
-            if let summonID, !model.panes.tools.isEmpty {
-                WalyLayer(message: model.waly)
-                    .id(summonID)
-                    .padding(.bottom, WorkspaceToolPalette.overlayHeight + OrionSpacing.xs)
-                    .allowsHitTesting(false)
-            }
             WorkspaceToolPalette(
                 isExpanded: $isToolStripExpanded,
                 open: model.panes.tools,
@@ -74,12 +69,16 @@ struct WorkspaceScreen: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            WalyLayer(controller: waly, bounds: surfaceSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
         .background {
-            WalyOptionObserver {
-                if !frame.isShowingDialog { summonID = UUID() }
-            }
+            WalyInputObserver(
+                tap: { if !frame.isShowingDialog { waly.tap() } },
+                pointer: { waly.pointer = $0 }
+            )
             .allowsHitTesting(false)
         }
         .font(OrionFont.ui(size: 13))
@@ -96,16 +95,18 @@ struct WorkspaceScreen: View {
         .onChange(of: projectID, initial: true) { _, _ in
             isToolStripExpanded = true
             toolDrag = nil
-            summonID = nil
+            waly.cancel()
             model.clearFocus()
             rootFocused = true
         }
-        .task(id: summonID) {
-            guard let summonID else { return }
-            try? await Task.sleep(for: model.waly == nil ? .milliseconds(800) : .seconds(3))
-            if !Task.isCancelled, self.summonID == summonID { self.summonID = nil }
+        .onChange(of: model.waly) { _, question in
+            guard let question else { return }
+            waly.pendingQuestion = question
+            model.waly = nil
         }
-        .onExitCommand { summonID = nil; model.clearFocus(); rootFocused = true }
+        // Placeholder until Task 5 sends for real: keeps the loop closed.
+        .onAppear { waly.onSend = { _ in waly.say(.pill("Done")); waly.apply(.done) } }
+        .onExitCommand { waly.cancel(); model.clearFocus(); rootFocused = true }
         .onChange(of: frame.workspaceCanvasRoomID, initial: true) { _, _ in
             frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
         }
@@ -114,7 +115,7 @@ struct WorkspaceScreen: View {
         }
         .onKeyPress(phases: .down) { press in
             if press.key == .escape {
-                summonID = nil
+                waly.cancel()
                 model.clearFocus()
                 rootFocused = true
                 return .handled
@@ -145,7 +146,7 @@ struct WorkspaceScreen: View {
             ZStack(alignment: .topLeading) {
                 if model.panes.tools.isEmpty {
                     EmptyStateKeyboard(
-                        summon: { summonID = UUID() },
+                        summon: { waly.tap() },
                         openTool: { openTool($0, in: model) }
                     )
                         .frame(width: geometry.size.width, height: geometry.size.height)
