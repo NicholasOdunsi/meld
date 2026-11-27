@@ -82,7 +82,8 @@ struct WorkspaceScreen: View {
                 pointer: { waly.pointer = $0 },
                 // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
                 escape: {
-                    guard !frame.isShowingDialog, waly.state.isVisible || waly.reply != nil else { return false }
+                    // A pill fading while Waly rests isn't worth taking esc from the focused pane.
+                    guard !frame.isShowingDialog, waly.state.isVisible || waly.reply?.style == .bubble else { return false }
                     waly.cancel()
                     return true
                 }
@@ -142,7 +143,9 @@ struct WorkspaceScreen: View {
         }
         // Orion went to the background: the microphone turns off.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if waly.state.isListening { waly.cancel() }
+            // Not while summoned: the first summon's microphone / Speech Recognition
+            // prompts come from another process and make Orion resign active.
+            if waly.state == .listening || waly.state == .pointing { waly.cancel() }
         }
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
