@@ -54,6 +54,9 @@ export const MAX_PROVIDER_OUTPUT_BYTES = MAX_RESULT_BYTES;
 
 export type ExecutableProviderTaskKind =
   | "star_route"
+  | "waly_action"
+  | "waly_doc"
+  | "waly_drawing"
   | "room_reply"
   | "prd_generate"
   | "prd_revise"

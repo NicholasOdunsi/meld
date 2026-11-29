@@ -54,6 +54,21 @@ export const ICONS = {
   receipt: "receipt",
   storefront: "storefront",
   plant: "plant",
+  fileArrowUp: "file-arrow-up",
+  microphone: "microphone",
+  magnifyingGlass: "magnifying-glass",
+  arrowClockwise: "arrow-clockwise",
+  caretLeft: "caret-left",
+  caretRight: "caret-right",
+  link: "link",
+  githubLogo: "github-logo",
+  lock: "lock",
+  arrowUp: "arrow-up",
+  speakerHigh: "speaker-high",
+  speakerSlash: "speaker-slash",
+  question: "question",
+  check: "check",
+  warning: "warning",
 };
 
 const assets = process.argv[2];
@@ -63,7 +78,7 @@ if (!assets) {
 }
 
 function pathData(weight, file) {
-  const name = weight === "fill" ? `${file}-fill` : file;
+  const name = weight === "regular" ? file : `${file}-${weight}`;
   const svg = readFileSync(join(assets, weight, `${name}.svg`), "utf8");
   const paths = [...svg.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
   if (paths.length === 0 || !svg.includes('viewBox="0 0 256 256"')) {
@@ -88,6 +103,10 @@ ${lines("regular")}
 
     static let fill: [OrionIcon: String] = [
 ${lines("fill")}
+    ]
+
+    static let bold: [OrionIcon: String] = [
+${lines("bold")}
     ]
 }
 `;

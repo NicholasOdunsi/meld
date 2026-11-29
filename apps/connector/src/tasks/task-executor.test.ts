@@ -314,6 +314,33 @@ afterEach(() => {
 });
 
 describe("task executor", () => {
+  it("settles Waly routing as a classification", async () => {
+    const result = { action: "site_to_canvas", confidence: 0.9 };
+    const codex = recordingAdapter("codex", [{ type: "completed", result }]);
+    const { executor } = executorWith({ codex });
+    const envelope = await executor.execute({
+      ...payload(),
+      context: roomContext({ kind: "waly_action", instruction: '{"message":"Show the site on Canvas"}' }),
+    }, undefined, () => {});
+
+    expect(envelope).toEqual({ kind: "waly_action", payload: result, partial: false });
+    expect(codex.requests[0]?.systemPrompt).toContain("Use site_to_canvas");
+  });
+
+
+  it("settles Waly document work as editable Markdown", async () => {
+    const result = { title: "Onboarding", markdown: "# Welcome\n\nStart here." };
+    const codex = recordingAdapter("codex", [{ type: "completed", result }]);
+    const { executor } = executorWith({ codex });
+    const envelope = await executor.execute({
+      ...payload(),
+      context: roomContext({ kind: "waly_doc", instruction: '{"request":"Write an onboarding document"}' }),
+    }, undefined, () => {});
+
+    expect(envelope).toEqual({ kind: "waly_doc", payload: result, partial: false });
+    expect(codex.requests[0]?.systemPrompt).toContain("editable Markdown");
+  });
+
   it("runs only the adapter for the requested provider", async () => {
     const codex = recordingAdapter("codex", [
       { type: "completed", result: RESULT },

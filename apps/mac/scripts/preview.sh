@@ -4,6 +4,7 @@
 #   apps/mac/scripts/preview.sh           build + open "Orion Preview" (and the local site)
 #   apps/mac/scripts/preview.sh --web     local site only, for a browser
 #   apps/mac/scripts/preview.sh --local   real local Supabase + sign-in (no demo data); needs apps/web/.env.local
+#   apps/mac/scripts/preview.sh --live    separate preview signed in to Orion Online
 #   apps/mac/scripts/preview.sh --reset   forget the preview's last page and sign-in first
 #
 # What it does:
@@ -24,14 +25,17 @@ SITE="http://127.0.0.1:$PORT"
 LOG="$ROOT/.context/orion-preview-web.log"
 APP="$ROOT/apps/mac/build/Orion Preview.app"
 BUNDLE_ID="com.orion.app.preview"
+APP_NAME="Orion Preview"
 MODE="app"
 LOCAL=""
+LIVE=""
 case "${1:-}" in
   --web) MODE="web" ;;
   --local) MODE="app"; LOCAL=1 ;;
+  --live) LIVE=1; APP_NAME="Orion Live Preview"; APP="$ROOT/apps/mac/build/$APP_NAME.app"; BUNDLE_ID="$BUNDLE_ID.live" ;;
   --reset) defaults delete "$BUNDLE_ID" lastPageURL >/dev/null 2>&1 || true ;;
   "") ;;
-  *) echo "usage: $0 [--web|--local|--reset]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--web|--local|--live|--reset]" >&2; exit 2 ;;
 esac
 
 # The repo pins Node 22 (.nvmrc).
@@ -95,7 +99,7 @@ start_site() {
 }
 
 build_app() {
-  echo "Building Orion Preview…"
+  echo "Building ${APP_NAME}…"
   cd "$ROOT/apps/mac"
   swift build --product Orion >/dev/null
   local bin; bin="$(swift build --show-bin-path)"
@@ -107,15 +111,16 @@ build_app() {
   cp AppBundle/Orion.icns "$APP/Contents/Resources/Orion.icns"
   local plist="$APP/Contents/Info.plist" pb=/usr/libexec/PlistBuddy
   $pb -c "Set :CFBundleIdentifier $BUNDLE_ID" "$plist"
-  $pb -c "Set :CFBundleName Orion Preview" "$plist"
-  $pb -c "Set :CFBundleDisplayName Orion Preview" "$plist"
+  $pb -c "Set :CFBundleName $APP_NAME" "$plist"
+  $pb -c "Set :CFBundleDisplayName $APP_NAME" "$plist"
   $pb -c "Set :CFBundleShortVersionString 0.0.0-preview" "$plist"
-  # Start at the demo sign-in; it sets the demo cookies and opens the demo workspace.
-  $pb -c "Delete :OrionBaseURL" "$plist" >/dev/null 2>&1 || true
-  if [[ -n "$LOCAL" ]]; then
-    $pb -c "Add :OrionBaseURL string $SITE" "$plist"
-  else
-    $pb -c "Add :OrionBaseURL string $SITE/dev/demo-sign-in" "$plist"
+  # The live copy keeps Orion Online. The demo sign-in sets cookies for the local fixture.
+  if [[ -z "$LIVE" ]]; then
+    if [[ -n "$LOCAL" ]]; then
+      $pb -c "Set :OrionBaseURL $SITE" "$plist"
+    else
+      $pb -c "Set :OrionBaseURL $SITE/dev/demo-sign-in" "$plist"
+    fi
   fi
   $pb -c "Add :OrionPreview bool true" "$plist"
   $pb -c "Delete :SUEnableAutomaticChecks" "$plist" >/dev/null 2>&1 || true
@@ -128,14 +133,14 @@ build_app() {
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1
 }
 
-start_site
+if [[ -z "$LIVE" ]]; then start_site; fi
 if [[ "$MODE" == "app" ]]; then
   pkill -f "$APP/Contents/MacOS/Orion" >/dev/null 2>&1 || true
   build_app
   open -n "$APP"
-  echo "Orion Preview is open. Website edits appear live; run this again after Swift edits."
+  echo "$APP_NAME is open. Run this again after Swift edits."
 else
   echo "Open $SITE/dev/demo-sign-in in your browser."
 fi
 echo "Press Ctrl+C to stop."
-if [[ -n "$WEB_PID" ]]; then wait "$WEB_PID"; else while true; do sleep 3600; done; fi
+if [[ -n "$WEB_PID" ]]; then wait "$WEB_PID"; else while true; do sleep 3600 & wait $!; done; fi

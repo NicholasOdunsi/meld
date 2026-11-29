@@ -32,6 +32,10 @@
     <integer>21600</integer>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Waly listens only between your two ⌥ taps, so you can talk instead of type.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Waly turns what you say into text on this Mac.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

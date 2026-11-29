@@ -85,6 +85,9 @@ export interface ProviderSetupLike {
 export interface TaskResultEnvelope {
   kind:
     | "star_route"
+    | "waly_action"
+    | "waly_doc"
+    | "waly_drawing"
     | "code_link"
     | "build_turn"
     | "build_approval"
@@ -709,6 +712,10 @@ export class GatewayClient {
           return;
         }
         run.terminalSent = true;
+        // The gateway only gets a generic Build failure; keep the real reason in this Mac's agent log.
+        if (isBuild) {
+          console.error(`Meld build task ${message.taskId} (${message.context.kind}) failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
         const { code, message: failMessage } = isBuild
           ? { code: "unknown" as const, message: "Your Mac could not complete this Build mode task." }
           : taskFailure(error);

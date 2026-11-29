@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, MoveDiagonal } from "lucide-react";
+import { PixelIcon } from "../chrome/tool-icons";
 import { CANVAS_DARK_FILTER, ColourField, type ColourTriggerProps } from "./colour-field";
 import { ICON_SIZE, MENU_LAYOUT } from "./inspector-theme";
 
@@ -35,7 +36,7 @@ export function Section({ title, children, defaultOpen = true }: { title: string
           aria-controls={bodyId}
           onClick={() => setOpen((value) => !value)}
         >
-          <ChevronDown size={ICON_SIZE.chevron} aria-hidden />
+          <PixelIcon icon={ChevronDown} size={ICON_SIZE.chevron} />
         </button>
       </div>
       {/* Collapsed content stays mounted (hidden), so typed text and focus state survive a toggle. */}
@@ -235,7 +236,7 @@ export function SelectField({ ariaLabel, icon, value, options, onChange, trailin
         <span className="orion-i-hit__v">{chosen?.label ?? "—"}</span>
         {trailingText ? <span className="orion-i-hit__m">{trailingText}</span> : null}
       </button>
-      <span className="orion-i-field__e" aria-hidden><ChevronDown size={ICON_SIZE.chevron} /></span>
+      <span className="orion-i-field__e" aria-hidden><PixelIcon icon={ChevronDown} size={ICON_SIZE.chevron} /></span>
       {open
         ? createPortal(
             <ul
@@ -328,7 +329,7 @@ export function ColourRow({ ariaLabel, value, used, disabled, onChange, onClear,
 export function AutoIcon() {
   return (
     <span className="orion-i-auto" role="img" aria-label="Auto size" title="Auto size">
-      <MoveDiagonal size={ICON_SIZE.auto} aria-hidden />
+      <PixelIcon icon={MoveDiagonal} size={ICON_SIZE.auto} />
     </span>
   );
 }

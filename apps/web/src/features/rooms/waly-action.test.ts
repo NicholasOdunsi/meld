@@ -1,0 +1,72 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  createClient: vi.fn(),
+  resolveAgentReadiness: vi.fn(),
+  cancelAITask: vi.fn(),
+}));
+vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
+vi.mock("@/features/ai/agent-readiness", () => ({ resolveAgentReadiness: mocks.resolveAgentReadiness }));
+vi.mock("@/features/ai/task-service", () => ({ cancelAITask: mocks.cancelAITask }));
+
+import { routeWalyAction } from "./waly-action";
+
+const input = {
+  roomId: "40000000-0000-4000-8000-000000000001",
+  transcript: "Can I see the running site alongside my designs?",
+  context: "Workspace: Open panes: Browser, Canvas.",
+};
+const taskId = "50000000-0000-4000-8000-000000000001";
+const rpc = vi.fn();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  rpc.mockReset();
+  mocks.createClient.mockResolvedValue({ rpc });
+  mocks.cancelAITask.mockResolvedValue(undefined);
+  mocks.resolveAgentReadiness.mockResolvedValue({
+    ready: true,
+    defaultProvider: "codex",
+    providers: [{ provider: "codex", deviceId: "local-device" }],
+  });
+});
+
+it.each([
+  [{ action: "site_to_canvas", confidence: 0.9 }, "site_to_canvas"],
+  [{ action: "site_to_canvas", confidence: 0.5 }, "ask"],
+  [{ action: "site_to_canvas", confidence: 5 }, "fallback"],
+  [{ action: "answer", confidence: 0.9 }, "fallback"],
+  [{ action: "run_a_command", confidence: 0.9 }, "fallback"],
+])("validates %j before choosing %s", async (result, expected) => {
+  rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
+  expect(await routeWalyAction(input)).toBe(expected);
+  expect(rpc).toHaveBeenCalledWith("create_ai_task", expect.objectContaining({ target_kind: "waly_action" }));
+});
+
+it.each([
+  { action: "prototype", title: "Settings", confidence: 0.92 },
+  { action: "edit_screen", confidence: 0.52 },
+  { action: "write_doc", confidence: 0.9 },
+  { action: "edit_doc", confidence: 0.54 },
+  { action: "draw", title: "Sign-up flow", confidence: 0.9 },
+])("returns structured choices and confidence", async (result) => {
+  rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
+  expect(await routeWalyAction(input)).toEqual(result);
+});
+
+it("returns at the deadline and cancels a task queued late", async () => {
+  vi.useFakeTimers();
+  try {
+    rpc.mockImplementation(() => new Promise((resolve) => {
+      setTimeout(() => resolve({ data: { id: taskId } }), 3_100);
+    }));
+    const choice = routeWalyAction(input);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await choice).toBe("fallback");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.cancelAITask).toHaveBeenCalledWith({ rpc }, taskId);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

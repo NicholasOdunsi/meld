@@ -5,7 +5,8 @@ import Foundation
 enum FontRegistration {
     static let names: [String: String] = {
         var names: [String: String] = [:]
-        for resource in ["SpaceGrotesk-Bold", "Manrope-Regular", "Manrope-Bold"] {
+        for resource in ["SpaceGrotesk-Bold", "Manrope-Regular", "Manrope-Bold",
+                         "Selawik-Regular", "Selawik-Semibold", "Selawik-Bold"] {
             guard let url = ResourceBundle.current.url(forResource: resource, withExtension: "ttf"),
                   let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
                   let descriptor = descriptors.first,

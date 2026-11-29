@@ -30,6 +30,10 @@ import { postSketch } from "./post-sketch";
 import { ensureStarSection, findStarSection } from "./star-section";
 import { createScreenStore } from "./screen-store";
 import { buildWithFallback, describeOutcome, type ScreenGenerator } from "./screen-generator";
+import type { WalyDrawingStatus } from "@/features/native/bridge";
+import { readWalyDrawing } from "@/features/rooms/waly-drawing";
+import { createDrawingElements } from "./waly-drawing-elements";
+import { walyDrawingAnchor } from "./waly-drawing-layout";
 import { isOrionFrameV2UserAgent } from "@/features/native/user-agent";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
 import { previewChromeCss, previewTheme } from "@/features/canvas-next/preview-theme";
@@ -52,7 +56,7 @@ import { createFrameZoomBatch, frameZoomAnchor, frameZoomTarget, zoomAnchor, zoo
 import { createCompilerLease } from "./live/compiler-lease";
 import { createHandEditing } from "./live/hand-editing";
 import { HandEditPanel } from "./live/hand-edit-panel";
-import { isInsideScreen, screenFrameAt } from "./live/live-hit";
+import { isInsideScreen, screenAt, screenFrameAt } from "./live/live-hit";
 import { LiveCodeView, LivePanel, type LivePanelTab } from "./live/live-panel";
 import { liveIssues, liveSourceOf } from "./live/live-state";
 import { INSPECTOR_CLASS, InspectorThemeStyle } from "./live/inspector-theme";
@@ -67,6 +71,8 @@ import { createPastedScreen } from "./paste/create-pasted-screen";
 import { PasteDialog } from "./paste/paste-dialog";
 import { PreviewEditPanel } from "./preview-edit/preview-edit-panel";
 import { createPreviewEditStore, installPreviewEditBridge } from "./preview-edit/preview-edit-store";
+
+const isWalyDrawingAnchor = (id: string) => id.startsWith("waly-") && id.endsWith(":title");
 
 declare global {
   interface Window {
@@ -86,7 +92,9 @@ declare global {
         x: number; y: number; width: number; height: number; zoom: number; interactive: boolean;
         canvasLeft: number; canvasTop: number; canvasRight: number; canvasBottom: number;
       } | null;
-      focusScreen: (designScreenId: string) => Promise<boolean>;
+      screenAt: (x: number, y: number) => string | null;
+      applyWalyDrawing: (roomId: string, taskId: string) => Promise<WalyDrawingStatus>;
+      focusScreen: (designScreenId: string, refresh?: boolean) => Promise<boolean>;
       focusAll: () => boolean;
     };
   }
@@ -176,6 +184,14 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const revision = useRef(initialRevision);
   const saving = useRef(false);
+  const persistedDrawings = useRef(new Set(saved?.elements.map((element) => element.id).filter(isWalyDrawingAnchor)));
+  const failedToSave = useRef(false);
+  const stagedDrawings = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const conflicted = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flushRef = useRef<() => void>(() => {});
@@ -198,6 +214,9 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
           savedSuccessfully = true;
           revision.current = result.revision;
           lastSavedVersion.current = getSceneVersion(elements);
+          persistedDrawings.current = new Set(elements.map((element) => element.id).filter(isWalyDrawingAnchor));
+          for (const anchor of persistedDrawings.current) stagedDrawings.current.delete(anchor);
+          failedToSave.current = false;
           setSaveFailed(false);
           setHasUnsavedChanges(pending.current !== null);
         } else if (result.status === "conflict") {
@@ -205,10 +224,12 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
           setSaveConflict(true);
         } else {
           pending.current ??= elements;
+          failedToSave.current = true;
           setSaveFailed(true);
         }
       }).catch(() => {
         pending.current ??= elements;
+        failedToSave.current = true;
         setSaveFailed(true);
       }).finally(() => {
         saving.current = false;
@@ -381,7 +402,7 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
           return html ? { html, formFactor: screen.formFactor } : null;
         },
       };
-      window.__orionBoard = {
+      const board: NonNullable<Window["__orionBoard"]> = {
         api: next,
         ...(testPersistence ? {
           readCanvasEditTestState: testPersistence,
@@ -397,7 +418,52 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
         convert: convertToExcalidrawElements,
         addFixture: (key) => addFixture(next, key),
         setScreen: (id, html) => store.set({ id, rev: (store.get(id)?.rev ?? 0) + 1, html }),
-        focusScreen: async (designScreenId) => readyToFocus() && focusDesignScreen(screenDeps, designScreenId),
+        screenAt: (x, y) => {
+          if (!readyToFocus()) return null;
+          const point = viewportCoordsToSceneCoords({ clientX: x, clientY: y }, next.getAppState());
+          const id = screenAt(next.getSceneElements(), point);
+          return id?.startsWith("ds-") ? id.slice(3) : null;
+        },
+        applyWalyDrawing: async (targetRoom, taskId) => {
+          if (!mounted.current || roomId !== targetRoom || !backfilled || !readyToFocus()) return { status: "pending" };
+          if (access !== "edit") return { status: "error", message: "You need edit access to draw on this Canvas." };
+          if (conflicted.current) return { status: "error", message: "Canvas changed in another window. Reload it, then try again." };
+          const anchor = walyDrawingAnchor(taskId);
+          const existingDrawing = (): WalyDrawingStatus | null => {
+            if (persistedDrawings.current.has(anchor)) return { status: "saved" };
+            if (!stagedDrawings.current.has(anchor)
+                && !next.getSceneElementsIncludingDeleted().some((element) => element.id === anchor)) return null;
+            return failedToSave.current
+              ? { status: "error", message: "The drawing is on Canvas. Use Retry save to keep it." }
+              : { status: "pending" };
+          };
+          const existing = existingDrawing();
+          if (existing) return existing;
+          const result = await readWalyDrawing(targetRoom, taskId);
+          if (!mounted.current || window.__orionBoard !== board) return { status: "pending" };
+          if (result.status !== "ready") return result;
+          if (conflicted.current) return { status: "error", message: "Canvas changed in another window. Reload it, then try again." };
+          const applied = existingDrawing();
+          if (applied) return applied;
+          const state = next.getAppState();
+          const near = viewportCoordsToSceneCoords({
+            clientX: state.offsetLeft + 72,
+            clientY: state.offsetTop + 72,
+          }, state);
+          const elements = createDrawingElements(taskId, result.drawing, near, next.getSceneElements());
+          next.updateScene({
+            elements: [...next.getSceneElementsIncludingDeleted(), ...elements],
+            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+          });
+          stagedDrawings.current.add(anchor);
+          requestAnimationFrame(() => {
+            if (mounted.current && window.__orionBoard === board) {
+              next.scrollToContent(elements, { fitToViewport: true, viewportZoomFactor: 0.8, animate: true });
+            }
+          });
+          return { status: "pending" };
+        },
+        focusScreen: async (designScreenId, refresh) => readyToFocus() && focusDesignScreen(screenDeps, designScreenId, refresh),
         focusStar: (taskId, title) => {
           if (!readyToFocus()) return false;
           const section = access === "view"
@@ -451,6 +517,7 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
           }
         },
       };
+      window.__orionBoard = board;
       // In view mode these frames stay local: queueSave ignores read-only boards.
       if (roomId) {
         void (async () => {

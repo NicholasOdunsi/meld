@@ -6,5 +6,95 @@ import OrionAppCore
 protocol FrameCommanding: AnyObject {
     func callFrame(_ functionBody: String, arguments: [String: any Sendable]) async -> FrameCallResult
     func callStarRoute(_ functionBody: String, arguments: [String: any Sendable]) async -> StarRouteChoice
+    func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice
+    func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus
+    func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus
+    func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus
     func load(path: String)
+}
+
+enum WalyActionChoice {
+    case siteToCanvas, ask, fallback
+    case prototype(title: String?, confirm: Bool)
+    case editScreen(confirm: Bool)
+    case document(edit: Bool, confirm: Bool)
+    case draw(confirm: Bool)
+
+    static func parse(_ value: Any?) -> Self {
+        switch value as? String {
+        case "site_to_canvas": return .siteToCanvas
+        case "ask": return .ask
+        default: break
+        }
+        guard let fields = value as? [String: Any], let confidence = fields["confidence"] as? Double else { return .fallback }
+        switch fields["action"] as? String {
+        case "prototype": return .prototype(title: fields["title"] as? String, confirm: confidence < 0.7)
+        case "edit_screen": return .editScreen(confirm: confidence < 0.7)
+        case "write_doc": return .document(edit: false, confirm: confidence < 0.7)
+        case "edit_doc": return .document(edit: true, confirm: confidence < 0.7)
+        case "draw": return .draw(confirm: confidence < 0.7)
+        default: return .fallback
+        }
+    }
+}
+
+enum WalyDesignStatus: Equatable {
+    case queued(String), pending, ready(screenID: String, promoted: Bool), failed(String)
+
+    static func parse(_ value: Any?) -> Self {
+        let failure = Self.failed("Waly couldn’t reach the screen generator. Try again.")
+        guard let fields = value as? [String: Any] else { return failure }
+        switch fields["status"] as? String {
+        case "queued":
+            return (fields["taskId"] as? String).map(Self.queued) ?? failure
+        case "pending": return .pending
+        case "ready":
+            guard let id = fields["screenId"] as? String, let promoted = fields["promoted"] as? Bool else { return failure }
+            return .ready(screenID: id, promoted: promoted)
+        case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
+        default: return failure
+        }
+    }
+}
+
+enum WalyDocStatus: Equatable {
+    case queued(String), pending, ready(WorkspaceDoc), failed(String)
+
+    static func parse(_ value: Any?) -> Self {
+        let failure = Self.failed("Waly couldn’t reach the document writer. Try again.")
+        guard let fields = value as? [String: Any] else { return failure }
+        switch fields["status"] as? String {
+        case "queued": return (fields["taskId"] as? String).map(Self.queued) ?? failure
+        case "pending": return .pending
+        case "ready":
+            guard let doc = fields["document"] as? [String: String],
+                  let title = doc["title"], let markdown = doc["markdown"] else { return failure }
+            return .ready(.init(title: title, body: markdown))
+        case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
+        default: return failure
+        }
+    }
+}
+
+enum WalyDrawingStatus: Equatable {
+    case queued(String), pending, unavailable, saved, failed(String)
+
+    static func parse(_ value: Any?) -> Self {
+        let failure = Self.failed("Waly couldn’t reach Canvas. Try again.")
+        guard let fields = value as? [String: Any] else { return .unavailable }
+        switch fields["status"] as? String {
+        case "queued": return (fields["taskId"] as? String).map(Self.queued) ?? failure
+        case "pending": return .pending
+        case "saved": return .saved
+        case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
+        default: return failure
+        }
+    }
+}
+
+extension FrameCommanding {
+    func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice { .fallback }
+    func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus { .parse(nil) }
+    func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus { .parse(nil) }
+    func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus { .parse(nil) }
 }

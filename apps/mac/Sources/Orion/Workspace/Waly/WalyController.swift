@@ -1,0 +1,294 @@
+import Foundation
+import Observation
+import OrionAppCore
+
+/// One workspace's Waly: summon → listen → send → reply, with timers for the
+/// states that end on their own and for pills that fade.
+@MainActor @Observable
+final class WalyController {
+    private(set) var state: WalyState = .resting
+    private(set) var reply: WalyReply?
+    var anchor: CGPoint = .zero
+    var pointer: CGPoint = .zero
+    /// Hands over (and clears) the current project's question about a dropped file, shown on summon.
+    /// Each project keeps its own on its `WorkspaceModel`, so a question never follows you to another project.
+    @ObservationIgnored var takePendingQuestion: (@MainActor () -> WalyReply?)?
+    /// Circles drawn while listening, in workspace coordinates.
+    private(set) var strokes: [[CGPoint]] = []
+    /// The trail was handed to a send and is fading out.
+    private(set) var strokesFading = false
+    /// Called with what was heard and the circles drawn while listening (workspace coordinates).
+    @ObservationIgnored var onRunSiteOnCanvas: (@MainActor (Int) async -> Void)?
+    @ObservationIgnored var onSend: (@MainActor (String, [[CGPoint]]) async -> Void)?
+    /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
+    /// Never called while Waly is listening, so the microphone doesn't hear it.
+    @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
+    /// Silences any reply being read aloud (called before the microphone opens and on cancel).
+    @ObservationIgnored var stopSpeaking: (@MainActor () -> Void)?
+
+    let listener: any WalyListening
+    @ObservationIgnored private let cursor: @MainActor (Bool) -> Void
+    @ObservationIgnored private var cursorShown = false
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var stateTimer: Task<Void, Never>?
+    @ObservationIgnored private var replyTimer: Task<Void, Never>?
+    @ObservationIgnored private var fadeTimer: Task<Void, Never>?
+    /// Bumped by every summon and cancel; a start or stop from an older summon
+    /// checks it and does nothing.
+    @ObservationIgnored private(set) var session = 0
+    /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
+    @ObservationIgnored private var micOpen = false
+    /// Follows Orion's answer to the last request Waly sent.
+    @ObservationIgnored private var tracker: WalyReplyTracker?
+    /// The room the tracked request was sent in; a stream from any other room ends tracking.
+    @ObservationIgnored private var trackedRoomID: String?
+
+    static let pillLifetime: Duration = .seconds(4)
+
+    init(listener: any WalyListening = WalyListener(),
+         cursor: @escaping @MainActor (Bool) -> Void = { $0 ? WalyCursor.push() : WalyCursor.pop() }) {
+        self.listener = listener
+        self.cursor = cursor
+    }
+
+    /// ⌥ was tapped.
+    func tap() {
+        if state.isListening { send() } else if state.next(.tap) != nil { summon() }
+    }
+
+    /// Use the same tracked request lifecycle when the user starts setup from the bubble.
+    func startDevelopment() { startSetup("Start the dev server") }
+
+    /// Waly reads the repo and explains it in the bubble.
+    func explainRepository() { startSetup("Explain this repo") }
+
+    /// Resume whichever setup the bubble was doing (Approve, Try again, Check status).
+    func resumeSetup(_ purpose: WalyDevelopment.Purpose) {
+        switch purpose {
+        case .run: startDevelopment()
+        case .explain: explainRepository()
+        case .canvas:
+            guard let onRunSiteOnCanvas else { return }
+            beginSetup(onRunSiteOnCanvas)
+        }
+    }
+
+    private func startSetup(_ request: String) {
+        guard let onSend else { return }
+        beginSetup { _ in await onSend(request, []) }
+    }
+
+    func beginSetup(_ operation: @escaping @MainActor (Int) async -> Void) {
+        cancel()
+        session += 1
+        apply(.tap)
+        apply(.tap)
+        let requestSession = session
+        work = Task { await operation(requestSession) }
+    }
+
+    /// True while nothing has summoned or cancelled Waly since `session` was read.
+    func isCurrent(_ session: Int) -> Bool { self.session == session }
+
+    /// Waly sent a request and is following Orion's answer.
+    var isAwaitingReply: Bool { tracker != nil }
+
+    /// Call right after a successful send with the message IDs that existed before it.
+    func track(knownMessageIDs: Set<String>) {
+        tracker = WalyReplyTracker(knownMessageIDs: knownMessageIDs)
+        trackedRoomID = nil
+    }
+
+    /// Call whenever the visible stream changes.
+    func observe(_ stream: StreamSnapshot?) {
+        guard let stream, var tracker else { return }
+        if let trackedRoomID, trackedRoomID != stream.roomID {
+            stopTracking()
+            return
+        }
+        trackedRoomID = stream.roomID
+        let events = tracker.update(messages: stream.messages, stars: stream.stars, busy: stream.orionBusy)
+        self.tracker = tracker
+        for event in events {
+            switch event {
+            case .say(let reply): say(reply)
+            case .state(let event):
+                apply(event)
+                if event == .done || event == .stuck { stopTracking() }
+            }
+        }
+    }
+
+    private func stopTracking() {
+        tracker = nil
+        trackedRoomID = nil
+    }
+
+    /// esc: stop listening, or dismiss what Waly is showing.
+    /// Also used when the workspace goes away, so it tears down the microphone
+    /// and the wand cursor even when the state machine has nothing to cancel.
+    func cancel() {
+        stopTracking()
+        stopSpeaking?()
+        clearStrokes()
+        let cancellable = state.next(.cancel) != nil
+        guard cancellable || cursorShown || micOpen || reply != nil else { return }
+        session += 1
+        work?.cancel()
+        work = nil
+        if micOpen {
+            listener.cancel()
+            micOpen = false
+        }
+        showCursor(false)
+        replyTimer?.cancel()
+        reply = nil
+        if cancellable { apply(.cancel) }
+    }
+
+    func beginStroke(at point: CGPoint) {
+        guard state == .summoned || state == .listening || state == .pointing else { return }
+        if strokesFading { clearStrokes() }
+        strokes.append([point])
+        apply(.dragBegan)
+    }
+
+    func extendStroke(to point: CGPoint) {
+        guard state == .pointing, !strokes.isEmpty else { return }
+        strokes[strokes.count - 1].append(point)
+    }
+
+    func endStroke() {
+        guard state == .pointing else { return }
+        if let last = strokes.last, last.count < 2 { strokes.removeLast() }
+        apply(.dragEnded)
+    }
+
+    /// Hands the strokes to the sender and fades the trail out 600 ms later.
+    func takeStrokes() -> [[CGPoint]] {
+        let taken = strokes
+        strokesFading = true
+        fadeTimer?.cancel()
+        fadeTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self else { return }
+            self.strokes = []
+            self.strokesFading = false
+        }
+        return taken
+    }
+
+    private func clearStrokes() {
+        fadeTimer?.cancel()
+        fadeTimer = nil
+        strokes = []
+        strokesFading = false
+    }
+
+    func apply(_ event: WalyState.Event) {
+        guard let next = state.next(event) else { return }
+        WalyDebugLog.write("state \(state.rawValue) → \(next.rawValue) on \(event)")
+        state = next
+        stateTimer?.cancel()
+        if next == .resting, reply?.style == .bubble { reply = nil }
+        if let timeout = next.timeout {
+            stateTimer = Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled, let self, self.state == next else { return }
+                self.apply(.timeout)
+            }
+        }
+    }
+
+    func say(_ reply: WalyReply) {
+        self.reply = reply
+        if !state.isListening { speaker?(reply.text) }
+        replyTimer?.cancel()
+        guard reply.style == .pill else { return }
+        replyTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.pillLifetime)
+            guard !Task.isCancelled, let self, self.reply == reply else { return }
+            self.reply = nil
+        }
+    }
+
+    /// Tests: wait for the current start or stop to finish.
+    func settle() async { await work?.value }
+
+    private func summon() {
+        stopTracking() // A new request replaces the old one.
+        stopSpeaking?() // The microphone must not hear Waly.
+        session += 1
+        let session = session
+        clearStrokes()
+        apply(.tap)
+        anchor = pointer
+        if let question = takePendingQuestion?() {
+            say(question)
+        } else {
+            reply = nil
+        }
+        showCursor(true)
+        micOpen = true
+        work = Task { [weak self] in
+            guard let self else { return }
+            do throws(WalyListenerFailure) {
+                try await self.listener.start()
+                guard self.session == session, self.state == .summoned else { return }
+                self.apply(.ready)
+            } catch {
+                guard self.session == session else { return }
+                self.micOpen = false
+                self.showCursor(false)
+                self.say(WalyReply(text: error.message, style: .bubble))
+                self.apply(.needsYou)
+            }
+        }
+    }
+
+    private func send() {
+        // Tapped again before the microphone opened (permission prompt, model download):
+        // stop the start so the microphone never turns on after the second tap.
+        if state == .summoned {
+            session += 1
+            work?.cancel()
+            work = nil
+            listener.cancel()
+            micOpen = false
+            apply(.tap) // → thinking
+            anchor = pointer
+            showCursor(false)
+            say(.pill("Didn't catch that. Tap ⌥ and try again"))
+            apply(.nothingHeard)
+            return
+        }
+        let session = session
+        let previous = work
+        apply(.tap) // → thinking
+        let strokes = takeStrokes() // Before the async work: the trail starts fading now.
+        anchor = pointer
+        showCursor(false)
+        if reply?.style == .bubble { reply = nil }
+        work = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            guard self.session == session else { return }
+            let text = await self.listener.stop()
+            guard self.session == session else { return }
+            self.micOpen = false
+            guard self.state == .thinking else { return }
+            guard !text.isEmpty else {
+                self.say(.pill("Didn't catch that. Tap ⌥ and try again"))
+                self.apply(.nothingHeard)
+                return
+            }
+            await self.onSend?(text, strokes)
+        }
+    }
+
+    private func showCursor(_ shown: Bool) {
+        guard shown != cursorShown else { return }
+        cursorShown = shown
+        cursor(shown)
+    }
+}

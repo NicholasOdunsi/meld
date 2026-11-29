@@ -23,6 +23,9 @@ struct SettingsView: View {
                 Button("Check for Updates…") { appModel.checkForUpdates?() }
                     .pointerStyle(.link)
             }
+            Section("Waly") {
+                WalyReadAloudToggle()
+            }
             Section("Waiting images") {
                 Button("Open outbox folder", systemImage: "folder", action: appModel.openOutboxFolder)
                     .pointerStyle(.link)
@@ -30,5 +33,13 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: ShelfDesign.settingsWidth)
+    }
+}
+
+struct WalyReadAloudToggle: View {
+    @AppStorage(WalyVoice.defaultsKey) private var speakWaly = false
+
+    var body: some View {
+        Toggle("Read Waly's replies aloud", isOn: $speakWaly)
     }
 }

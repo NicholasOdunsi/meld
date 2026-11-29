@@ -85,6 +85,9 @@ export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 export const AITaskKindSchema = z.enum([
   "room_reply",
   "star_route",
+  "waly_action",
+  "waly_doc",
+  "waly_drawing",
   "prd_generate",
   "prd_revise",
   "prd_section_revise",

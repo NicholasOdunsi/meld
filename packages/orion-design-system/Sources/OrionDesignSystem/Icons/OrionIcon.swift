@@ -11,9 +11,11 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     case bookmark, trophy, shield, compass, puzzlePiece, megaphone, gift, camera, palette
     case globe, bank, coins, creditCard, wallet, crown, graduationCap, chartLineUp
     case receipt, storefront, plant
+    case fileArrowUp, microphone, magnifyingGlass, arrowClockwise, caretLeft, caretRight, link
+    case githubLogo, lock, arrowUp, speakerHigh, speakerSlash, question, check, warning
 
-    /// Phosphor weights Orion uses: regular for resting, fill for selected.
-    public enum Weight: Sendable { case regular, fill }
+    /// Phosphor weights Orion uses: regular for resting, fill for selected, bold for pixel icons.
+    public enum Weight: Sendable { case regular, fill, bold }
 
     /// Shapes are parsed once and reused.
     @MainActor private static var cache: [String: Path] = [:]
@@ -22,7 +24,12 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     func path(_ weight: Weight) -> Path {
         let key = "\(rawValue)-\(weight)"
         if let cached = Self.cache[key] { return cached }
-        let data = (weight == .fill ? PhosphorPaths.fill : PhosphorPaths.regular)[self] ?? ""
+        let table = switch weight {
+        case .regular: PhosphorPaths.regular
+        case .fill: PhosphorPaths.fill
+        case .bold: PhosphorPaths.bold
+        }
+        let data = table[self] ?? ""
         let path = SVGPathParser.path(data)
         Self.cache[key] = path
         return path

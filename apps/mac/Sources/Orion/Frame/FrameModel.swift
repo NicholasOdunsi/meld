@@ -43,27 +43,130 @@ final class FrameModel {
         let url: URL
     }
 
-    private var previewStars: [String: [String: String]] = [:]
+    private var previewStars: [String: [String: CanvasPreview]] = [:]
+    private var externallyRunningPreviewIDs: Set<String> = []
     private(set) var canvasPreviewFocus: (starID: String, requestID: UUID)?
 
     var canvasPreviews: [CanvasPreview] {
-        guard projectPanel == .canvas, let room = snapshot?.currentRoomID,
-              let stars = previewStars[room] else { return [] }
+        let room: String? = if isClassicProjectView {
+            projectPanel == .canvas ? snapshot?.currentRoomID : nil
+        } else if let project = currentProject, workspaces[project.id]?.panes.tools.contains(.canvas) == true {
+            workspaceCanvasRoomID
+        } else {
+            nil
+        }
+        guard let room, let stars = previewStars[room] else { return [] }
         return stars.keys.sorted().compactMap { id in
-            guard let url = buildPreview.runningURL(for: id), let title = stars[id] else { return nil }
-            return CanvasPreview(id: id, title: title, url: url)
+            guard let preview = stars[id] else { return nil }
+            if let url = buildPreview.runningURL(for: id) {
+                return CanvasPreview(id: id, title: preview.title, url: url)
+            }
+            return externallyRunningPreviewIDs.contains(id) ? preview : nil
         }
     }
 
     func previewBuildInCanvas(_ starID: String) async {
-        guard let stream = visibleStream, let star = stream.stars.first(where: { $0.id == starID }) else { return }
-        guard await buildPreview.start(starID) != nil else { return }
-        previewStars[stream.roomID, default: [:]][starID] = star.title
-        guard snapshot?.currentRoomID == stream.roomID else { return }
-        if projectPanel != .canvas { togglePanel(.canvas) }
-        canvasStarID = starID
-        canvasScreenID = nil
+        guard let stream = visibleStream, stream.stars.contains(where: { $0.id == starID }),
+              let url = await buildPreview.start(starID) else { return }
+        showBuildInCanvas(starID, roomID: stream.roomID, liveURL: url)
+    }
+
+    @discardableResult
+    func showBuildInCanvas(_ starID: String, roomID: String, liveURL: URL) -> Bool {
+        guard let stream = visibleStream, stream.roomID == roomID,
+              let star = stream.stars.first(where: { $0.id == starID }) else { return false }
+        if isClassicProjectView {
+            if projectPanel != .canvas { togglePanel(.canvas) }
+            canvasStarID = starID
+            canvasScreenID = nil
+        } else {
+            let model = workspace(for: stream.projectID)
+            model.request(.canvas)
+            guard model.panes.tools.contains(.canvas) else { return false }
+        }
+        previewStars[roomID, default: [:]][starID] = .init(id: starID, title: star.title, url: liveURL)
+        if buildPreview.runningURL(for: starID) == nil {
+            externallyRunningPreviewIDs.insert(starID)
+        } else {
+            externallyRunningPreviewIDs.remove(starID)
+        }
+        workspaceScreenFocus = nil
         canvasPreviewFocus = (starID, UUID())
+        return true
+    }
+
+    private(set) var workspaceScreenFocus: (roomID: String, screenID: String, requestID: UUID)?
+
+    func focusWorkspaceScreen(_ screenID: String, roomID: String) {
+        guard visibleStream?.roomID == roomID else { return }
+        canvasPreviewFocus = nil
+        workspaceScreenFocus = (roomID, screenID, UUID())
+    }
+
+    func startWalyDrawing(roomID: String, instruction: String) async -> WalyDrawingStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDrawing(
+            "return await window.__orionStream?.startDrawing?.({roomId, instruction});",
+            arguments: ["roomId": roomID, "instruction": instruction]
+        )
+    }
+
+    func applyWalyDrawing(roomID: String, taskID: String) async -> WalyDrawingStatus {
+        guard workspaceCanvasRoomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDrawing(
+            """
+            const board = window.__orionBoard;
+            if (board?.roomId !== roomId || !board.applyWalyDrawing) return { status: "pending" };
+            return await board.applyWalyDrawing(roomId, taskId);
+            """,
+            arguments: ["roomId": roomID, "taskId": taskID]
+        )
+    }
+
+    func startWalyDoc(roomID: String, request: String, current: WorkspaceDoc?) async -> WalyDocStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        let project = String((currentProject?.name ?? "").prefix(200))
+        return await commander.callWalyDoc(
+            """
+            return await window.__orionStream?.walyDoc?.({
+              roomId, request, project, current: current ?? undefined
+            });
+            """,
+            arguments: ["roomId": roomID, "request": request, "project": project,
+                        "current": current.map { ["title": $0.title, "markdown": $0.body] } ?? NSNull()]
+        )
+    }
+
+    func walyDocStatus(roomID: String, taskID: String) async -> WalyDocStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDoc(
+            """
+            return (await window.__orionStream?.walyDocStatus?.({roomId, taskId})) ?? { status: "pending" };
+            """,
+            arguments: ["roomId": roomID, "taskId": taskID]
+        )
+    }
+
+    func startWalyDesign(roomID: String, instruction: String, name: String?, screenID: String?) async -> WalyDesignStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesign(
+            """
+            return await window.__orionStream?.designScreen?.({
+              roomId, instruction, name: name ?? undefined, screenId: screenId ?? undefined
+            });
+            """,
+            arguments: ["roomId": roomID, "instruction": instruction, "name": name ?? NSNull(), "screenId": screenID ?? NSNull()]
+        )
+    }
+
+    func walyDesignStatus(roomID: String, taskID: String) async -> WalyDesignStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesign(
+            """
+            return (await window.__orionStream?.designStatus?.({roomId, taskId})) ?? { status: "pending" };
+            """,
+            arguments: ["roomId": roomID, "taskId": taskID]
+        )
     }
 
     func openBuildInBrowser(_ starID: String) async {
@@ -133,10 +236,54 @@ final class FrameModel {
     /// lights, View ▸ Hide Sidebar, ⌃⌘S).
     var isSidebarOpen = true
 
+    var showsWorkspace: Bool { currentProject != nil && !isClassicProjectView }
+    var showsSidebar: Bool { isAvailable && isSidebarOpen && !showsWorkspace }
+
     /// Hide or show the sidebar. Used by the toolbar button and ⌃⌘S.
     func toggleSidebar() {
-        guard isAvailable else { return }
+        guard isAvailable, !showsWorkspace else { return }
         isSidebarOpen.toggle()
+    }
+
+    @ObservationIgnored private var workspaces: [String: WorkspaceModel] = [:]
+
+    /// Each project keeps its own open panes while the app runs.
+    func workspace(for projectID: String) -> WorkspaceModel {
+        if let existing = workspaces[projectID] { return existing }
+        let model = WorkspaceModel(projectID: projectID)
+        workspaces[projectID] = model
+        return model
+    }
+
+    private static let classicProjectsKey = "classicViewProjectIDs"
+    private(set) var classicProjectIDs: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(classicProjectIDs), forKey: Self.classicProjectsKey) }
+    }
+
+    /// The old chat screen, kept as a safety net while the workspace replaces it.
+    var isClassicProjectView: Bool {
+        get { currentProject.map { classicProjectIDs.contains($0.id) } ?? false }
+        set {
+            guard newValue != isClassicProjectView, let id = currentProject?.id else { return }
+            if newValue {
+                classicProjectIDs.insert(id)
+                guard let snapshot, snapshot.destination == .project(id) else { return }
+                if projectPanel == .canvas {
+                    sidebarWasOpenBeforeCanvas = isSidebarOpen
+                    isSidebarOpen = false
+                }
+                if let room = snapshot.currentRoomID {
+                    let tab = projectPanel == .canvas ? "user-flows" : "conversation"
+                    navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)")
+                }
+            } else {
+                classicProjectIDs.remove(id)
+                if let sidebarWasOpenBeforeCanvas {
+                    isSidebarOpen = sidebarWasOpenBeforeCanvas
+                    self.sidebarWasOpenBeforeCanvas = nil
+                }
+            }
+        }
     }
 
     @ObservationIgnored weak var commander: (any FrameCommanding)?
@@ -146,6 +293,7 @@ final class FrameModel {
     @ObservationIgnored private var timeZoneObserver: (any NSObjectProtocol)?
 
     init() {
+        classicProjectIDs = Set(UserDefaults.standard.stringArray(forKey: Self.classicProjectsKey) ?? [])
         timeZoneObserver = NotificationCenter.default.addObserver(
             forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -206,6 +354,20 @@ final class FrameModel {
     }
 
     func updateStream(_ value: StreamSnapshot) { stream = value }
+
+    /// Only route the board once the bridge confirms the room for the selected project.
+    var workspaceCanvasRoomID: String? {
+        guard !isClassicProjectView, let projectID = currentProject?.id,
+              let snapshot, snapshot.destination == .project(projectID) else { return nil }
+        return snapshot.currentRoomID
+    }
+
+    /// The workspace pane shares the board's web route while Classic keeps its own panel state.
+    func setWorkspaceCanvas(_ visible: Bool) {
+        guard let workspaceID = snapshot?.workspaceID, let room = workspaceCanvasRoomID else { return }
+        let tab = visible ? "user-flows" : "conversation"
+        navigate(to: "/\(workspaceID)/rooms/\(room)?tab=\(tab)")
+    }
 
     /// Opens `panel`, or closes it when it's already open. A Star lives inside
     /// Constellations, so the Constellations icon while a Star is open goes
@@ -383,9 +545,10 @@ final class FrameModel {
               visibleStream?.roomID == roomID else { return false }
         do {
             let meld = buildPreview.meldRoot
-            let config = try Data(contentsOf: meld.appending(path: "config.json"))
-            struct DeviceConfig: Decodable { let deviceId: UUID }
-            let deviceID = try JSONDecoder().decode(DeviceConfig.self, from: config).deviceId.uuidString.lowercased()
+            guard let deviceID = localBuildDeviceID else {
+                errorMessage = "Connect this Mac before linking a local folder."
+                return false
+            }
             let selection = UUID().uuidString.lowercased()
             let directory = meld.appending(path: "engine/selections", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -403,9 +566,17 @@ final class FrameModel {
         }
     }
 
-    func linkGitHubBuildCode(_ repository: String, create: Bool, provider: String?) async -> Bool {
+    var localBuildDeviceID: String? {
+        struct DeviceConfig: Decodable { let deviceId: UUID }
+        let url = buildPreview.meldRoot.appending(path: "config.json")
+        guard let data = try? Data(contentsOf: url),
+              let config = try? JSONDecoder().decode(DeviceConfig.self, from: data) else { return nil }
+        return config.deviceId.uuidString.lowercased()
+    }
+
+    func linkGitHubBuildCode(_ repository: String, create: Bool, provider: String?, deviceID: String? = nil) async -> Bool {
         guard let roomID = visibleStream?.roomID else { return false }
-        return await linkBuildCode(roomID: roomID, provider: provider, deviceID: nil,
+        return await linkBuildCode(roomID: roomID, provider: provider, deviceID: deviceID,
                                    target: ["kind": create ? "new_github" : "github", "repository": repository])
     }
 
@@ -424,6 +595,26 @@ final class FrameModel {
             arguments: ["roomId": stream.roomID, "starTaskId": starID, "requestId": requestID, "decision": approve ? "accept" : "decline"]
         )
         return result.succeeded
+    }
+
+    func routeWalyAction(_ transcript: String, context: String, roomID: String) async -> WalyActionChoice {
+        guard visibleStream?.roomID == roomID, let commander else { return .fallback }
+        return await commander.callWalyAction(
+            """
+            const stream = window.__orionStream;
+            if (!stream?.walyAction) return "fallback";
+            let timer;
+            try {
+              return await Promise.race([
+                stream.walyAction({roomId, transcript, context}),
+                new Promise(resolve => { timer = setTimeout(() => resolve("fallback"), 3000); }),
+              ]);
+            } finally {
+              clearTimeout(timer);
+            }
+            """,
+            arguments: ["roomId": roomID, "transcript": transcript, "context": context]
+        )
     }
 
     func routeStream(_ body: String, provider: String?) async -> StarRouteChoice {
@@ -451,7 +642,7 @@ final class FrameModel {
             canvasStarID = nil
             canvasScreenID = nil
             openStarID = newProjectID.flatMap { starByProject[$0] }
-            if projectPanel == .canvas {
+            if projectPanel == .canvas, let newProjectID, classicProjectIDs.contains(newProjectID) {
                 sidebarWasOpenBeforeCanvas = isSidebarOpen
                 isSidebarOpen = false
             }

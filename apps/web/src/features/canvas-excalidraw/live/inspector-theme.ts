@@ -31,8 +31,9 @@ export const INSPECTOR_VARS = {
   "--orion-i-btn-radius": "10px",
   "--orion-i-btn-fg": "#d6d6d6",
   "--orion-i-btn-hover": "#333333",
-  "--orion-i-btn-active-bg": "#e8e8e8",
-  "--orion-i-btn-active-fg": "#111111",
+  // Selected tool matches the workspace toolbar chip: black mixed 22% toward off-white.
+  "--orion-i-btn-active-bg": "#3e3e3e",
+  "--orion-i-btn-active-fg": "#f9f9f9",
   "--orion-i-btn-disabled-fg": "#6b6b6b",
   // The pill under a screen.
   "--orion-i-pill-radius": "16px",
@@ -48,7 +49,7 @@ export const INSPECTOR_VARS = {
   "--orion-i-dock-pad": "8px 6px",
   "--orion-i-dock-gap": "6px",
   "--orion-i-dock-btn": "36px",
-  "--orion-i-dock-fg": "#cfcfcf",
+  "--orion-i-dock-fg": "#f9f9f9",
   // The side panel body: surface, section titles, the rows of fields.
   "--orion-i-panel-bg": "#1c1c1c",
   "--orion-i-panel-divider": "#2a2a2a",

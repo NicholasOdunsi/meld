@@ -12,9 +12,12 @@ final class BuildPreview {
     }
 
     private var servers: [String: Server] = [:]
+    private let rootOverride: URL?
     private(set) var startingStarID: String?
     private(set) var failure: (starID: String, message: String)?
     var starting: Bool { startingStarID != nil }
+
+    init(rootOverride: URL? = nil) { self.rootOverride = rootOverride }
 
     func runningURL(for starID: String) -> URL? {
         guard let server = servers[starID], server.process.isRunning, startingStarID != starID else { return nil }
@@ -22,6 +25,7 @@ final class BuildPreview {
     }
 
     var meldRoot: URL {
+        if let rootOverride { return rootOverride }
         if isStaging,
            let root = Bundle.main.object(forInfoDictionaryKey: "OrionStagingConnectorRoot") as? String {
             return URL(fileURLWithPath: root, isDirectory: true)
@@ -78,7 +82,7 @@ final class BuildPreview {
         if let url = runningURL(for: id) { return url }
         failure = nil
         guard let folder = worktree(for: id) else {
-            failure = (id, message(for: .notAWebProject))
+            failure = (id, "No prepared worktree was found on this Mac. Check that the Build ran on this Mac.")
             return nil
         }
         guard let port = availableLoopbackPort(),
@@ -174,9 +178,8 @@ final class BuildPreview {
         return found
     }
 
-    private func responds(at url: URL) async -> Bool {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-        request.httpMethod = "HEAD"
+    func responds(at url: URL) async -> Bool {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         guard let (_, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse else { return false }
         return (200..<400).contains(http.statusCode)

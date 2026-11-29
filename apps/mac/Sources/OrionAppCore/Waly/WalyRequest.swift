@@ -1,0 +1,45 @@
+import Foundation
+
+/// Something the user circled while talking: which pane, and what was under it if known.
+public struct WalyCircle: Equatable, Sendable {
+    public let tool: WorkspaceTool
+    public let detail: String?
+    public let screenID: String?
+
+    public init(tool: WorkspaceTool, detail: String?, screenID: String? = nil) {
+        self.tool = tool
+        self.detail = detail
+        self.screenID = screenID
+    }
+}
+
+/// The message Waly sends: what you said, then one context line for the agent.
+public enum WalyRequest {
+    public static func body(transcript: String, openTools: [WorkspaceTool], focused: WorkspaceTool?,
+                            docsName: String?, circles: [WalyCircle], previewPath: String? = nil,
+                            stagedLink: URL? = nil, pointedAt: WalyCircle? = nil) -> String {
+        var parts: [String] = []
+        if !openTools.isEmpty {
+            let panes = openTools.map { tool -> String in
+                var notes: [String] = []
+                if tool == .docs, let docsName { notes.append(docsName) }
+                if tool == focused { notes.append("focused") }
+                return notes.isEmpty ? tool.title : "\(tool.title) (\(notes.joined(separator: ", ")))"
+            }
+            parts.append("Open panes: \(panes.joined(separator: ", ")).")
+        }
+        if let previewPath { parts.append("Preview page: \(previewPath).") }
+        if let stagedLink { parts.append("Link: \(stagedLink.absoluteString)") }
+        if !circles.isEmpty {
+            let items = circles.map { circle in
+                circle.detail.map { "\(circle.tool.title) \($0)" } ?? circle.tool.title
+            }
+            parts.append("Circled: \(items.joined(separator: "; ")).")
+        }
+        if let pointedAt {
+            parts.append("Pointer on: \(pointedAt.detail.map { "\(pointedAt.tool.title) \($0)" } ?? pointedAt.tool.title).")
+        }
+        let spoken = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        return parts.isEmpty ? spoken : "\(spoken)\n\nWorkspace: \(parts.joined(separator: " "))"
+    }
+}

@@ -17,9 +17,13 @@ struct FrameCommands: Commands {
                 frame.toggleSidebar()
             }
             .keyboardShortcut("s", modifiers: [.control, .command])
-            .disabled(!frame.isAvailable)
+            .disabled(!frame.isAvailable || frame.showsWorkspace)
         }
         CommandGroup(after: .sidebar) {
+            Toggle("Classic View", isOn: Binding(get: { frame.isClassicProjectView },
+                                                 set: { frame.isClassicProjectView = $0 }))
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(frame.currentProject == nil)
             Button("Bigger Tiles") { inspiration.biggerTiles() }
                 .keyboardShortcut("+", modifiers: [.command])
                 .disabled(frame.destination != .inspiration)

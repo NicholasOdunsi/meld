@@ -164,8 +164,8 @@ describe("screenPillItems", () => {
     expect(svg("Edit")).toHaveClass("lucide-square-mouse-pointer");
     expect(svg("Edit")).not.toHaveClass("lucide-mouse-pointer-2");
     for (const name of ["Edit", "Undo", "Code"]) {
-      expect(svg(name)).toHaveAttribute("width", "17");
-      expect(svg(name)).toHaveAttribute("stroke-width", "1.75");
+      expect(svg(name)).toHaveAttribute("width", "16");
+      expect(svg(name)).toHaveAttribute("stroke-width", "1.5");
     }
   });
 });

@@ -11,12 +11,37 @@ final class FakeFrameCommander: FrameCommanding {
         routeCalls.append((functionBody, arguments))
         return routeResult
     }
+    var drawingReplies: [WalyDrawingStatus] = []
+    var drawingCalls: [[String: any Sendable]] = []
+    func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus {
+        drawingCalls.append(arguments)
+        return drawingReplies.isEmpty ? .parse(nil) : drawingReplies.removeFirst()
+    }
+
+    var docReplies: [WalyDocStatus] = []
+    var docCalls: [[String: any Sendable]] = []
+    var onDocCall: (([String: any Sendable]) -> Void)?
+    func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus {
+        docCalls.append(arguments)
+        onDocCall?(arguments)
+        return docReplies.isEmpty ? .parse(nil) : docReplies.removeFirst()
+    }
+
+    var designReplies: [WalyDesignStatus] = []
+    var designCalls: [[String: any Sendable]] = []
+    func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus {
+        designCalls.append(arguments)
+        return designReplies.isEmpty ? .parse(nil) : designReplies.removeFirst()
+    }
+
     var calls: [(body: String, arguments: [String: any Sendable])] = []
     var loads: [String] = []
     var result: FrameCallResult = .ok(path: nil)
+    var onFrameCall: ((String) -> Void)?
 
     func callFrame(_ functionBody: String, arguments: [String: any Sendable]) async -> FrameCallResult {
         calls.append((functionBody, arguments))
+        onFrameCall?(functionBody)
         return functionBody.contains("navigate") ? navigateResult : result
     }
 
@@ -31,6 +56,523 @@ final class FakeFrameCommander: FrameCommanding {
 
 @MainActor
 struct FrameModelTests {
+    @Test func walyOpensCanvasAndReportsADrawingAfterItSaves() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.drawingReplies = [.queued("drawing-task"), .saved]
+        await WalyDrawing.draw("Sketch the sign-up flow", roomID: "main", frame: frame, model: model,
+                               waly: waly, session: waly.session)
+        #expect(commander.drawingCalls.first?["instruction"] as? String == "Sketch the sign-up flow")
+        #expect(commander.drawingCalls.last?["taskId"] as? String == "drawing-task")
+        #expect(model.panes.tools.contains(.canvas))
+        #expect(waly.state == .done)
+        #expect(waly.reply?.text == "Added your drawing to Canvas")
+    }
+
+    @Test func walyWritesNewDocsAndUndoRestoresTheExactPreviousDraft() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceDocStore(root: root)
+        let model = WorkspaceModel(projectID: "p1", docStore: store)
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        let original = WorkspaceDoc(title: "Existing", body: "Original")
+        #expect(model.docs.create(original))
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        let generated = WorkspaceDoc(title: "Plan", body: "# Onboarding\n\nWelcome.")
+        commander.docReplies = [.queued("create"), .ready(generated)]
+        await WalyDocuments.write("Write an onboarding plan", edit: false, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session)
+        #expect(commander.docCalls.first?["current"] is NSNull)
+        #expect(model.panes.tools.contains(.docs))
+        #expect(store.loadDocuments(projectID: "p1").entries.map(\.doc) == [original, generated])
+        let opened = try #require(model.docs.current)
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.docReplies = [.queued("edit"), .ready(.init(title: "Unchanged title", body: "Revised"))]
+        await WalyDocuments.write("Revise the draft", edit: true, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session)
+        #expect((commander.docCalls[2]["current"] as? [String: String])?["markdown"] == generated.body)
+        #expect(model.docs.current?.id == opened.id)
+        #expect(model.docs.current?.doc == .init(title: "Plan", body: "Revised"))
+        WalyDocuments.undo(model: model, waly: waly)
+        #expect(model.docs.current == opened)
+        #expect(store.loadDocuments(projectID: "p1").selected == opened)
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.docReplies = [.queued("edit"), .ready(.init(title: "Plan", body: "Stale revision"))]
+        commander.onDocCall = { args in
+            if args["taskId"] as? String == "edit" {
+                model.docs.replace(opened, with: .init(title: "Plan", body: "Typed during generation"))
+            }
+        }
+        await WalyDocuments.write("Revise the draft again", edit: true, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session)
+        commander.onDocCall = nil
+        #expect(model.docs.current?.doc.body == "Typed during generation")
+        #expect(model.walyDocUndo == nil)
+    }
+
+    @Test func walyDesignQueuesAPrototypeAndRevisesOnlyTheCircledScreen() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        let screen = StreamScreen(id: "settings", name: "Settings", state: .built, versionID: "first",
+                                  formFactor: "desktop", createdAt: .now, updating: false)
+        let other = StreamScreen(id: "profile", name: "Profile", state: .built, versionID: "other",
+                                 formFactor: "desktop", createdAt: .now, updating: false)
+        let circle = WalyCircle(tool: .canvas, detail: "design screen", screenID: screen.id)
+        let ambiguous = WalyCircle(tool: .canvas, detail: nil, screenID: other.id)
+        #expect(WalyDesign.selectedScreen(circles: [circle, ambiguous], screens: [screen, other]) == nil)
+        let selected = try #require(WalyDesign.selectedScreen(circles: [circle], screens: [screen, other]))
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.designReplies = [.queued("task"), .ready(screenID: screen.id, promoted: true)]
+        await WalyDesign.generate("Design settings", title: "Settings", screen: nil, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session)
+        #expect(commander.designCalls.first?["name"] as? String == "Settings")
+        #expect(commander.designCalls.first?["screenId"] is NSNull)
+        #expect(model.panes.tools.contains(.canvas))
+        #expect(frame.workspaceScreenFocus?.screenID == screen.id)
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.designReplies = [.queued("edit"), .ready(screenID: screen.id, promoted: true)]
+        await WalyDesign.generate("Make the header bigger", title: nil, screen: selected, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session)
+        #expect(commander.designCalls[2]["screenId"] as? String == screen.id)
+        #expect(commander.designCalls[2]["instruction"] as? String == "Make the header bigger")
+        #expect(frame.workspaceScreenFocus?.screenID == screen.id)
+    }
+
+    @Test func walyOffersToRunTheSiteAndContinuesToCanvas() async throws {
+        let frame = FrameModel()
+        frame.update(snapshot("/rooms/main"))
+        let date = "2026-11-27T10:00:00.000Z"
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+                "status": "done", "createdAt": date, "build": ["step": "Completed"],
+            ]],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: waly.session)
+        #expect(model.developmentSetup == .siteNotRunning)
+        #expect(model.setupPurpose == .canvas)
+        #expect(!model.panes.tools.contains(.canvas))
+
+        let url = try #require(URL(string: "http://127.0.0.1:3000/"))
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session,
+                                   purpose: .canvas, startPreview: { id in
+            #expect(id == "prep-star")
+            return url
+        })
+        #expect(model.developmentSetup == nil)
+        #expect(model.panes.tools.contains(.canvas))
+        #expect(frame.canvasPreviews.map(\.url) == [url])
+        #expect(frame.canvasPreviewFocus?.starID == "prep-star")
+    }
+
+    @Test func pastedRepositoryOpensItsPreparedWorktreeInsideBrowser() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        let fields: [String: Any] = [
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ]
+        frame.updateStream(try #require(StreamSnapshot.decode(fields)))
+        let model = frame.workspace(for: "p1")
+        model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+        let preview = try #require(URL(string: "http://127.0.0.1:3212/"))
+        let date = "2026-11-27T10:00:00.000Z"
+        var linked = fields
+        linked["buildCodeName"] = "acme/shop"
+        var prepared = linked
+        prepared["messages"] = [[
+            "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+            "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+        ]]
+        prepared["stars"] = [[
+            "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+            "status": "done", "createdAt": date, "build": ["step": "Completed"],
+        ]]
+        let linkedSnapshot = try #require(StreamSnapshot.decode(linked))
+        let preparedSnapshot = try #require(StreamSnapshot.decode(prepared))
+        var awaiting = prepared
+        awaiting["stars"] = [[
+            "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+            "status": "needs_you", "createdAt": date,
+            "build": ["approval": ["id": "approval-1", "summary": "Install project dependencies"]],
+        ]]
+        let awaitingSnapshot = try #require(StreamSnapshot.decode(awaiting))
+        commander.onFrameCall = { [weak frame] body in
+            if body.contains(".linkBuildCode") { frame?.updateStream(linkedSnapshot) }
+            if body.contains(".post") { frame?.updateStream(awaitingSnapshot) }
+            if body.contains(".answerBuildApproval") { frame?.updateStream(preparedSnapshot) }
+        }
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { _ in
+            Issue.record("The preview started before the Build approval.")
+            return nil
+        }
+        #expect(model.developmentSetup == .awaitingBuild)
+        #expect(model.setupStarID == "prep-star")
+        #expect(model.panes.tools.isEmpty)
+        #expect(waly.state == .needsYou)
+        #expect(await frame.answerBuildApproval(starID: "prep-star", requestID: "approval-1", approve: true))
+        model.sentApprovalID = "approval-1"
+        waly.apply(.tap)
+        waly.apply(.tap)
+        let setup = Task {
+            await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { starID in
+                #expect(starID == "prep-star")
+                #expect(model.developmentSetup == .starting)
+                return preview
+            }
+        }
+        defer { setup.cancel() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.developmentSetup != .loading, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(model.developmentSetup == .loading)
+        #expect(waly.state == .working)
+        model.loadedBrowserPageURL = preview
+        await setup.value
+        let link = try #require(commander.calls.first(where: { $0.body.contains(".linkBuildCode") }))
+        #expect((link.arguments["target"] as? [String: String])?["repository"] == "acme/shop")
+        let builds = commander.calls.filter { $0.arguments["build"] as? Bool == true }
+        #expect(builds.count == 1)
+        #expect(model.browserURL == preview)
+        #expect(model.panes.tools.contains(.browser))
+        #expect(waly.state == .done)
+        #expect(model.developmentSetup == nil)
+
+        model.browserPageURL = try #require(URL(string: "http://127.0.0.1:3212/checkout?session=private"))
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WorkspaceScreen.sendToWaly("Make this blue", frame: frame, waly: waly, session: waly.session, model: model,
+                                         circles: [WalyCircle(tool: .browser, detail: "button “Sign up”")],
+                                         extraAttachmentIDs: [])
+        #expect(commander.calls.last?.arguments["starTaskId"] as? String == "prep-star")
+        let sentText = try #require(commander.calls.last?.arguments["body"] as? String)
+        #expect(sentText.contains("Preview page: /checkout."))
+        #expect(sentText.contains("Circled: Browser button “Sign up”."))
+        #expect(!sentText.contains("session=private"))
+        model.browserPageURL = URL(string: "https://github.com/acme/shop")
+        #expect(model.activeDevelopmentPreview(roomID: "main") == nil)
+    }
+
+    @Test func explainTheCodeShowsTheAnswerAndStartsNoServer() async throws {
+        let frame = FrameModel()
+        frame.commander = FakeFrameCommander()
+        frame.update(snapshot("/rooms/main"))
+        let date = "2026-11-27T10:00:00.000Z"
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "explain-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.explanationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "explain-star", "sourceMessageId": "explain-request", "title": "Explain the repo",
+                "status": "done", "createdAt": date,
+                "build": ["step": "Completed",
+                          "reply": "I’ll read the repo.\n\nA shop built with React. It has a website you can run."],
+            ]],
+        ])))
+        let model = frame.workspace(for: "p1")
+        model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session, purpose: .explain) { _ in
+            Issue.record("Explaining must not start the site.")
+            return nil
+        }
+        #expect(model.developmentSetup == .explained("A shop built with React. It has a website you can run."))
+        #expect(model.setupPurpose == .explain)
+        #expect(model.panes.tools.isEmpty)
+        #expect(waly.state == .needsYou)
+        #expect(model.stagedLink != nil)
+    }
+
+    private func approvalSnapshot(_ summary: String) throws -> StreamSnapshot {
+        let date = "2026-11-27T10:00:00.000Z"
+        return try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+                "status": "needs_you", "createdAt": date,
+                "build": ["approval": ["id": "approval-1", "summary": summary]],
+            ]],
+        ]))
+    }
+
+    @Test func approveAllAnswersLaterSetupApprovalsButNotRiskyOnes() async throws {
+        for (summary, answered) in [("May I install this project’s npm dependencies?", 1),
+                                    ("May I delete the node_modules folder outside the worktree?", 0)] {
+            let frame = FrameModel()
+            let commander = FakeFrameCommander()
+            frame.commander = commander
+            frame.update(snapshot("/rooms/main"))
+            frame.updateStream(try approvalSnapshot(summary))
+            let model = frame.workspace(for: "p1")
+            model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+            model.approveAllStarID = "prep-star"
+            let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+            waly.apply(.tap)
+            waly.apply(.tap)
+            WalyDevelopment.settleTimeout = .milliseconds(300)
+            defer { WalyDevelopment.settleTimeout = .seconds(240) }
+            await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { _ in nil }
+            #expect(commander.calls.filter { $0.body.contains(".answerBuildApproval") }.count == answered, "\(summary)")
+        }
+    }
+
+    @Test func withoutApproveAllAnEverydayApprovalStillAsks() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try approvalSnapshot("May I install this project’s npm dependencies?"))
+        let model = frame.workspace(for: "p1")
+        model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { _ in nil }
+        #expect(commander.calls.filter { $0.body.contains(".answerBuildApproval") }.isEmpty)
+        #expect(model.developmentSetup == .awaitingBuild)
+    }
+
+    @Test func readOnlySetupApprovalIsAnsweredWithoutAsking() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        let date = "2026-11-27T10:00:00.000Z"
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+                "status": "needs_you", "createdAt": date,
+                "build": ["approval": ["id": "approval-1", "summary": "[local path] -lc \"pwd && rg --files | sed -n '1,160p'\""]],
+            ]],
+        ])))
+        let model = frame.workspace(for: "p1")
+        model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        WalyDevelopment.settleTimeout = .milliseconds(300)
+        defer { WalyDevelopment.settleTimeout = .seconds(240) }
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { _ in nil }
+        let answers = commander.calls.filter { $0.body.contains(".answerBuildApproval") }
+        #expect(answers.count == 1)
+        #expect(answers.first?.arguments["decision"] as? String == "accept")
+    }
+
+    @Test func unappliedSetupApprovalReturnsToApproveAndDecline() async throws {
+        let frame = FrameModel()
+        frame.commander = FakeFrameCommander()
+        frame.update(snapshot("/rooms/main"))
+        let date = "2026-11-27T10:00:00.000Z"
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+                "status": "needs_you", "createdAt": date,
+                "build": ["approval": ["id": "approval-1", "summary": "Install project dependencies"]],
+            ]],
+        ])))
+        let model = frame.workspace(for: "p1")
+        model.receive(DropClassifier.classify(text: "https://github.com/acme/shop"))
+        model.sentApprovalID = "approval-1"
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        WalyDevelopment.settleTimeout = .milliseconds(300)
+        defer { WalyDevelopment.settleTimeout = .seconds(240) }
+        await WalyDevelopment.open(frame: frame, model: model, waly: waly, session: waly.session) { _ in
+            Issue.record("The preview started before the Build approval.")
+            return nil
+        }
+        #expect(model.sentApprovalID == nil)
+        #expect(model.approvalError == "The connected Mac didn’t apply your decision. Try again.")
+        #expect(model.developmentSetup == .awaitingBuild)
+        #expect(waly.state == .needsYou)
+    }
+
+    @Test func aRunningLocalSiteIsStillThePreviewAfterTheAppRestarts() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        let date = "2026-11-27T10:00:00.000Z"
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+            "messages": [[
+                "id": "preview-request", "authorKind": "human", "authorName": "Ada",
+                "text": WalyDevelopment.preparationPrompt, "createdAt": date,
+            ]],
+            "stars": [[
+                "id": "prep-star", "sourceMessageId": "preview-request", "title": "Prepare the website",
+                "status": "done", "createdAt": date, "build": ["step": "Completed"],
+            ]],
+        ])))
+        let model = frame.workspace(for: "p1")
+        // A new app session: Browser shows the project's running site, but nothing remembers who started it.
+        model.request(.browser)
+        model.browserPageURL = URL(string: "http://127.0.0.1:3000/pricing?utm=1")
+        #expect(model.developmentPreview == nil)
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        // No circle was captured: the spoken edit alone is enough while the site is on screen.
+        await WorkspaceScreen.sendToWaly("Make the button blue", frame: frame, waly: waly, session: waly.session,
+                                         model: model, circles: [], extraAttachmentIDs: [])
+        let call = try #require(commander.calls.last)
+        #expect(call.arguments["build"] as? Bool == true)
+        #expect(call.arguments["starTaskId"] as? String == "prep-star")
+        #expect((call.arguments["body"] as? String)?.contains("Make the button blue") == true)
+        #expect((call.arguments["body"] as? String)?.contains("/pricing") == true)
+
+        model.loadedBrowserPageURL = model.browserPageURL
+        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: waly.session,
+                                              checkLoadedSite: { _ in false })
+        #expect(model.developmentSetup == .siteNotRunning)
+        #expect(!model.panes.tools.contains(.canvas))
+        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: waly.session,
+                                              checkLoadedSite: { _ in true })
+        #expect(model.panes.tools.contains(.canvas))
+        #expect(frame.canvasPreviews.map(\.url) == [URL(string: "http://127.0.0.1:3000/")!])
+        #expect(frame.canvasPreviewFocus?.starID == "prep-star")
+    }
+
+    @Test func aPageThatIsNotTheLocalSiteIsNeverTreatedAsAnEdit() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "acme/shop",
+        ])))
+        let model = frame.workspace(for: "p1")
+        model.request(.browser)
+        model.browserPageURL = URL(string: "https://github.com/acme/shop")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WorkspaceScreen.sendToWaly("Make the button blue", frame: frame, waly: waly, session: waly.session,
+                                         model: model, circles: [], extraAttachmentIDs: [])
+        #expect(commander.calls.last?.arguments["build"] as? Bool != true)
+    }
+
+    @Test func walyWebsiteEditStartsBuildAndKeepsStagedChatFiles() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "Test site",
+        ])))
+        let model = frame.workspace(for: "p1")
+        model.pendingAttachmentIDs = ["draft-file"]
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WorkspaceScreen.sendToWaly("Edit the website. Make this blue.", frame: frame, waly: waly,
+                                         session: waly.session, model: model,
+                                         circles: [WalyCircle(tool: .browser, detail: "button “Sign up”")],
+                                         extraAttachmentIDs: [])
+        let call = try #require(commander.calls.last)
+        #expect(call.arguments["build"] as? Bool == true)
+        #expect(call.arguments["body"] as? String == "Make this blue.\n\nWorkspace: Circled: Browser button “Sign up”.")
+        #expect((call.arguments["attachmentIds"] as? [String])?.isEmpty == true)
+        #expect(model.pendingAttachmentIDs == ["draft-file"])
+        #expect(waly.state == .working)
+    }
+
+    @Test func walyWebsiteEditWithoutACircleNamesWhatThePointerWasOn() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "buildCodeName": "Test site",
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WorkspaceScreen.sendToWaly("Edit the website. Make this blue.", frame: frame, waly: waly,
+                                         session: waly.session, model: model, circles: [],
+                                         pointedAt: WalyCircle(tool: .browser, detail: "button “Sign up”"),
+                                         extraAttachmentIDs: [])
+        let call = try #require(commander.calls.last)
+        #expect(call.arguments["build"] as? Bool == true)
+        #expect(call.arguments["body"] as? String == "Make this blue.\n\nWorkspace: Pointer on: Browser button “Sign up”.")
+    }
+
     @Test func mainChatRoutesWithOrWithoutStarCandidates() async {
         let model = FrameModel()
         let commander = FakeFrameCommander()
@@ -126,6 +668,63 @@ struct FrameModelTests {
         model.togglePanel(.canvas)
         #expect(model.projectPanel == nil)
         #expect(model.isSidebarOpen)
+    }
+
+    @Test func workspaceFillsWindowWithoutChangingTheSidebarPreference() {
+        let model = FrameModel()
+        model.update(snapshot("/rooms/main"))
+        #expect(model.showsWorkspace)
+        #expect(!model.showsSidebar)
+        model.toggleSidebar()
+        #expect(model.isSidebarOpen)
+
+        model.open(.home)
+        #expect(!model.showsWorkspace)
+        #expect(model.showsSidebar)
+    }
+
+    @Test func workspaceCanvasRoutesOnlyTheSelectedProjectWithoutChangingClassicPanels() async {
+        let model = FrameModel()
+        let commander = FakeFrameCommander()
+        model.commander = commander
+        model.update(snapshot("/rooms/main"))
+        model.setWorkspaceCanvas(true)
+        await settle()
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=user-flows"])
+        #expect(model.projectPanel == nil)
+        #expect(model.isSidebarOpen)
+
+        model.open(.project("p2"))
+        model.setWorkspaceCanvas(false)
+        await settle()
+        #expect(commander.navigatedPaths().last == "/ws/rooms/other")
+        #expect(commander.navigatedPaths().count == 2)
+
+        model.update(snapshot("/rooms/other"))
+        model.setWorkspaceCanvas(false)
+        await settle()
+        #expect(commander.navigatedPaths().last == "/ws/rooms/other?tab=conversation")
+    }
+
+    @Test func returningToClassicFromWorkspaceCanvasRestoresTheConversationRoute() async {
+        let model = FrameModel()
+        let commander = FakeFrameCommander()
+        let projectID = UUID().uuidString
+        model.commander = commander
+        model.update(FrameSnapshot(
+            workspaceID: ws,
+            path: "/\(ws)/rooms/main?tab=user-flows",
+            projects: [FrameProject(id: projectID, name: "Orion", icon: "rocket", color: "teal")],
+            tabs: [FrameTab(id: "main", projectID: projectID, name: "Main", createdAt: "1")],
+            hasTasteUpdates: false
+        ))
+        model.workspace(for: projectID).request(.canvas)
+        defer { model.isClassicProjectView = false }
+
+        model.isClassicProjectView = true
+        await settle()
+        #expect(model.projectPanel == nil)
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=conversation"])
     }
 
     @Test func canvasOpenedFromAStarKeepsThatConversationUntilReturnOrClose() {

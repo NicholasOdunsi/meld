@@ -1,0 +1,95 @@
+import Foundation
+
+public struct WorkspaceDoc: Codable, Equatable, Sendable {
+    public var title: String
+    public var body: String
+    public init(title: String, body: String) { self.title = title; self.body = body }
+    public static let empty = WorkspaceDoc(title: "", body: "")
+}
+
+public struct WorkspaceDocuments: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public var doc: WorkspaceDoc
+        public init(id: UUID = UUID(), doc: WorkspaceDoc) { self.id = id; self.doc = doc }
+    }
+
+    public private(set) var entries: [Entry]
+    public private(set) var selectedID: UUID?
+
+    public init() {
+        entries = []
+        selectedID = nil
+    }
+
+    public var selected: Entry? {
+        entries.first { $0.id == selectedID } ?? entries.first
+    }
+
+    @discardableResult
+    public mutating func append(_ document: WorkspaceDoc) -> Entry {
+        let entry = Entry(doc: document)
+        entries.append(entry)
+        selectedID = entry.id
+        return entry
+    }
+
+    public mutating func select(_ id: UUID) {
+        if entries.contains(where: { $0.id == id }) { selectedID = id }
+    }
+
+    public mutating func replace(_ entry: Entry, with document: WorkspaceDoc) -> Bool {
+        guard let index = entries.firstIndex(of: entry) else { return false }
+        entries[index].doc = document
+        return true
+    }
+}
+
+/// Local project drafts as JSON under Application Support/Orion/Workspaces.
+public struct WorkspaceDocStore: Sendable {
+    public let root: URL
+    public init(root: URL) { self.root = root }
+
+    public static var standard: WorkspaceDocStore {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return WorkspaceDocStore(root: support.appending(path: "Orion/Workspaces", directoryHint: .isDirectory))
+    }
+
+    private func file(_ projectID: String, collection: Bool = false) -> URL {
+        let safe = projectID.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? String($0) : "_" }.joined()
+        let suffix = collection ? ".documents.json" : ".json"
+        return root.appending(path: safe + suffix)
+    }
+
+    public func loadDocuments(projectID: String) -> WorkspaceDocuments {
+        let decoder = JSONDecoder()
+        if let data = try? Data(contentsOf: file(projectID, collection: true)),
+           let documents = try? decoder.decode(WorkspaceDocuments.self, from: data) { return documents }
+        var documents = WorkspaceDocuments()
+        if let data = try? Data(contentsOf: file(projectID)),
+           let legacy = try? decoder.decode(WorkspaceDoc.self, from: data), legacy != .empty {
+            documents.append(legacy)
+        }
+        return documents
+    }
+
+    public func saveDocuments(_ documents: WorkspaceDocuments, projectID: String) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // Keep the legacy pad readable by older versions of Orion.
+        try JSONEncoder().encode(documents).write(to: file(projectID, collection: true), options: .atomic)
+    }
+
+    public func load(projectID: String) -> WorkspaceDoc {
+        loadDocuments(projectID: projectID).selected?.doc ?? .empty
+    }
+
+    public func save(_ doc: WorkspaceDoc, projectID: String) throws {
+        var documents = loadDocuments(projectID: projectID)
+        if let entry = documents.selected {
+            _ = documents.replace(entry, with: doc)
+        } else {
+            documents.append(doc)
+        }
+        try saveDocuments(documents, projectID: projectID)
+    }
+}

@@ -6,10 +6,9 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { Popover } from "@astryxdesign/core/Popover";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { VStack } from "@astryxdesign/core/VStack";
-import { TOOL_ICONS } from "./tool-icons";
+import { PixelIcon, TOOL_ICONS } from "./tool-icons";
 import { DOCK_GROUPS, DOCK_TOOLS, isShapeTool, SHAPE_TOOLS, type DockTool, type ShapeTool } from "./tools";
 
-const ICON_SIZE = "1.25em";
 const ENTRY = new Map(DOCK_TOOLS.map((entry) => [entry.tool, entry]));
 const tooltipFor = (tool: DockTool) => {
   const { label, shortcut } = ENTRY.get(tool)!;
@@ -43,7 +42,7 @@ export function CanvasDock({ activeTool, onSelectTool, onCode, isDisabled }: {
         isDisabled={isDisabled}
         isPressed={activeTool === tool}
         onPressedChange={() => onSelectTool(tool)}
-        icon={<Icon width={ICON_SIZE} height={ICON_SIZE} />}
+        icon={<PixelIcon icon={Icon} />}
       />
     );
   };
@@ -73,7 +72,7 @@ export function CanvasDock({ activeTool, onSelectTool, onCode, isDisabled }: {
                           label={label}
                           isPressed={activeTool === tool}
                           onPressedChange={() => { onSelectTool(tool); setShapesOpen(false); }}
-                          icon={<Icon width={ICON_SIZE} height={ICON_SIZE} />}
+                          icon={<PixelIcon icon={Icon} />}
                         >
                           {label}
                         </ToggleButton>
@@ -88,7 +87,7 @@ export function CanvasDock({ activeTool, onSelectTool, onCode, isDisabled }: {
                   isIconOnly
                   isDisabled={isDisabled}
                   isPressed={isShapeTool(activeTool)}
-                  icon={<ShapesIcon width={ICON_SIZE} height={ICON_SIZE} />}
+                  icon={<PixelIcon icon={ShapesIcon} />}
                 />
               </Popover>
             ) : toolButton(entry))}
@@ -97,7 +96,7 @@ export function CanvasDock({ activeTool, onSelectTool, onCode, isDisabled }: {
         {onCode ? (
           <>
             <Divider />
-            <ToggleButton label="Code" tooltip="Paste code or start a screen" isIconOnly isDisabled={isDisabled} isPressed={false} onPressedChange={onCode} icon={<CodeIcon width={ICON_SIZE} height={ICON_SIZE} />} />
+            <ToggleButton label="Code" tooltip="Paste code or start a screen" isIconOnly isDisabled={isDisabled} isPressed={false} onPressedChange={onCode} icon={<PixelIcon icon={CodeIcon} />} />
           </>
         ) : null}
       </VStack>

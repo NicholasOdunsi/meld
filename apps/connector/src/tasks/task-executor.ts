@@ -10,6 +10,9 @@ import {
   RoomReplyResultSchema,
   FlowDocumentSchema,
   TaskEventSchema,
+  WalyActionResultSchema,
+  WalyDocResultSchema,
+  WalyDrawingResultSchema,
   type AIContextPackage,
   type DesignProfileDistillResult,
   type PrdAssistScope,
@@ -18,6 +21,9 @@ import {
   type TaskErrorCode,
   type TaskEvent,
   type StarRouteResult,
+  type WalyActionResult,
+  type WalyDocResult,
+  type WalyDrawingResult,
 } from "@meld/contracts";
 import {
   compileComponentCss,
@@ -88,6 +94,9 @@ import {
   STAR_ROUTE_RESPONSE_SCHEMA,
   STAR_ROUTE_SYSTEM_PROMPT,
 } from "./star-route-prompt";
+import { WALY_ACTION_RESPONSE_SCHEMA, WALY_ACTION_SYSTEM_PROMPT } from "./waly-action-prompt";
+import { WALY_DOC_RESPONSE_SCHEMA, WALY_DOC_SYSTEM_PROMPT } from "./waly-doc-prompt";
+import { WALY_DRAWING_RESPONSE_SCHEMA, WALY_DRAWING_SYSTEM_PROMPT } from "./waly-drawing-prompt";
 import {
   USER_FLOW_GENERATE_PROMPT_VERSION,
   USER_FLOW_GENERATE_RESPONSE_SCHEMA,
@@ -176,6 +185,30 @@ function parsedRoomReply(result: unknown) {
 }
 
 const TASK_CONFIG = {
+  waly_drawing: {
+    promptVersion: "waly-drawing-v1",
+    systemPrompt: WALY_DRAWING_SYSTEM_PROMPT,
+    responseSchema: () => WALY_DRAWING_RESPONSE_SCHEMA,
+    parseResult: (result: unknown) => WalyDrawingResultSchema.parse(result),
+    envelopeKind: "waly_drawing" as const,
+    timeoutMs: 90_000,
+  },
+  waly_doc: {
+    promptVersion: "waly-doc-v1",
+    systemPrompt: WALY_DOC_SYSTEM_PROMPT,
+    responseSchema: () => WALY_DOC_RESPONSE_SCHEMA,
+    parseResult: (result: unknown) => WalyDocResultSchema.parse(result),
+    envelopeKind: "waly_doc" as const,
+    timeoutMs: 120_000,
+  },
+  waly_action: {
+    promptVersion: "waly-action-v1",
+    systemPrompt: WALY_ACTION_SYSTEM_PROMPT,
+    responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
+    parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
+    envelopeKind: "waly_action" as const,
+    timeoutMs: 3_000,
+  },
   star_route: {
     promptVersion: STAR_ROUTE_PROMPT_VERSION,
     systemPrompt: STAR_ROUTE_SYSTEM_PROMPT,
@@ -344,6 +377,9 @@ export class TaskExecutionError extends Error {
 /** The validated envelope a completed task settles the gateway with. */
 export interface TaskResultEnvelope {
   kind:
+    | "waly_drawing"
+    | "waly_doc"
+    | "waly_action"
     | "star_route"
     | "room_reply"
     | "prd_generate"
@@ -354,6 +390,9 @@ export interface TaskResultEnvelope {
     | "design_profile_distill"
     | "design_screen_generate";
   payload:
+    | WalyDrawingResult
+    | WalyDocResult
+    | WalyActionResult
     | StarRouteResult
     | ReturnType<typeof RoomReplyResultSchema.parse>
     | ReturnType<typeof PRDDocumentSchema.parse>
