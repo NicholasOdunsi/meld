@@ -4,16 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentReadiness } from "@/features/ai/agent-readiness";
 import {
   RoomTaskStatusPoller,
+  isTerminalTaskStatus,
   type RoomTaskStatus,
 } from "@/features/ai/room-task-status";
 import { discardStagedRoomAttachment, listRoomTaskStatuses, postMessage, stageRoomAttachment } from "@/features/rooms/actions";
 import { listRoomStarMetadata, renameRoomConstellation, renameRoomStar, setRoomMessageStars, setRoomStarConstellation } from "@/features/rooms/star-actions";
 import { enqueueCodeLink, readRoomBuilds, respondToBuildApproval, sendBuildMessage } from "@/features/rooms/build-actions";
+import { readWalyDoc, startWalyDoc } from "@/features/rooms/waly-doc";
+import { startWalyDrawing } from "@/features/rooms/waly-drawing";
+import { routeWalyAction } from "@/features/rooms/waly-action";
 import { routeMessageToStar } from "@/features/rooms/star-route-actions";
 import type { RoomConstellation, RoomStarMetadata } from "@/features/rooms/star-types";
 import { reconcileMessage } from "@/features/rooms/reconcile-message";
 import type { RoomMessage } from "@/features/rooms/repository";
-import { generateDesignScreen } from "@/features/design/design-screen-generation";
+import { generateDesignScreen, getDesignScreenGeneration, listRoomDesignScreens } from "@/features/design/design-screen-generation";
 import { dismissMessageProposal } from "@/features/rooms/proposals";
 import { loadRoomScreen } from "@/features/canvas-excalidraw/load-screen";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
@@ -32,10 +36,10 @@ import { buildStreamSnapshot } from "./stream-snapshot";
 import { parseDesignMention } from "./design-intent";
 import { listRoomScreenFeed, type ScreenFeedRow } from "./screen-feed";
 
-const SEND_FAILED: FrameResult = {
+const SEND_FAILED = {
   status: "error",
   message: "Orion couldn't send that right now. Try again.",
-};
+} as const satisfies FrameResult;
 const EMPTY_ARTIFACTS: StreamArtifact[] = [];
 
 /**
@@ -76,6 +80,7 @@ export function NativeStreamBridge({
   const [buildState, setBuildState] = useState<Awaited<ReturnType<typeof readRoomBuilds>> | null>(null);
   const [screenRows, setScreenRows] = useState<ScreenFeedRow[]>([]);
   const [failedDesignProposalId, setFailedDesignProposalId] = useState<string | null>(null);
+  const latestTaskStatuses = useRef<RoomTaskStatus[]>([]);
   const pollerRef = useRef<RoomTaskStatusPoller | null>(null);
   const handledDesignRef = useRef(new Set<string>());
   const designAttemptsRef = useRef(new Map<string, number>());
@@ -114,7 +119,7 @@ export function NativeStreamBridge({
   useEffect(() => {
     const poller = new RoomTaskStatusPoller({
       fetchStatuses: () => listRoomTaskStatuses(roomId),
-      onStatuses: (statuses) => { setTaskStatuses(statuses); void refreshStars(); void refreshScreens(); void refreshBuilds(); },
+      onStatuses: (statuses) => { latestTaskStatuses.current = statuses; setTaskStatuses(statuses); void refreshStars(); void refreshScreens(); void refreshBuilds(); },
       // A failed read (for example revoked access) stops the poll; the chat
       // keeps working and replies still arrive over the subscription.
       onError: () => {},
@@ -225,6 +230,35 @@ export function NativeStreamBridge({
 
   useEffect(() => {
     return registerStreamHandler({
+      startDrawing: (input) => input.roomId === roomId ? startWalyDrawing(input) : Promise.resolve(SEND_FAILED),
+      walyDoc: (input) => input.roomId === roomId ? startWalyDoc(input) : Promise.resolve(SEND_FAILED),
+      walyDocStatus: (input) => input.roomId === roomId ? readWalyDoc(roomId, input.taskId) : Promise.resolve(SEND_FAILED),
+      walyAction: (input) => input.roomId === roomId ? routeWalyAction(input) : Promise.resolve("fallback"),
+      designScreen: async (input) => {
+        if (input.roomId !== roomId) return SEND_FAILED;
+        if (input.screenId && !(await listRoomDesignScreens(roomId)).some(
+          (screen) => screen.id === input.screenId && screen.state === "built",
+        )) return { status: "error", message: "That design screen is no longer available in this project." };
+        const { instruction, name, screenId } = input;
+        const result = await generateDesignScreen({ roomId, instruction, name, screenId });
+        if (result.status === "queued") {
+          pollerRef.current?.notifyQueued();
+          void refreshScreens();
+        }
+        return result;
+      },
+      designStatus: async (input) => {
+        if (input.roomId !== roomId) return SEND_FAILED;
+        const task = latestTaskStatuses.current.find((item) => item.taskId === input.taskId && item.kind === "design_screen_generate");
+        if (!task) return { status: "pending" };
+        if (task.status !== "completed" && isTerminalTaskStatus(task.status)) {
+          return { status: "error", message: "The design couldn’t be finished. Check your connected agent and try again." };
+        }
+        const result = await getDesignScreenGeneration(input.taskId);
+        if (!result?.versionId) return { status: "pending" };
+        void refreshScreens();
+        return { status: "ready", screenId: result.screenId, promoted: result.promoted === true };
+      },
       route: async (input) => {
         if (input.roomId !== roomId) return { status: "route", decision: "new", starTaskId: null, title: null, intent: "answer" };
         const result = await routeMessageToStar(input);

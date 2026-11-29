@@ -127,8 +127,43 @@ Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project
 5. Silence: tap ⌥ twice without talking → "Didn't catch that. Tap ⌥ and try again", gone after 3 s.
 6. esc while listening: nothing is sent; the wand and words disappear.
 7. "Open canvas" opens Canvas instantly with an "Opened Canvas" pill; nothing is sent.
-8. Circle: with Browser open, tap ⌥, drag round a button, say "make this blue", tap ⌥. The trail fades; the message ends "Circled: Browser button “…”." with a picture attached.
+8. Circle: load a page in the Browser pane, tap ⌥, drag round a button, say "make this blue", and tap ⌥ again. Watch the blue trail fade. Press ⇧⌘K to open Classic view and check the sent message for "Circled: Browser button “…”." and a picture of the circled area.
 9. Typing: ⌥E in Docs types é and does not summon Waly. Holding ⌥ for half a second does nothing.
 10. Drop a PDF: no wand appears. Tap ⌥: the bubble asks "What do you want me to do with <name>?".
-11. Settings → Waly → "Read Waly's replies aloud": the next reply is spoken. Off by default.
+11. Open Home, then choose Settings in the sidebar. Under Waly, turn on "Read Waly's replies aloud". The same switch is in Orion → Settings (⌘,). The next reply is spoken. Off by default.
 12. Reduce Motion on: the wand stays still in every state; the bubble shows its text at once.
+
+### Edit a website by voice
+
+1. Run `bash apps/mac/scripts/preview.sh --live` and sign in to Orion Online in **Orion Live Preview**. This copy uses its own app identity and works with the AI connections on the signed-in workspace.
+2. Use a test project with Codex or Claude connected on this Mac. Paste the GitHub repo URL into the workspace. Waly’s bubble shows the URL, **Run the site** (main), **Explain the code**, and a smaller **Open on GitHub** link. Browser opens after you choose to view the link or the local server is ready.
+3. Click **Explain the code** (or tap ⌥ and say “Understand the repo”): Waly reads the repo, approves read-only file listing itself, and shows a short plain-English summary in the bubble with **Run the site** next. Or click **Run the site**, or say “Start the dev server.” Waly’s bubble shows linking, the current Build step, server startup, and page loading. If Build needs permission, use **Approve** or **Decline** in the bubble. Waly announces success once the local page loads.
+4. On the local preview, tap ⌥, circle the **Sign up** button, say “Make this blue,” then tap ⌥. The edit continues the same Build Star and includes the page path and the circled button’s label. Browser refreshes the preview when the build completes. You can also say “Edit the website” followed by a change to give a command without circling.
+
+
+### Put the live site on Canvas with Waly
+
+1. In a project with a live preview, say “Show me this website on the Canvas.” Canvas should open and focus the live site beside the design screens.
+2. Stop the dev server and repeat the request. Choose **Run the site** in Waly’s bubble. If setup asks for approval, answer it and check that the preview opens on Canvas when ready.
+3. With the updated web app, connector and database migration, try “Can I see the running site alongside my designs?” An ambiguous request may offer **Show the site on Canvas** and **Just answer**.
+
+
+### Create or revise a Canvas design with Waly
+
+1. With a design provider connected, say “Make me a prototype of a settings page.” Waly should show progress, then open Canvas and focus the new design.
+2. Circle one design frame and say “Make the header bigger.” Check that the same frame shows the change and the previous version is available in the screen’s history.
+3. Circle two different frames and ask for an edit. Waly should ask for a single screen.
+
+
+### Write or revise a draft with Waly
+
+1. Say “Write a document about our onboarding plan.” Waly should show writing progress and open the editable draft in Docs when it finishes.
+2. With that draft visible, say “Add a section about training.” Waly should update its text. Click **Undo** in the Waly bubble to restore the draft from before the edit.
+3. Write a second document, then use **Documents** to switch back to the previous draft. Reopen the project and check that Docs remembers the selected draft.
+
+
+### Draw a diagram on Canvas with Waly
+
+1. Say “Sketch the sign-up flow with a decision for a valid email.” Waly should open Canvas and focus the new drawing after it saves.
+2. Move a box and check that its arrow stays attached. Edit the text or move a note as you would with any Canvas shape.
+3. With other content near the viewport, ask for a second sketch. It should appear in clear space. Reload the project and confirm both sketches are still on Canvas.

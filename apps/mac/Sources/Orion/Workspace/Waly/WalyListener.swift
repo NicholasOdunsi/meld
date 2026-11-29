@@ -120,14 +120,33 @@ final class WalyListener: WalyListening {
         stopAudio()
         input?.finish()
         input = nil
-        if let analyzer { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
-        await results?.value
+        // The speech engine can wait forever for a last result when the microphone stopped before
+        // any sound arrived (two quick taps). Give it a few seconds, then stop it and keep what was heard.
+        let finishing = analyzer, reading = results
+        await Self.finish(within: .seconds(3)) {
+            if let finishing { try? await finishing.finalizeAndFinishThroughEndOfInput() }
+            await reading?.value
+        } giveUp: {
+            reading?.cancel()
+            if let finishing { Task { await finishing.cancelAndFinishNow() } }
+        }
         if session == generation {
             analyzer = nil
             results = nil
             level = 0
         }
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Runs `work`; if it hasn't returned within `limit`, calls `giveUp`, which must make `work` return.
+    static func finish(within limit: Duration, _ work: () async -> Void,
+                       giveUp: @escaping @MainActor () -> Void) async {
+        let timer = Task { @MainActor in
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled { giveUp() }
+        }
+        await work()
+        timer.cancel()
     }
 
     func cancel() {

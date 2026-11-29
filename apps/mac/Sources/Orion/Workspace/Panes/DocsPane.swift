@@ -4,16 +4,14 @@ import OrionDesignSystem
 import Quartz
 import SwiftUI
 
-/// A dropped file shows in QuickLook; otherwise a simple "Untitled" writing pad, saved as you type.
+/// A dropped file shows in Quick Look. Drafts are saved locally as you type.
 struct DocsPane: View {
-    let projectID: String
+    let docs: WorkspaceDocsModel
     @Binding var droppedFile: URL?
     @Binding var droppedText: String?
-    @State private var doc = WorkspaceDoc.empty
-    @State private var lastLoaded: WorkspaceDoc?
     @State private var headerHeight: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
-    private let store = WorkspaceDocStore.standard
+    private var doc: WorkspaceDoc { docs.current?.doc ?? .empty }
 
     var body: some View {
         Group {
@@ -33,20 +31,23 @@ struct DocsPane: View {
                     }
                 }
             } else {
-                pad
+                pad.id(docs.current?.id)
             }
         }
-        .task(id: projectID) {
-            guard !projectID.isEmpty else { lastLoaded = nil; doc = .empty; return }
-            let fresh = store.load(projectID: projectID)
-            lastLoaded = fresh
-            doc = fresh
-        }
-        .onChange(of: doc) { _, new in
-            // Only save real edits for a real project, never the initial load itself.
-            guard !projectID.isEmpty, let lastLoaded, new != lastLoaded else { return }
-            if (try? store.save(new, projectID: projectID)) != nil { self.lastLoaded = new }
-        }
+    }
+
+    private func binding(_ field: WritableKeyPath<WorkspaceDoc, String>) -> Binding<String> {
+        let id = docs.current?.id
+        return Binding(
+            get: { docs.current?.doc[keyPath: field] ?? "" },
+            set: { value in
+                guard let current = docs.current, current.id == id else { return }
+                var updated = current.doc
+                guard updated[keyPath: field] != value else { return }
+                updated[keyPath: field] = value
+                docs.replace(current, with: updated)
+            }
+        )
     }
 
     private func previewHeader(_ title: String) -> some View {
@@ -85,9 +86,23 @@ struct DocsPane: View {
 
     private var padHeader: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            TextField("Untitled", text: $doc.title)
-                .textFieldStyle(.plain)
-                .font(OrionFont.ui(size: 28, weight: .semibold))
+            HStack(alignment: .firstTextBaseline) {
+                TextField("Untitled", text: binding(\.title))
+                    .textFieldStyle(.plain)
+                    .font(OrionFont.ui(size: 28, weight: .semibold))
+                if docs.documents.entries.count > 1 {
+                    Menu("Documents") {
+                        ForEach(docs.documents.entries) { entry in
+                            Button(entry.doc.title.isEmpty ? "Untitled" : entry.doc.title) { docs.select(entry.id) }
+                        }
+                    }
+                    .fixedSize()
+                    .font(OrionFont.ui(size: 13))
+                }
+            }
+            if let error = docs.saveError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
             if doc.body.isEmpty {
                 HStack(spacing: OrionSpacing.xs) {
                     Text("Start typing or")
@@ -115,7 +130,7 @@ struct DocsPane: View {
             .accessibilityHidden(true)
             .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
             .overlay {
-                TextEditor(text: $doc.body)
+                TextEditor(text: binding(\.body))
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
                     .scrollDisabled(true)

@@ -26,12 +26,28 @@ struct WorkspaceModelTests {
         #expect(model.focused == nil)
     }
 
-    @Test func droppingAGitHubLinkOpensBrowserAndAsks() {
+    @Test func droppingAGitHubLinkStagesItWithoutOpeningBrowser() {
         let model = WorkspaceModel()
         model.receive(DropClassifier.classify(text: "https://github.com/acme/starlight"))
+        #expect(model.panes.tools.isEmpty)
+        #expect(model.browserURL == nil)
+        #expect(model.stagedLink?.absoluteString == "https://github.com/acme/starlight")
+        #expect(model.developmentSetup == .ready)
+        #expect(model.viewStagedLink())
         #expect(model.panes.tools == [.browser])
         #expect(model.browserURL?.absoluteString == "https://github.com/acme/starlight")
-        #expect(model.waly == WalyMessage(text: "What do you want me to do with acme/starlight?", style: .bubble))
+    }
+
+    @Test func pastingAWebLinkLeavesTheCurrentBrowserPageAlone() throws {
+        let model = WorkspaceModel()
+        let original = try #require(URL(string: "https://example.com/current"))
+        model.browse(original)
+        model.request(.browser)
+        model.receive(DropClassifier.classify(text: "https://example.com/new"))
+        #expect(model.browserURL == original)
+        #expect(model.stagedLink?.absoluteString == "https://example.com/new")
+        #expect(model.viewStagedLink())
+        #expect(model.browserURL?.absoluteString == "https://example.com/new")
     }
 
     @Test func textDropReusesDocsAndClearsFilePreview() {

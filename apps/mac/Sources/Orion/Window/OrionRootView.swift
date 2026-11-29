@@ -1,5 +1,6 @@
 import AppKit
 import OrionAppCore
+import OrionDesignSystem
 import SwiftUI
 import WebKit
 
@@ -43,6 +44,15 @@ struct OrionRootView: View {
         ZStack {
             if nativePage != .project(frame.currentProject?.id ?? "") {
                 WebViewHost(webView: webView)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if frame.destination == .settings {
+                            GroupBox("Waly") {
+                                WalyReadAloudToggle()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(OrionSpacing.md)
+                        }
+                    }
                     .opacity(nativePage != nil ? 0 : 1)
                     .allowsHitTesting(nativePage == nil)
                     .accessibilityHidden(nativePage != nil)

@@ -7,6 +7,49 @@ typealias WalyMessage = WalyReply
 /// One project's workspace: open panes, which pane has keyboard focus, and what Waly is saying.
 @MainActor @Observable
 final class WorkspaceModel {
+    struct DevelopmentPreview: Equatable {
+        let starID: String
+        let roomID: String
+        let url: URL
+
+        func serves(_ page: URL) -> Bool {
+            page.scheme == url.scheme && page.host() == url.host() && page.port == url.port
+        }
+    }
+
+    enum DevelopmentSetup: Equatable {
+        case ready, siteNotRunning, linking, preparing(String?), awaitingBuild, starting, loading, explained(String), failed(String)
+
+        var isRunning: Bool {
+            switch self {
+            case .ready, .siteNotRunning, .awaitingBuild, .explained, .failed: false
+            default: true
+            }
+        }
+    }
+
+    struct BuildRequest {
+        let roomID: String
+        let knownMessages: Set<String>
+        let body: String
+
+        func star(in stream: StreamSnapshot?) -> StreamStar? {
+            guard let stream, stream.roomID == roomID,
+                  let message = stream.messages.first(where: {
+                      !$0.isOrion && !knownMessages.contains($0.id) && $0.text == body
+                  }) else { return nil }
+            return stream.stars.first {
+                $0.build != nil && ($0.sourceMessageID == message.id || $0.followupMessageIDs.contains(message.id))
+            }
+        }
+    }
+
+    let docs: WorkspaceDocsModel
+
+    init(projectID: String = "", docStore: WorkspaceDocStore = .standard) {
+        self.docs = WorkspaceDocsModel(projectID: projectID, store: docStore)
+    }
+
     var panes = WorkspacePanes()
     var focused: WorkspaceTool?
     private(set) var flashing: WorkspaceTool?
@@ -16,6 +59,89 @@ final class WorkspaceModel {
     var droppedText: String?
     /// URL the Browser pane should show next.
     var browserURL: URL?
+    var browserPageURL: URL?
+    var loadedBrowserPageURL: URL?
+    var failedBrowserURL: URL?
+    private(set) var githubRepository: String?
+    private(set) var stagedLink: URL?
+    struct WalyQuestion {
+        let message: String
+        let button: String
+        let accept: @MainActor (Int) async -> Void
+        let answer: @MainActor (Int) async -> Void
+    }
+    var walyQuestion: WalyQuestion?
+    struct DocUndo {
+        let previous: WorkspaceDocuments.Entry
+        let applied: WorkspaceDocuments.Entry
+    }
+    var walyDocUndo: DocUndo?
+    var developmentSetup: DevelopmentSetup?
+    var developmentSetupID: UUID?
+    var setupStarID: String?
+    /// The setup Build the user chose "Approve all" for. Later approvals on it are answered for them, unless risky.
+    var approveAllStarID: String?
+    /// What the bubble's setup Build is for, so Approve and Try again resume the same thing.
+    var setupPurpose: WalyDevelopment.Purpose = .run
+    var setupRoomID: String?
+    var websiteBuild: BuildRequest?
+    var sentApprovalID: String?
+    var approvalError: String?
+    private(set) var developmentPreview: DevelopmentPreview?
+    var browserReload = 0
+    private(set) var browserNavigation = 0
+
+    /// Browsing another site removes its connection to the build worktree.
+    func activeDevelopmentPreview(roomID: String?) -> DevelopmentPreview? {
+        guard panes.tools.contains(.browser), let preview = developmentPreview, let page = browserPageURL,
+              preview.roomID == roomID, preview.serves(page)
+        else { return nil }
+        return preview
+    }
+
+    /// Remember a site Browser is already showing, without reloading the page.
+    func adoptDevelopmentPreview(_ preview: DevelopmentPreview) { developmentPreview = preview }
+
+    func showDevelopmentPreview(_ preview: DevelopmentPreview) {
+        developmentPreview = preview
+        failedBrowserURL = nil
+        if browserPageURL != preview.url || loadedBrowserPageURL != preview.url {
+            browserPageURL = nil
+            loadedBrowserPageURL = nil
+            if browserURL == preview.url { browserNavigation += 1 }
+        }
+        browserURL = preview.url
+        if !panes.tools.contains(.browser) { request(.browser) }
+    }
+
+    func browse(_ url: URL?) {
+        browserURL = url
+    }
+
+    @discardableResult
+    func viewStagedLink() -> Bool {
+        guard let stagedLink,
+              panes.tools.contains(.browser) || panes.tools.count < PaneLayout.maxPanes else { return false }
+        dismissWalyActions()
+        if browserURL == stagedLink { browserNavigation += 1 }
+        browse(stagedLink)
+        if !panes.tools.contains(.browser) { request(.browser) }
+        return true
+    }
+
+    func dismissWalyActions() {
+        stagedLink = nil
+        walyQuestion = nil
+        walyDocUndo = nil
+        developmentSetup = nil
+        developmentSetupID = nil
+        setupStarID = nil
+        approveAllStarID = nil
+        setupPurpose = .run
+        setupRoomID = nil
+        websiteBuild = nil
+        approvalError = nil
+    }
     /// Attachment IDs staged for Waly's next request (Part 2 sends them).
     var pendingAttachmentIDs: [String] = []
     /// Where each open pane sits (workspace coordinates) and how to take its picture.
@@ -37,8 +163,17 @@ final class WorkspaceModel {
         case .file(let url):
             droppedFile = url
             droppedText = nil
-        case .githubRepo(_, _, let url), .webLink(let url):
-            browserURL = url
+        case .githubRepo(let owner, let repo, let url):
+            dismissWalyActions()
+            githubRepository = "\(owner)/\(repo.hasSuffix(".git") ? String(repo.dropLast(4)) : repo)"
+            stagedLink = url
+            developmentSetup = .ready
+            return
+        case .webLink(let url):
+            dismissWalyActions()
+            githubRepository = nil
+            stagedLink = url
+            return
         case .text(let text):
             guard !text.isEmpty else { return }
             droppedFile = nil
@@ -62,6 +197,10 @@ final class WorkspaceModel {
         if tool == .docs {
             droppedFile = nil
             droppedText = nil
+        }
+        if tool == .browser {
+            browserPageURL = nil
+            loadedBrowserPageURL = nil
         }
     }
 

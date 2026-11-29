@@ -18,3 +18,4 @@ export * from "./inspiration-labels";
 export * from "./taste";
 export * from "./activity";
 export * from "./todos";
+export * from "./waly-action";

@@ -2,6 +2,7 @@
 
 import { ArrowUpRight, Circle, CodeXml, Diamond, Eraser, Frame, Hand, ImageIcon, MousePointer2, Pencil, Shapes, Slash, Square, Triangle, Type } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ComponentType, type SVGProps } from "react";
+import { HStack } from "@astryxdesign/core/HStack";
 import type { DockTool } from "./tools";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -16,14 +17,13 @@ function solidColor(color: string): [number, number, number] {
 
 // Draws a Lucide outline onto a 16×16 grid and scales it up as hard pixels.
 export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number }) {
-  const source = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
 
   useLayoutEffect(() => {
-    const host = source.current;
-    const svg = host?.querySelector("svg");
     const target = canvas.current;
+    const host = target?.parentElement;
+    const svg = host?.querySelector("svg");
     if (!host || !svg || !target) return;
     const color = getComputedStyle(host).color;
     const clone = svg.cloneNode(true) as SVGSVGElement;
@@ -75,10 +75,10 @@ export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number
   });
 
   return (
-    <span className={ready ? "orion-pixel-icon is-ready" : "orion-pixel-icon"} style={{ width: size, height: size, minWidth: size }} ref={source}>
+    <HStack as="span" className={ready ? "orion-pixel-icon is-ready" : "orion-pixel-icon"} width={size} height={size}>
       <Icon width={GRID} height={GRID} strokeWidth={1.5} aria-hidden />
       <canvas ref={canvas} width={GRID} height={GRID} aria-hidden />
-    </span>
+    </HStack>
   );
 }
 

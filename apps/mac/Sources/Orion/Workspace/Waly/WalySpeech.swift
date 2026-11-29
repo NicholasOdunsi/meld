@@ -14,7 +14,7 @@ struct WalyBubble: View {
             .foregroundStyle(OrionColor.black.color)
             .padding(OrionSpacing.sm)
             .frame(width: 240, alignment: .leading)
-            .background(OrionColor.offWhite.color, in: PixelCorners())
+            .walySpeechBackground()
             .accessibilityLabel(text)
             .task(id: text) {
                 shown = 0
@@ -30,17 +30,26 @@ struct WalyBubble: View {
 struct WalyPill: View {
     let text: String
     var isLive = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Text(text)
             .font(OrionFont.ui(size: 12, weight: isLive ? .regular : .semibold))
             .lineLimit(isLive ? 3 : 1)
-            .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+            .foregroundStyle(OrionColor.black.color)
             .padding(.horizontal, OrionSpacing.sm).padding(.vertical, OrionSpacing.xs)
             .frame(maxWidth: 280, alignment: .leading)
-            .background(WorkspaceChrome.surface(in: scheme, tint: 0.22), in: Capsule())
-            .fixedSize(horizontal: false, vertical: true)
+            .fixedSize(horizontal: !isLive, vertical: true)
+            .walySpeechBackground()
+    }
+}
+
+extension View {
+    /// Waly's speech style everywhere (bubble, pill, action bubble): off-white pixel card with a dark
+    /// pixel outline, so it stays readable over light pages as well as the dark workspace.
+    func walySpeechBackground() -> some View {
+        background(OrionColor.offWhite.color, in: PixelCorners())
+            .overlay(PixelCorners().stroke(OrionColor.black.color.opacity(0.8), lineWidth: 1.5))
+            .environment(\.colorScheme, .light)
     }
 }
 

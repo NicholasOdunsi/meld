@@ -62,6 +62,26 @@ final class WebViewController: NSObject {
 }
 
 extension WebViewController: FrameCommanding {
+    func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice {
+        let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
+        return WalyActionChoice.parse(value)
+    }
+
+    func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus {
+        let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
+        return WalyDrawingStatus.parse(value)
+    }
+
+    func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus {
+        let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
+        return WalyDocStatus.parse(value)
+    }
+
+    func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus {
+        let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
+        return WalyDesignStatus.parse(value)
+    }
+
     func callStarRoute(_ functionBody: String, arguments: [String: any Sendable]) async -> StarRouteChoice {
         do {
             let value = try await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)

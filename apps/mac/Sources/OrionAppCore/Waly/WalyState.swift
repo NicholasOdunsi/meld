@@ -12,12 +12,13 @@ public enum WalyState: String, CaseIterable, Sendable {
         case (.resting, .tap), (.working, .tap), (.needsYou, .tap), (.didntCatch, .tap), (.done, .tap): .summoned
         case (.summoned, .ready), (.pointing, .dragEnded): .listening
         case (.summoned, .tap), (.listening, .tap), (.pointing, .tap): .thinking
-        case (.listening, .dragBegan): .pointing
+        // Ink may start while the microphone is still opening, so a quick circle is never lost.
+        case (.listening, .dragBegan), (.summoned, .dragBegan): .pointing
         case (.summoned, .cancel), (.listening, .cancel), (.pointing, .cancel), (.thinking, .cancel),
              (.working, .cancel), (.needsYou, .cancel), (.didntCatch, .cancel), (.done, .cancel),
              (.didntCatch, .timeout), (.done, .timeout): .resting
         case (.thinking, .working), (.needsYou, .working): .working
-        case (.summoned, .needsYou), (.thinking, .needsYou), (.working, .needsYou): .needsYou
+        case (.summoned, .needsYou), (.pointing, .needsYou), (.thinking, .needsYou), (.working, .needsYou): .needsYou
         case (.listening, .nothingHeard), (.thinking, .nothingHeard), (.thinking, .stuck), (.working, .stuck),
              (.needsYou, .stuck): .didntCatch
         case (.thinking, .done), (.working, .done), (.needsYou, .done): .done

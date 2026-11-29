@@ -28,7 +28,7 @@ public struct WalyReplyTracker: Sendable {
             events.append(.state(.working))
         }
         guard let requestID, let requestIndex = messages.firstIndex(where: { $0.id == requestID }) else { return events }
-        let star = stars.first { $0.sourceMessageID == requestID }
+        let star = stars.first { $0.sourceMessageID == requestID || $0.followupMessageIDs.contains(requestID) }
         let status = star?.status
         let statusChanged = status != lastStatus
         lastStatus = status

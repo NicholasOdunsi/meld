@@ -70,6 +70,15 @@ describe("built design screens on the board", () => {
     expect(board.elements).toHaveLength(1);
   });
 
+  it("refreshes a revised screen in its existing frame", async () => {
+    const board = deps(async () => doc());
+    const original = await ensureDesignScreen(board, A);
+    board.loadDocument = vi.fn(async () => ({ ...doc(), html: "<html>revised</html>" }));
+    expect(await focusDesignScreen(board, A, true)).toBe(true);
+    expect(board.elements.map((element) => element.id)).toEqual([original?.id]);
+    expect(board.store.get(boardScreenId(A))?.html).toBe("<html>revised</html>");
+  });
+
   it("does not add a frame when the screen is unavailable", async () => {
     const board = deps(async () => null);
     expect(await ensureDesignScreen(board, A)).toBeNull();

@@ -209,9 +209,13 @@ export class BuildTaskRunner {
             }
             for (const event of projection.read(item)) emit(event);
             if (projection.terminal) {
-              if (projection.terminal.status === "done" && projection.worktreePath) {
-                const preview = path.join(this.deps.paths.engineRoot, "previews", `${threadId}.json`);
-                await this.write(preview, { worktree: projection.worktreePath }).catch(() => {});
+              if (projection.terminal.status === "done") {
+                // The engine creates the worktree after launch, so the events may never carry its path.
+                const worktree = projection.worktreePath ?? await this.worktreeOf(engine, threadId);
+                if (worktree) {
+                  const preview = path.join(this.deps.paths.engineRoot, "previews", `${threadId}.json`);
+                  await this.write(preview, { worktree }).catch(() => {});
+                }
               }
               if (projection.reply) emit({ type: "reply", text: projection.reply });
               emit({ type: "changed_files", files: projection.changedFiles });
@@ -230,6 +234,13 @@ export class BuildTaskRunner {
     } finally {
       this.running.delete(taskId);
     }
+  }
+
+  private async worktreeOf(engine: Engine, threadId: string): Promise<string | undefined> {
+    let projection: unknown;
+    try { projection = await engine.getThreadProjection(threadId); } catch { return undefined; }
+    const parsed = z.object({ thread: z.object({ worktreePath: z.string().nullish() }) }).safeParse(projection);
+    return parsed.success ? parsed.data.thread.worktreePath ?? undefined : undefined;
   }
 
   private async chooseBranch(root: string, title: string, signal?: AbortSignal): Promise<string> {

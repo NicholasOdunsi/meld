@@ -29,6 +29,8 @@ struct WorkspaceScreen: View {
 
     private func content(_ model: WorkspaceModel, project: FrameProject) -> some View {
         let projectID = project.id
+        let showsWalyActions = model.stagedLink != nil || model.developmentSetup != nil
+            || model.websiteBuild != nil || model.walyQuestion != nil || model.walyDocUndo != nil
         return ZStack(alignment: .bottom) {
             // Keeps the app's one web view mounted: its frame bridge feeds the sidebar.
             if !model.panes.tools.contains(.canvas) {
@@ -73,18 +75,29 @@ struct WorkspaceScreen: View {
             CircleOverlay(controller: waly)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .overlay(alignment: .topLeading) { WalyLayer(controller: waly, bounds: surfaceSize) }
+        .overlay(alignment: .topLeading) {
+            WalyLayer(controller: waly, bounds: surfaceSize, showsActions: showsWalyActions)
+        }
+        .overlay(alignment: .topLeading) {
+            if showsWalyActions, !waly.state.isListening, surfaceSize.width > 0 {
+                WalyActionLayer(model: model, frame: frame, waly: waly, bounds: surfaceSize)
+                    .id(projectID)
+            }
+        }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
         .background {
             WalyInputObserver(
+                controller: waly,
                 tap: { if !frame.isShowingDialog { waly.tap() } },
-                pointer: { waly.pointer = $0 },
                 // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
                 escape: {
                     // A pill fading while Waly rests isn't worth taking esc from the focused pane.
-                    guard !frame.isShowingDialog, waly.state.isVisible || waly.reply?.style == .bubble else { return false }
+                    guard !frame.isShowingDialog,
+                          showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble else { return false }
+                    let wasListening = waly.state.isListening
                     waly.cancel()
+                    if !wasListening { model.dismissWalyActions() }
                     return true
                 }
             )
@@ -119,26 +132,151 @@ struct WorkspaceScreen: View {
             controller.takePendingQuestion = {
                 frame.currentProject.map { frame.workspace(for: $0.id) }?.takeWalyQuestion()
             }
+            controller.onRunSiteOnCanvas = { [weak controller] session in
+                guard let controller, let project = frame.currentProject else { return }
+                await WalyDevelopment.open(frame: frame, model: frame.workspace(for: project.id), waly: controller,
+                                           session: session, purpose: .canvas, startPreview: frame.buildPreview.start)
+            }
             controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller, let project = frame.currentProject else { return }
                 let session = controller.session
                 let model = frame.workspace(for: project.id)
-                let captured = await WalyCapture.circles(for: strokes, model: model)
-                var ids: [String] = []
-                for item in captured {
-                    guard controller.isCurrent(session) else { return }
-                    guard let png = item.png else { continue }
-                    let url = FileManager.default.temporaryDirectory.appending(path: "waly-circle-\(UUID().uuidString).png")
-                    guard (try? png.write(to: url)) != nil else { continue }
-                    if let id = await frame.stageStreamAttachment(url) {
-                        ids.append(id)
-                    } else {
-                        frame.errorMessage = nil // The picture is just left out; no alert.
+                model.walyQuestion = nil
+                model.walyDocUndo = nil
+                let intent = WalyIntent.parse(transcript)
+                let spoken = intent.rest
+                if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
+                    if model.viewStagedLink() { controller.apply(.done) }
+                    else {
+                        model.approvalError = "Close a pane to make room for Browser."
+                        controller.apply(.needsYou)
                     }
-                    try? FileManager.default.removeItem(at: url)
+                    return
                 }
-                await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
-                                      circles: captured.map(\.circle), extraAttachmentIDs: ids)
+                if WalyIntent.showsSiteOnCanvas(spoken) {
+                    await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
+                    return
+                }
+                if WalyIntent.startsDevelopmentServer(spoken) {
+                    await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
+                                               startPreview: frame.buildPreview.start)
+                    return
+                }
+                if WalyIntent.explainsRepository(spoken) {
+                    await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
+                                               purpose: .explain, startPreview: frame.buildPreview.start)
+                    return
+                }
+                if spoken.isEmpty, intent.tool != nil, strokes.isEmpty {
+                    await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
+                                          circles: [], extraAttachmentIDs: [])
+                    return
+                }
+                let captured = await WalyCapture.circles(for: strokes, model: model)
+                let circles = captured.map(\.circle)
+                // No circle (none drawn, or it missed): "make this blue" means what the wand was on at the second tap.
+                let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
+                    ? await WalyCapture.pointed(at: controller.anchor, model: model) : nil
+                WalyDebugLog.write("send \"\(spoken)\" strokes=\(strokes.count) circles=\(circles.map { "\($0.tool.rawValue):\($0.detail ?? "no detail")" }) pointer=\(pointed?.circle.detail ?? "none")")
+                WalyDevelopment.adoptRunningSite(frame: frame, model: model)
+                let roomID = frame.visibleStream?.roomID
+                let pictures = captured.map(\.png) + [pointed?.png]
+                let send: @MainActor (Int, Bool) async -> Void = { [weak controller, weak model] session, forceChat in
+                    guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
+                    await Self.sendCapturedRequest(transcript, spoken: spoken, frame: frame, controller: controller,
+                                                   session: session, model: model, circles: circles,
+                                                   pointedAt: pointed?.circle, pictures: pictures, forceChat: forceChat)
+                }
+                if let roomID, !spoken.isEmpty, controller.isCurrent(session) {
+                    let preview = model.activeDevelopmentPreview(roomID: roomID)
+                    let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
+                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title, circles: circles,
+                                                previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
+                                                stagedLink: model.stagedLink, pointedAt: pointed?.circle)
+                    let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
+                    guard controller.isCurrent(session), frame.visibleStream?.roomID == roomID,
+                          frame.currentProject?.id == project.id else { return }
+                    switch choice {
+                    case .siteToCanvas:
+                        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
+                        return
+                    case .ask:
+                        model.walyQuestion = .init(
+                            message: "Would you like to open the live site on Canvas?", button: "Show the site on Canvas",
+                            accept: { [weak controller, weak model] nextSession in
+                                guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
+                                await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: nextSession)
+                            },
+                            answer: { await send($0, true) }
+                        )
+                        controller.apply(.needsYou)
+                        return
+                    case .prototype(let title, let confirm):
+                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyDesign.generate(spoken, title: title, screen: nil, roomID: roomID,
+                                                      frame: frame, model: model, waly: controller, session: nextSession)
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(message: "Would you like me to design a screen on Canvas?",
+                                                            button: "Design a screen", accept: design,
+                                                            answer: { await send($0, true) })
+                            controller.apply(.needsYou)
+                        } else { await design(session) }
+                        return
+                    case .editScreen(let confirm):
+                        guard let screen = WalyDesign.selectedScreen(circles: circles, screens: frame.visibleStream?.screens ?? []) else {
+                            model.dismissWalyActions()
+                            controller.say(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble))
+                            controller.apply(.needsYou)
+                            return
+                        }
+                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyDesign.generate(spoken, title: nil, screen: screen, roomID: roomID,
+                                                      frame: frame, model: model, waly: controller, session: nextSession)
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(message: "Would you like me to update \(screen.name)?",
+                                                            button: "Update the screen", accept: design,
+                                                            answer: { await send($0, true) })
+                            controller.apply(.needsYou)
+                        } else { await design(session) }
+                        return
+                    case .document(let edit, let confirm):
+                        let write: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyDocuments.write(spoken, edit: edit, roomID: roomID, frame: frame,
+                                                      model: model, waly: controller, session: nextSession)
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(
+                                message: edit ? "Would you like me to revise the open draft?" : "Would you like me to write a new doc?",
+                                button: edit ? "Revise the doc" : "Write a doc", accept: write,
+                                answer: { await send($0, true) }
+                            )
+                            controller.apply(.needsYou)
+                        } else { await write(session) }
+                        return
+                    case .draw(let confirm):
+                        let draw: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyDrawing.draw(spoken, roomID: roomID, frame: frame, model: model,
+                                                   waly: controller, session: nextSession)
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(
+                                message: "Would you like me to sketch this on Canvas?",
+                                button: "Draw on Canvas", accept: draw, answer: { await send($0, true) }
+                            )
+                            controller.apply(.needsYou)
+                        } else { await draw(session) }
+                        return
+                    case .fallback:
+                        break
+                    }
+                }
+                await send(session, false)
             }
         }
         // Orion went to the background: the microphone turns off.
@@ -150,6 +288,11 @@ struct WorkspaceScreen: View {
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
             waly.observe(new)
+            if let preview = model.activeDevelopmentPreview(roomID: new?.roomID),
+               let before = old?.stars.first(where: { $0.id == preview.starID }), before.status != .done,
+               new?.stars.first(where: { $0.id == preview.starID })?.status == .done {
+                model.browserReload += 1
+            }
             // A reply that adds canvas screens opens the Canvas (build previews show there too).
             if let old, let new, new.screens.count > old.screens.count, awaiting {
                 model.request(.canvas)
@@ -159,6 +302,7 @@ struct WorkspaceScreen: View {
         .onDisappear {
             waly.cancel()
             waly.onSend = nil
+            waly.onRunSiteOnCanvas = nil
             waly.takePendingQuestion = nil
         }
         .onExitCommand { waly.cancel(); model.clearFocus(); rootFocused = true }
@@ -185,13 +329,38 @@ struct WorkspaceScreen: View {
         }
     }
 
+    @MainActor
+    private static func sendCapturedRequest(_ transcript: String, spoken: String, frame: FrameModel,
+                                            controller: WalyController, session: Int, model: WorkspaceModel,
+                                            circles: [WalyCircle], pointedAt: WalyCircle?, pictures: [Data?],
+                                            forceChat: Bool) async {
+        let preview = model.activeDevelopmentPreview(roomID: frame.visibleStream?.roomID)
+        let isWebsiteEdit = !forceChat && WalyDevelopment.editPrompt(spoken, preview: preview, circles: circles) != nil
+        var ids: [String] = []
+        for png in pictures where !isWebsiteEdit {
+            guard controller.isCurrent(session) else { return }
+            guard let png else { continue }
+            let url = FileManager.default.temporaryDirectory.appending(path: "waly-circle-\(UUID().uuidString).png")
+            guard (try? png.write(to: url)) != nil else { continue }
+            if let id = await frame.stageStreamAttachment(url) {
+                ids.append(id)
+            } else {
+                frame.errorMessage = nil // The picture is just left out; no alert.
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+        await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
+                              circles: circles, pointedAt: pointedAt, extraAttachmentIDs: ids, forceChat: forceChat)
+    }
+
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
     /// Static so closures stored on the controller (`onSend`) can call it without capturing the view.
     /// `session` is the controller's session when the send began; esc or a new summon since then
     /// makes this do nothing.
     @MainActor
     static func sendToWaly(_ transcript: String, frame: FrameModel, waly: WalyController, session: Int,
-                           model: WorkspaceModel, circles: [WalyCircle], extraAttachmentIDs: [String]) async {
+                           model: WorkspaceModel, circles: [WalyCircle], pointedAt: WalyCircle? = nil,
+                           extraAttachmentIDs: [String], forceChat: Bool = false) async {
         // Cancelled while the circled pictures were taken or staged: open nothing, send nothing.
         guard waly.isCurrent(session), waly.state == .thinking else { return }
         let (tool, rest) = WalyIntent.parse(transcript)
@@ -201,29 +370,62 @@ struct WorkspaceScreen: View {
             if !opened, model.panes.tools.count >= PaneLayout.maxPanes {
                 waly.say(.pill("Close a pane first"))
             }
-            if rest.isEmpty, circles.isEmpty {
+            if rest.isEmpty, circles.isEmpty, pointedAt == nil {
                 if opened { waly.say(.pill("Opened \(tool.title)")) }
                 waly.apply(.done)
                 return
             }
         }
-        let body = WalyRequest.body(transcript: tool == nil ? transcript : rest, openTools: model.panes.tools,
-                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent,
-                                    circles: circles)
+        WalyDevelopment.adoptRunningSite(frame: frame, model: model)
+        let activePreview = model.activeDevelopmentPreview(roomID: frame.visibleStream?.roomID)
+        let edit = forceChat ? nil : WalyDevelopment.editPrompt(rest, preview: activePreview, circles: circles)
+        let preview = edit == nil ? nil : activePreview
+        if let edit {
+            let guidance: String?
+            if edit.isEmpty {
+                guidance = "Say “Edit the website” followed by the change you want."
+            } else if frame.visibleStream?.buildCodeName == nil {
+                guidance = "Paste the website’s GitHub link here and ask me to start the dev server first."
+            } else {
+                guidance = nil
+            }
+            if let guidance {
+                waly.say(WalyReply(text: guidance, style: .bubble))
+                waly.apply(.needsYou)
+                return
+            }
+        }
+        let previewPath = preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) }
+        let body = WalyRequest.body(transcript: edit ?? rest, openTools: model.panes.tools,
+                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title,
+                                    circles: circles, previewPath: previewPath, stagedLink: model.stagedLink,
+                                    pointedAt: pointedAt)
+        WalyDebugLog.write("sending build=\(edit != nil) preview=\(activePreview != nil) body=\"\(body)\"")
         let known = Set(frame.visibleStream?.messages.map(\.id) ?? [])
         let (provider, chosen) = frame.selectedStreamModel
-        let attachments = model.pendingAttachmentIDs + extraAttachmentIDs
+        let useSelectedModel = edit == nil || provider == "codex" || provider == "claude"
+        let attachments = edit == nil ? model.pendingAttachmentIDs + extraAttachmentIDs : []
         guard waly.isCurrent(session), waly.state == .thinking else { return }
-        let sent = await frame.sendStream(body, provider: provider, model: chosen, attachmentIDs: attachments)
-        if sent { model.pendingAttachmentIDs.removeAll() }
+        let sent = await frame.sendStream(body, provider: useSelectedModel ? provider : nil,
+                                          model: useSelectedModel ? chosen : nil, attachmentIDs: attachments,
+                                          starTaskID: preview?.starID, build: edit != nil)
+        if sent, edit == nil { model.pendingAttachmentIDs.removeAll() }
         // Cancelled (esc, or the workspace went away) while sending: stay quiet.
         guard waly.isCurrent(session), waly.state == .thinking else { return }
         guard sent else {
-            frame.errorMessage = nil // Waly says it; no second alert.
-            waly.say(.pill("I couldn't send that. Tap ⌥ to try again"))
+            let message = frame.errorMessage ?? "I couldn't send that. Tap ⌥ to try again"
+            frame.errorMessage = nil
+            waly.say(.pill(message))
             waly.apply(.stuck)
             return
         }
+        if edit != nil, let room = frame.visibleStream?.roomID {
+            model.dismissWalyActions()
+            model.websiteBuild = .init(roomID: room, knownMessages: known, body: body)
+        } else if model.stagedLink != nil {
+            model.dismissWalyActions()
+        }
+        waly.apply(.working)
         waly.track(knownMessageIDs: known)
         waly.observe(frame.visibleStream)
     }
@@ -323,6 +525,9 @@ struct WorkspaceScreen: View {
                 guard let item else { return }
                 Task { @MainActor in
                     model.receive(item)
+                    if item.tool == .browser, frame.currentProject?.id == projectID {
+                        waly.anchor = waly.pointer
+                    }
                     if case .file(let url) = item,
                        frame.currentProject?.id == projectID,
                        let id = await frame.stageStreamAttachment(url) {
@@ -343,15 +548,19 @@ struct WorkspaceScreen: View {
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(projectID: projectID,
+            DocsPane(docs: model.docs,
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:
-            BrowserPane(url: Binding(get: { model.browserURL }, set: { model.browserURL = $0 }),
+            BrowserPane(url: Binding(get: { model.browserURL }, set: model.browse),
+                        reload: model.browserReload, navigation: model.browserNavigation,
+                        pageChanged: { [weak model] in model?.browserPageURL = $0 },
+                        pageLoaded: { [weak model] in model?.loadedBrowserPageURL = $0 },
+                        pageFailed: { [weak model] in model?.failedBrowserURL = $0 },
                         register: { [weak model] in model?.captures[.browser] = $0 })
         case .canvas:
             // CanvasBoard lays the web view out to fill the pane, so its frame is the web view's.
-            CanvasBoard(frame: frame, webView: webView)
+            CanvasBoard(frame: frame, webView: webView, focusesWorkspaceScreen: true)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
                     canvasFrame.rect = $0
                 }
@@ -359,7 +568,13 @@ struct WorkspaceScreen: View {
                     // Captures only the web view and the frame box, never `self`.
                     let webView = webView
                     let box = canvasFrame
-                    model.captures[.canvas] = WalyPaneCapture { rect in
+                    model.captures[.canvas] = WalyPaneCapture(screenID: { point in
+                        try? await webView.callAsyncJavaScript(
+                            "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
+                            arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
+                            in: nil, contentWorld: .page
+                        ) as? String
+                    }) { rect in
                         let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
                         return (await WalyCapture.snapshot(webView, local: local), nil)
                     }

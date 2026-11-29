@@ -67,7 +67,13 @@ export async function backfillDesignScreens(
   return added;
 }
 
-export async function focusDesignScreen(deps: BoardDeps, designScreenId: string): Promise<boolean> {
+export async function focusDesignScreen(deps: BoardDeps, designScreenId: string, refresh = false): Promise<boolean> {
+  if (refresh && findFrame(deps, designScreenId)) {
+    const loaded = await deps.loadDocument(designScreenId);
+    if (!loaded) return false;
+    const id = boardScreenId(designScreenId);
+    deps.store.set({ id, rev: (deps.store.get(id)?.rev ?? 0) + 1, html: loaded.html });
+  }
   const element = await ensureDesignScreen(deps, designScreenId);
   if (!element) return false;
   requestAnimationFrame(() => {

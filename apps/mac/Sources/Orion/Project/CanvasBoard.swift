@@ -6,6 +6,7 @@ import WebKit
 struct CanvasBoard: View {
     @Bindable var frame: FrameModel
     let webView: WKWebView
+    var focusesWorkspaceScreen = false
     @State private var previewFrames: [String: PreviewFrame] = [:]
     @State private var previewEditAvailable = false
     @State private var appliedPreviewFocus: UUID?
@@ -49,6 +50,22 @@ struct CanvasBoard: View {
             .overlay(alignment: .topLeading) { positionedPreview }
             .clipped()
             .task(id: previewTrackingKey) { await trackPreviewFrames() }
+            .task(id: focusesWorkspaceScreen ? frame.workspaceScreenFocus?.requestID : nil) {
+                guard focusesWorkspaceScreen, let focus = frame.workspaceScreenFocus else { return }
+                for _ in 0..<40 where !Task.isCancelled {
+                    guard frame.visibleStream?.roomID == focus.roomID else { return }
+                    let focused = try? await webView.callAsyncJavaScript(
+                        """
+                        const board = window.__orionBoard;
+                        return board?.roomId === roomId && await board.focusScreen(screenId, true);
+                        """,
+                        arguments: ["roomId": focus.roomID, "screenId": focus.screenID], in: nil, contentWorld: .page
+                    ) as? Bool
+                    if focused == true { return }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                if !Task.isCancelled { frame.errorMessage = "Your screen is saved, but Canvas couldn’t focus it." }
+            }
             .onDisappear { frame.previewEditor.stop() }
     }
 

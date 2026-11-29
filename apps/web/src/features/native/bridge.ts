@@ -1,4 +1,5 @@
-import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent } from "@meld/contracts";
+import type { WalyDocStatus } from "@/features/rooms/waly-doc";
+import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent, WalyActionResult } from "@meld/contracts";
 
 export type NativeMessage =
   | { v: 1; type: "ready"; workspaceId: string | null }
@@ -139,7 +140,25 @@ export type StreamSnapshot = {
 // What the native composer can ask the page to do. Registered separately from
 // FrameHandlers (window.__orionStream) so the two registrations never replace
 // each other.
+export type WalyDesignStatus =
+  | { status: "queued"; taskId: string }
+  | { status: "pending" }
+  | { status: "ready"; screenId: string; promoted: boolean }
+  | { status: "error"; message: string };
+
+export type WalyDrawingStatus =
+  | { status: "queued"; taskId: string }
+  | { status: "pending" }
+  | { status: "saved" }
+  | { status: "error"; message: string };
+
 export type StreamHandlers = {
+  startDrawing?: (input: { roomId: string; instruction: string }) => Promise<WalyDrawingStatus>;
+  walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string } }) => Promise<WalyDocStatus>;
+  walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
+  designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string }) => Promise<WalyDesignStatus>;
+  designStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDesignStatus>;
+  walyAction?: (input: { roomId: string; transcript: string; context: string }) => Promise<"site_to_canvas" | "ask" | "fallback" | WalyActionResult>;
   route: (input: {
     roomId: string; body: string; providerOverride?: string;
     stars: { id: string; title: string }[];

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var appModel
-    @AppStorage(WalyVoice.defaultsKey) private var speakWaly = false
 
     var body: some View {
         @Bindable var appModel = appModel
@@ -25,7 +24,7 @@ struct SettingsView: View {
                     .pointerStyle(.link)
             }
             Section("Waly") {
-                Toggle("Read Waly's replies aloud", isOn: $speakWaly)
+                WalyReadAloudToggle()
             }
             Section("Waiting images") {
                 Button("Open outbox folder", systemImage: "folder", action: appModel.openOutboxFolder)
@@ -34,5 +33,13 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: ShelfDesign.settingsWidth)
+    }
+}
+
+struct WalyReadAloudToggle: View {
+    @AppStorage(WalyVoice.defaultsKey) private var speakWaly = false
+
+    var body: some View {
+        Toggle("Read Waly's replies aloud", isOn: $speakWaly)
     }
 }

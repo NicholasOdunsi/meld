@@ -74,6 +74,27 @@ describe("BuildTaskRunner", () => {
     expect(engine.startBuild).toHaveBeenCalledTimes(1);
   });
 
+  it("records the prepared worktree even when the build's events never mention it", async () => {
+    const { build, engine, files } = harness();
+    const worktree = path.join(paths.engineRoot, "home", "worktrees", "project", "orion-add-a-line");
+    // The worktree is created after launch, so the live events carry no path.
+    engine.subscribeThread = async function* () {
+      for (const packet of fixtures("build-turn").flatMap((frame) => frame.values ?? [])) {
+        const copy = structuredClone(packet);
+        if (copy?.projection?.thread) copy.projection.thread.worktreePath = null;
+        yield copy;
+      }
+    } as typeof engine.subscribeThread;
+    engine.getThreadProjection.mockResolvedValue({ thread: { worktreePath: worktree } });
+    await build.execute({ ...base, context: {
+      kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
+    } }, undefined, vi.fn());
+    await build.execute({ ...base, context: {
+      kind: "build_turn", projectId, engineProjectId: projectId, starTaskId: taskId, sourceMessageId, text: "Add a line",
+    } }, undefined, vi.fn());
+    expect(JSON.parse(files.get(path.join(paths.engineRoot, "previews", `${taskId}.json`))!)).toEqual({ worktree });
+  });
+
   it("answers only a pending request with the matching opaque ID", async () => {
     const { build, engine } = harness();
     const requestId = "provider:request:" + "a".repeat(300);

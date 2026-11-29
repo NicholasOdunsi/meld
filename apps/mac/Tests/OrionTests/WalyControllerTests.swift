@@ -1,6 +1,7 @@
-import Foundation
+import AppKit
 import Testing
 import OrionAppCore
+import WebKit
 @testable import Orion
 
 @MainActor
@@ -58,6 +59,79 @@ struct WalyControllerTests {
         waly.tap(); await waly.settle()
         #expect(waly.state == .didntCatch)
         #expect(waly.reply == .pill("Didn't catch that. Tap ⌥ and try again"))
+    }
+
+    @Test func windowDragPassesOnlyCompletedStrokesToTheVoiceRequest() async {
+        let (waly, listener, _) = make()
+        let observer = WalyInputObserver.ObserverView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        observer.controller = waly
+        let start = CGPoint(x: 20, y: 30)
+        let corner = CGPoint(x: 100, y: 30)
+        let end = CGPoint(x: 100, y: 90)
+        var sent: [[CGPoint]] = []
+        waly.onSend = { _, strokes in sent = strokes }
+
+        #expect(!observer.trackStroke(.leftMouseDown, at: start))
+        waly.tap()
+        await waly.settle()
+        #expect(observer.trackStroke(.leftMouseDown, at: start))
+        #expect(observer.trackStroke(.leftMouseDragged, at: CGPoint(x: 21, y: 31)))
+        #expect(observer.trackStroke(.leftMouseUp, at: start))
+        #expect(waly.strokes.isEmpty)
+        #expect(observer.trackStroke(.leftMouseDown, at: start))
+        #expect(observer.trackStroke(.leftMouseDragged, at: corner))
+        #expect(waly.state == .pointing)
+        #expect(observer.trackStroke(.leftMouseUp, at: end))
+        #expect(waly.state == .listening)
+
+        listener.heard = "make this blue"
+        waly.tap()
+        await waly.settle()
+        #expect(sent == [[start, corner, end]])
+        #expect(waly.strokesFading)
+    }
+
+    @Test func browserCaptureNamesTheButtonAndExportsTheCircledRegion() async throws {
+        let page = WebPage()
+        let html = """
+        <button style="position:absolute; left:30px; top:30px; padding:20px">
+            <span>Sign up</span>
+        </button>
+        """
+        for try await event in page.load(html: html) {
+            if event == .finished { break }
+        }
+        let frame = CGRect(x: 100, y: 70, width: 300, height: 300)
+        let clip = CGRect(x: 130, y: 100, width: 85, height: 55)
+        let capture = await WalyCapture.browser(page, rect: clip, frame: frame)
+        #expect(capture.detail == "button “Sign up”")
+        let data = try #require(capture.png)
+        #expect(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    @Test func circlesAndThePointerFindThePaneInWorkspaceCoordinates() async throws {
+        let model = WorkspaceModel()
+        model.request(.browser)
+        model.paneRects[.browser] = CGRect(x: 16, y: 16, width: 600, height: 400)
+        var asked: [CGRect] = []
+        model.captures[.browser] = WalyPaneCapture { rect in
+            asked.append(rect)
+            return (nil, "button “Sign up”")
+        }
+        let stroke = [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 100), CGPoint(x: 200, y: 150)]
+        let circles = await WalyCapture.circles(for: [stroke], model: model)
+        #expect(circles.map(\.circle) == [WalyCircle(tool: .browser, detail: "button “Sign up”")])
+        #expect(asked.first == CGRect(x: 100, y: 100, width: 100, height: 50))
+
+        let pointer = CGPoint(x: 300, y: 200)
+        let pointed = try #require(await WalyCapture.pointed(at: pointer, model: model))
+        #expect(pointed.circle == WalyCircle(tool: .browser, detail: "button “Sign up”"))
+        let area = try #require(asked.last)
+        #expect(area.midX == pointer.x && area.midY == pointer.y)
+
+        // Outside every pane (the dotted surface, the tool palette): nothing to name.
+        #expect(await WalyCapture.pointed(at: CGPoint(x: 5, y: 5), model: model) == nil)
+        #expect(await WalyCapture.circles(for: [[CGPoint(x: 2, y: 2), CGPoint(x: 8, y: 8)]], model: model).isEmpty)
     }
 
     @Test func escCancelsListening() async {
@@ -345,6 +419,16 @@ extension WalyControllerTests {
         #expect(waly.strokes == [[CGPoint(x: 1, y: 1), CGPoint(x: 5, y: 5)]])
         #expect(waly.takeStrokes().count == 1)
         #expect(waly.strokesFading)
+    }
+
+    @Test func inkShowsEvenWhileWalyIsStillGettingReady() {
+        let (waly, _, _) = make()
+        waly.tap() // summoned: the microphone has not opened yet
+        #expect(waly.state == .summoned)
+        waly.beginStroke(at: CGPoint(x: 1, y: 1))
+        waly.extendStroke(to: CGPoint(x: 9, y: 9))
+        #expect(waly.state == .pointing)
+        #expect(waly.strokes == [[CGPoint(x: 1, y: 1), CGPoint(x: 9, y: 9)]])
     }
 
     @Test func circleBoundsCoverTheStroke() {

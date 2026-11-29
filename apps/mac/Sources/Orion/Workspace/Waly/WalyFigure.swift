@@ -11,13 +11,16 @@ struct WalyFigure: View {
     @Environment(\.colorScheme) private var scheme
     @State private var appeared = Date.now
 
+    /// The 32×74 wand art at 1.5×, so Waly reads clearly beside its bubble.
+    static let size = CGSize(width: 48, height: 111)
+
     var body: some View {
         if state.isVisible, let wand = WorkspaceArt.image(.wand) {
             TimelineView(.animation(paused: reduceMotion)) { context in
                 let t = context.date.timeIntervalSince(appeared)
                 pose(Image(nsImage: wand).resizable().interpolation(.none).scaledToFit(), at: t)
             }
-            .frame(width: OrionSpacing.lg, height: OrionSpacing.xxl)
+            .frame(width: Self.size.width, height: Self.size.height)
             .onChange(of: state, initial: true) { _, _ in appeared = .now }
             .accessibilityElement()
             .accessibilityLabel(Self.label(state))
@@ -38,13 +41,7 @@ struct WalyFigure: View {
         case .thinking:
             wand.rotationEffect(.degrees(still ? 0 : (t / 0.6).truncatingRemainder(dividingBy: 1) * 360))
         case .working:
-            let phase = still ? 0.25 : (t / 2.8).truncatingRemainder(dividingBy: 1)
-            let skew = still ? 0 : (5 - 11 * (0.5 - 0.5 * cos(phase * 2 * .pi))) * .pi / 180
-            GeometryReader { geo in
-                wand.frame(width: geo.size.width, height: geo.size.height)
-                    .transformEffect(OrionHatMark.workingSwayTransform(skewRadians: skew, height: geo.size.height))
-            }
-            .background(alignment: .topTrailing) { glow(blue, strength: 0.35) }
+            walking(wand, at: t)
         case .needsYou:
             let (lift, sx, sy) = still ? (0, 1, 1) : OrionHatMark.hopPose((t / 1.6).truncatingRemainder(dividingBy: 1))
             wand.scaleEffect(x: sx, y: sy, anchor: .bottom).offset(y: -lift)
@@ -53,6 +50,52 @@ struct WalyFigure: View {
             wand.offset(x: shake).opacity(0.5)
         case .done:
             wand.overlay(alignment: .topTrailing) { burst(t, color: blue) }
+        }
+    }
+
+    private func walking(_ wand: some View, at time: TimeInterval) -> some View {
+        let stride = time * 2 * .pi / 1.4
+        let lean = reduceMotion ? 0 : sin(stride) * 0.16
+        let lift = reduceMotion ? 0 : abs(sin(stride)) * 5
+        let sway = OrionHatMark.workingSwayTransform(skewRadians: lean, height: Self.size.height)
+        let reflectionHeight = Self.size.height * 0.28
+        let gold = Color.orange.mix(with: .yellow, by: 0.65)
+
+        return wand.frame(width: Self.size.width, height: Self.size.height)
+            .transformEffect(sway)
+            .offset(y: -lift)
+            .background(alignment: .bottom) {
+                ZStack(alignment: .top) {
+                    Ellipse()
+                        .fill(gold.opacity(0.26))
+                        .frame(width: Self.size.width, height: OrionSpacing.sm)
+                        .blur(radius: OrionSpacing.xs)
+                    wand.frame(width: Self.size.width, height: Self.size.height)
+                        .transformEffect(sway)
+                        .scaleEffect(x: 0.85, y: -0.28)
+                        .frame(height: reflectionHeight)
+                        .mask(LinearGradient(colors: [.white, .white.opacity(0.75), .clear],
+                                             startPoint: .top, endPoint: .bottom))
+                        .opacity(0.38 - lift * 0.025)
+                        .offset(y: lift)
+                    if !reduceMotion { footSparks(at: time, color: gold) }
+                }
+                .frame(height: reflectionHeight)
+                .offset(y: reflectionHeight - OrionSpacing.xxs)
+                .accessibilityHidden(true)
+            }
+    }
+
+    private func footSparks(at time: TimeInterval, color: Color) -> some View {
+        ZStack {
+            ForEach(0..<5) { index in
+                let phase = ((max(0, time) + Double(index) * 0.23) / 1.15).truncatingRemainder(dividingBy: 1)
+                let direction = index.isMultiple(of: 2) ? -1.0 : 1.0
+                Rectangle().fill(color)
+                    .frame(width: index.isMultiple(of: 3) ? 3 : 2, height: index.isMultiple(of: 3) ? 3 : 2)
+                    .offset(x: direction * (5 + phase * Double(15 + index * 3)), y: 7 - phase * 17)
+                    .opacity((1 - phase) * 0.8)
+            }
         }
     }
 

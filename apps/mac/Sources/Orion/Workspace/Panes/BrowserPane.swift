@@ -6,11 +6,17 @@ import WebKit
 /// A plain web view with an address field. Typing text that isn't a link searches the web.
 struct BrowserPane: View {
     @Binding var url: URL?
+    var reload = 0
+    var navigation = 0
+    var pageChanged: (URL?) -> Void = { _ in }
+    var pageLoaded: (URL) -> Void = { _ in }
+    var pageFailed: (URL) -> Void = { _ in }
     /// Hands Waly this pane's capture on appear, and `nil` on disappear.
     var register: (WalyPaneCapture?) -> Void = { _ in }
     @State private var address = ""
     @State private var page = WebPage()
     @State private var webFrame = WalyFrameBox()
+    @State private var loadTask: Task<Void, Never>?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -38,27 +44,37 @@ struct BrowserPane: View {
             let webFrame = webFrame
             register(WalyPaneCapture { rect in
                 let frame = webFrame.rect
-                let local = rect.offsetBy(dx: -frame.minX, dy: -frame.minY)
-                    .intersection(CGRect(origin: .zero, size: frame.size))
-                guard !local.isNull, local.width > 2, local.height > 2 else { return (nil, nil) }
-                let png = (try? await page.exported(as: .image(region: .rect(local)))).flatMap(WalyCapture.png)
-                let detail = try? await page.callJavaScript(WalyCapture.elementScript,
-                                                            arguments: ["x": local.midX, "y": local.midY]) as? String
-                return (png, detail)
+                return await WalyCapture.browser(page, rect: rect, frame: frame)
             })
         }
-        .onDisappear { register(nil) }
+        .onDisappear { loadTask?.cancel(); register(nil) }
         .onChange(of: url, initial: true) { _, new in
-            guard let new else { return }
-            navigate(to: new)
+            if let new {
+                navigate(to: new)
+            } else {
+                loadTask?.cancel()
+                _ = page.load(nil as URL?)
+                address = ""
+            }
         }
-        .onChange(of: page.url) { _, new in if let new { address = new.absoluteString } }
+        .onChange(of: page.url) { _, new in
+            pageChanged(new)
+            if let new { address = new.absoluteString }
+        }
+        .onChange(of: reload) { _, _ in
+            // Preserve the current page once it has loaded inside the preview.
+            _ = page.reload()
+        }
+        .onChange(of: navigation) { _, _ in
+            if let url { navigate(to: url) }
+        }
     }
 
     private func go() {
         let destination: URL?
-        switch DropClassifier.classify(text: address) {
-        case .webLink(let link), .githubRepo(_, _, let link):
+        let item = DropClassifier.classify(text: address)
+        switch item {
+        case .githubRepo(_, _, let link), .webLink(let link):
             destination = link
         default:
             var search = URLComponents(string: "https://duckduckgo.com/")!
@@ -75,6 +91,17 @@ struct BrowserPane: View {
 
     private func navigate(to destination: URL) {
         address = destination.absoluteString
-        _ = page.load(URLRequest(url: destination))
+        loadTask?.cancel()
+        let events = page.load(URLRequest(url: destination))
+        loadTask = Task {
+            do {
+                for try await event in events where event == .finished {
+                    if !Task.isCancelled, let current = page.url { pageLoaded(current) }
+                    return
+                }
+            } catch {
+                if !Task.isCancelled { pageFailed(destination) }
+            }
+        }
     }
 }

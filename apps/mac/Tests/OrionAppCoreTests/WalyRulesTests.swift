@@ -62,6 +62,12 @@ struct WalyRulesTests {
         }
     }
 
+    @Test func inkCanStartBeforeTheMicrophoneIsReady() {
+        #expect(WalyState.summoned.next(.dragBegan) == .pointing)
+        // If the microphone then fails, Waly must not stay stuck pointing.
+        #expect(WalyState.pointing.next(.needsYou) == .needsYou)
+    }
+
     @Test func illegalEventsAreIgnored() {
         #expect(WalyState.resting.next(.done) == nil)
         #expect(WalyState.thinking.next(.tap) == nil)
@@ -109,6 +115,25 @@ struct WalyRulesTests {
         #expect(WalyIntent.parse("opening canvases is fun") == (tool: nil, rest: "opening canvases is fun"))
     }
 
+    @Test func websiteEditCommandRequiresAnExplicitPrefix() {
+        #expect(WalyIntent.websiteEditPrompt("Edit the website. Make the sign-up button blue.") == "Make the sign-up button blue.")
+        #expect(WalyIntent.websiteEditPrompt("edit the website") == "")
+        #expect(WalyIntent.websiteEditPrompt("Can you edit the website?") == nil)
+        #expect(WalyIntent.websiteEditPrompt("Make this blue") == nil)
+    }
+
+    @Test func developmentServerRequestsCanFollowRepositoryInstructions() {
+        #expect(WalyIntent.startsDevelopmentServer("Understand this repo, then start the development server."))
+        #expect(WalyIntent.startsDevelopmentServer("Spin up a local dev server"))
+        #expect(WalyIntent.startsDevelopmentServer("Set up the repo."))
+        #expect(!WalyIntent.startsDevelopmentServer("Understand the repo."))
+        #expect(!WalyIntent.startsDevelopmentServer("What is a dev server?"))
+        #expect(WalyIntent.viewsStagedLink("Open it."))
+        #expect(!WalyIntent.viewsStagedLink("What does this link do?"))
+        #expect(WalyIntent.editsSelection("Make this blue"))
+        #expect(!WalyIntent.editsSelection("What does this button do?"))
+    }
+
     // MARK: WalyRequest
     @Test func requestBodyCarriesContext() {
         let body = WalyRequest.body(transcript: "make this bigger", openTools: [.docs, .canvas], focused: .docs,
@@ -116,6 +141,20 @@ struct WalyRulesTests {
                                     circles: [WalyCircle(tool: .canvas, detail: nil), WalyCircle(tool: .browser, detail: "button “Sign up”")])
         #expect(body == "make this bigger\n\nWorkspace: Open panes: Docs (brief.pdf, focused), Canvas. Circled: Canvas; Browser button “Sign up”.")
         #expect(WalyRequest.body(transcript: "hi", openTools: [], focused: nil, docsName: nil, circles: []) == "hi")
+    }
+
+    @Test func requestBodyNamesWhatThePointerWasOnWhenNothingWasCircled() {
+        let body = WalyRequest.body(transcript: "Make this blue", openTools: [], focused: nil, docsName: nil,
+                                    circles: [], pointedAt: WalyCircle(tool: .browser, detail: "button “Sign up”"))
+        #expect(body == "Make this blue\n\nWorkspace: Pointer on: Browser button “Sign up”.")
+    }
+
+    @Test func pointingWordsAreRecognised() {
+        #expect(WalyIntent.refersToSomethingOnScreen("Make this blue"))
+        #expect(WalyIntent.refersToSomethingOnScreen("What is that?"))
+        #expect(WalyIntent.refersToSomethingOnScreen("move it left"))
+        #expect(!WalyIntent.refersToSomethingOnScreen("Make the sign up button blue"))
+        #expect(!WalyIntent.refersToSomethingOnScreen("Thistle and hither"))
     }
 
     // MARK: WalyReplyTracker
@@ -195,5 +234,24 @@ struct WalyRulesTests {
         let msgs = [message("me", orion: false), message("a", orion: true, "Which colour?", replyTo: "me")]
         do { let r = t.update(messages: msgs, stars: [star("me", .needs_you)]); #expect(r == [.say(WalyReply(text: "Which colour?", style: .bubble)), .state(.needsYou)]) }
         do { let r = t.update(messages: msgs, stars: [star("me", .working)]); #expect(r == [.state(.working)]) }
+    }
+
+    @Test func explainingTheRepoIsItsOwnIntent() {
+        for spoken in ["Understand the repo.", "Explain this repo", "Can you explain the codebase?", "What is this repo?",
+                       "Walk me through the code", "Tell me about this project", "Inspect the repository"] {
+            #expect(WalyIntent.explainsRepository(spoken), "\(spoken)")
+        }
+        #expect(!WalyIntent.explainsRepository("Understand this repo, then start the development server."))
+        #expect(!WalyIntent.explainsRepository("Make the button blue"))
+        #expect(!WalyIntent.explainsRepository("What is a dev server?"))
+    }
+
+    @Test func explanationKeepsOnlyTheAnswer() {
+        let reply = "I’ll read the repository first.\n\nThis is a habit tracker built with React and Vite. Run it with npm run dev."
+        #expect(WalyExplanation.text(from: reply) == "This is a habit tracker built with React and Vite. Run it with npm run dev.")
+        #expect(WalyExplanation.text(from: "Just one paragraph.") == "Just one paragraph.")
+        #expect(WalyExplanation.text(from: "I’ll look.") == "I’ll look.")
+        #expect((WalyExplanation.text(from: String(repeating: "word ", count: 300))?.count ?? 0) <= 521)
+        #expect(WalyExplanation.text(from: nil) == nil)
     }
 }

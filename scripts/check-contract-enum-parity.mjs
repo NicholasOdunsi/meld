@@ -61,6 +61,9 @@ export const ENUM_MIGRATIONS = [
   DEEPSEEK_PROVIDER_MIGRATION,
   STAR_ROUTE_KIND_MIGRATION,
   BUILD_MODE_MIGRATION,
+  "supabase/migrations/20261127220150_waly_action_chooser.sql",
+  "supabase/migrations/20261127223628_waly_document_tasks.sql",
+  "supabase/migrations/20261127224434_waly_drawing_tasks.sql",
 ];
 
 function enumName(typeName) {

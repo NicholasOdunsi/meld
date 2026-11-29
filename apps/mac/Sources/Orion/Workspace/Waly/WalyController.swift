@@ -18,6 +18,7 @@ final class WalyController {
     /// The trail was handed to a send and is fading out.
     private(set) var strokesFading = false
     /// Called with what was heard and the circles drawn while listening (workspace coordinates).
+    @ObservationIgnored var onRunSiteOnCanvas: (@MainActor (Int) async -> Void)?
     @ObservationIgnored var onSend: (@MainActor (String, [[CGPoint]]) async -> Void)?
     /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
     /// Never called while Waly is listening, so the microphone doesn't hear it.
@@ -53,6 +54,37 @@ final class WalyController {
     /// ⌥ was tapped.
     func tap() {
         if state.isListening { send() } else if state.next(.tap) != nil { summon() }
+    }
+
+    /// Use the same tracked request lifecycle when the user starts setup from the bubble.
+    func startDevelopment() { startSetup("Start the dev server") }
+
+    /// Waly reads the repo and explains it in the bubble.
+    func explainRepository() { startSetup("Explain this repo") }
+
+    /// Resume whichever setup the bubble was doing (Approve, Try again, Check status).
+    func resumeSetup(_ purpose: WalyDevelopment.Purpose) {
+        switch purpose {
+        case .run: startDevelopment()
+        case .explain: explainRepository()
+        case .canvas:
+            guard let onRunSiteOnCanvas else { return }
+            beginSetup(onRunSiteOnCanvas)
+        }
+    }
+
+    private func startSetup(_ request: String) {
+        guard let onSend else { return }
+        beginSetup { _ in await onSend(request, []) }
+    }
+
+    func beginSetup(_ operation: @escaping @MainActor (Int) async -> Void) {
+        cancel()
+        session += 1
+        apply(.tap)
+        apply(.tap)
+        let requestSession = session
+        work = Task { await operation(requestSession) }
     }
 
     /// True while nothing has summoned or cancelled Waly since `session` was read.
@@ -115,7 +147,7 @@ final class WalyController {
     }
 
     func beginStroke(at point: CGPoint) {
-        guard state == .listening || state == .pointing else { return }
+        guard state == .summoned || state == .listening || state == .pointing else { return }
         if strokesFading { clearStrokes() }
         strokes.append([point])
         apply(.dragBegan)
@@ -155,6 +187,7 @@ final class WalyController {
 
     func apply(_ event: WalyState.Event) {
         guard let next = state.next(event) else { return }
+        WalyDebugLog.write("state \(state.rawValue) → \(next.rawValue) on \(event)")
         state = next
         stateTimer?.cancel()
         if next == .resting, reply?.style == .bubble { reply = nil }

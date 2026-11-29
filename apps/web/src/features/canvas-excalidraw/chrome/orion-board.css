@@ -71,8 +71,8 @@
 }
 .orion-pixel-icon.is-ready svg {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: var(--spacing-0);
+  height: var(--spacing-0);
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
@@ -100,7 +100,7 @@
 }
 .orion-shapes-menu {
   width: max-content;
-  min-width: 168px;
+  min-width: calc(var(--spacing-2) * 21);
 }
 /* Left-aligned rows of equal width: icons line up in one column, and the name
    keeps its width. A percentage width alone collapsed each row to the icon. */
