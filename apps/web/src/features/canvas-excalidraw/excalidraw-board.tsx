@@ -56,6 +56,7 @@ import { createFrameZoomBatch, frameZoomAnchor, frameZoomTarget, zoomAnchor, zoo
 import { createCompilerLease } from "./live/compiler-lease";
 import { createHandEditing } from "./live/hand-editing";
 import { HandEditPanel } from "./live/hand-edit-panel";
+import { isBoardCanvas } from "./board-canvas";
 import { isInsideScreen, screenAt, screenFrameAt } from "./live/live-hit";
 import { LiveCodeView, LivePanel, type LivePanelTab } from "./live/live-panel";
 import { liveIssues, liveSourceOf } from "./live/live-state";
@@ -168,14 +169,14 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
     return current ? viewportCoordsToSceneCoords(event, current.getAppState()) : null;
   }, []);
   const onBoardDoubleClick = useCallback((event: ReactMouseEvent) => {
-    if (!(event.target instanceof HTMLCanvasElement) || !apiRef.current) return;
+    if (!isBoardCanvas(event.target) || !apiRef.current) return;
     const point = scenePoint(event);
     const hit = point ? screenFrameAt(apiRef.current.getSceneElements(), point) : null;
     if (hit) void openPanel(hit.screenId, hit.element.id, "tweak");
   }, [openPanel, scenePoint]);
   const onBoardPointerDown = useCallback((event: ReactPointerEvent) => {
     const state = live.getState();
-    if (state.phase === "asleep" || !(event.target instanceof HTMLCanvasElement) || !apiRef.current) return;
+    if (state.phase === "asleep" || !isBoardCanvas(event.target) || !apiRef.current) return;
     const point = scenePoint(event);
     if (point && !isInsideScreen(apiRef.current.getSceneElements(), state.screenId, point, liveFrameId)) void live.sleep();
   }, [live, liveFrameId, scenePoint]);

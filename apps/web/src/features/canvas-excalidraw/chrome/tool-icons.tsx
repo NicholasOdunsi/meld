@@ -15,10 +15,23 @@ function solidColor(color: string): [number, number, number] {
   return [channels[0] ?? 249, channels[1] ?? 249, channels[2] ?? 249];
 }
 
+type Drawing = { icon: Icon; color: string };
+const isSameDrawing = (a: Drawing | null, b: Drawing) => a?.icon === b.icon && a.color === b.color;
+
 // Draws a Lucide outline onto a 16×16 grid and scales it up as hard pixels.
+// It redraws only when the glyph or its color changes. The board re-renders its overlay on every
+// pan, zoom and pointer move, and rasterising on each of those starved the page and left screens
+// that were waking unable to finish (the Canvas zoom and live-edit e2e specs).
 export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
+  const drawn = useRef<Drawing | null>(null);
+  const pending = useRef<(Drawing & { cancel: () => void }) | null>(null);
+
+  useLayoutEffect(() => () => {
+    pending.current?.cancel();
+    pending.current = null;
+  }, []);
 
   useLayoutEffect(() => {
     const target = canvas.current;
@@ -26,6 +39,9 @@ export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number
     const svg = host?.querySelector("svg");
     if (!host || !svg || !target) return;
     const color = getComputedStyle(host).color;
+    const wanted = { icon: Icon, color };
+    if (isSameDrawing(drawn.current, wanted) || isSameDrawing(pending.current, wanted)) return;
+    pending.current?.cancel();
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.setAttribute("width", String(GRID));
     clone.setAttribute("height", String(GRID));
@@ -38,10 +54,22 @@ export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number
     ));
     const image = new Image();
     let cancelled = false;
+    const attempt = {
+      ...wanted,
+      cancel: () => {
+        cancelled = true;
+        URL.revokeObjectURL(url);
+      },
+    };
+    pending.current = attempt;
+    const settle = () => {
+      if (pending.current === attempt) pending.current = null;
+      URL.revokeObjectURL(url);
+    };
     image.onload = () => {
       if (cancelled) return;
       const context = target.getContext("2d");
-      if (!context) return;
+      if (!context) return settle();
       target.width = GRID;
       target.height = GRID;
       context.imageSmoothingEnabled = false;
@@ -63,15 +91,12 @@ export function PixelIcon({ icon: Icon, size = 20 }: { icon: Icon; size?: number
         }
       }
       context.putImageData(pixels, 0, 0);
+      drawn.current = wanted;
       setReady(true);
-      URL.revokeObjectURL(url);
+      settle();
     };
-    image.onerror = () => URL.revokeObjectURL(url);
+    image.onerror = settle;
     image.src = url;
-    return () => {
-      cancelled = true;
-      URL.revokeObjectURL(url);
-    };
   });
 
   return (

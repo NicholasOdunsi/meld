@@ -135,7 +135,7 @@ struct WorkspaceScreen: View {
             controller.onRunSiteOnCanvas = { [weak controller] session in
                 guard let controller, let project = frame.currentProject else { return }
                 await WalyDevelopment.open(frame: frame, model: frame.workspace(for: project.id), waly: controller,
-                                           session: session, purpose: .canvas, startPreview: frame.buildPreview.start)
+                                           session: session, purpose: .canvas, startPreview: { await frame.buildPreview.start($0) })
             }
             controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller, let project = frame.currentProject else { return }
@@ -159,12 +159,12 @@ struct WorkspaceScreen: View {
                 }
                 if WalyIntent.startsDevelopmentServer(spoken) {
                     await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
-                                               startPreview: frame.buildPreview.start)
+                                               startPreview: { await frame.buildPreview.start($0) })
                     return
                 }
                 if WalyIntent.explainsRepository(spoken) {
                     await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
-                                               purpose: .explain, startPreview: frame.buildPreview.start)
+                                               purpose: .explain, startPreview: { await frame.buildPreview.start($0) })
                     return
                 }
                 if spoken.isEmpty, intent.tool != nil, strokes.isEmpty {
