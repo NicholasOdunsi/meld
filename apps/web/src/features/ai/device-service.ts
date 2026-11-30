@@ -7,6 +7,7 @@ import {
   normalizePairingCode,
 } from "@meld/device-auth";
 import {
+  BuildProviderSchema,
   ProviderSchema,
   ProviderStatusSchema,
   type Provider,
@@ -43,6 +44,8 @@ export const DeviceSummarySchema = z.object({
   lastSeenAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   providers: z.array(ProviderConnectionSummarySchema),
+  preferredBuildProvider: BuildProviderSchema.nullable().optional(),
+  preferredBuildModel: z.string().nullable().optional(),
 });
 
 export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
@@ -181,6 +184,28 @@ export async function redeemPairingCode(
   }
 }
 
+// list_execution_devices does not project the saved build preference, so read
+// it straight from the caller's own (RLS-scoped) execution_devices rows. A
+// failed read just means "no preference" — builds still pick a ready provider.
+async function readBuildPreferences(supabase: SupabaseClient) {
+  const preferences = new Map<string, { provider: unknown; model: unknown }>();
+  try {
+    const { data, error } = await supabase
+      .from("execution_devices")
+      .select("id,preferred_build_provider,preferred_build_model");
+    if (error || !Array.isArray(data)) return preferences;
+    for (const row of data) {
+      preferences.set(String(row.id), {
+        provider: row.preferred_build_provider,
+        model: row.preferred_build_model,
+      });
+    }
+  } catch {
+    // fall through with no preferences
+  }
+  return preferences;
+}
+
 export async function listDevices(
   supabase: SupabaseClient,
 ): Promise<DeviceSummary[]> {
@@ -193,9 +218,13 @@ export async function listDevices(
       throw new DeviceServiceError(errorCode(error));
     }
 
+    const preferences = await readBuildPreferences(supabase);
+
     return z.array(z.record(z.string(), z.unknown())).parse(data).map(
       (device) =>
         DeviceSummarySchema.parse({
+          preferredBuildProvider: preferences.get(String(device.id))?.provider ?? null,
+          preferredBuildModel: preferences.get(String(device.id))?.model ?? null,
           id: device.id,
           name: device.name,
           platform: device.platform,

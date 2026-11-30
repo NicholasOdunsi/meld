@@ -1,3 +1,4 @@
+import { isBuildProvider, ProviderSchema } from "@meld/contracts";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import {
@@ -35,10 +36,17 @@ async function loadDevices() {
 
 export default async function DevicesPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{ connect?: string | string[] }>;
 }) {
   const { workspaceId } = await params;
+  const { connect } = await searchParams;
+  // ?connect=<provider> starts that provider's setup; only build providers
+  // qualify (never deepseek or unknown values).
+  const requested = ProviderSchema.safeParse(Array.isArray(connect) ? connect[0] : connect);
+  const autoConnect = requested.success && isBuildProvider(requested.data) ? requested.data : null;
   const { devices, fakePairingCode, isFake } = await loadDevices();
 
   // An already-paired Mac adds a second provider to its existing device via
@@ -76,6 +84,7 @@ export default async function DevicesPage({
             <ConnectDevice
               devices={activeDevices}
               fakePairingCode={fakePairingCode}
+              autoConnect={autoConnect}
             />
           </Section>
           <Section variant="transparent" padding={6}>

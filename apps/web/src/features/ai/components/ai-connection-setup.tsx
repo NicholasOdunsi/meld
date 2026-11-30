@@ -42,7 +42,7 @@ function MeldMark() {
 
 // Provider brand marks supplied by the project. Swap the files in public/ to
 // update them; ensure usage stays within each provider's brand guidelines.
-const PROVIDER_MARK: Record<Provider, string> = {
+export const PROVIDER_MARK: Record<Provider, string> = {
   claude: "/claude-mark.svg",
   codex: "/codex-mark.svg",
   deepseek: "/deepseek-mark.svg",
