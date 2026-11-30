@@ -16,7 +16,9 @@ import {
   FORBIDDEN_CHILD_VARIABLES,
   ProviderInstallError,
   ProviderInstaller,
+  isManagedCliProvider,
   managedProviderEnvironment,
+  type ManagedCliProvider,
 } from "./provider-installer";
 // placeholder;
 import {
@@ -42,13 +44,15 @@ const PATHS = connectorPaths("/Users/ada");
 const PASS_THROUGH = 'TERM="$TERM" LANG="$LANG" LC_ALL="$LC_ALL" LC_CTYPE="$LC_CTYPE"';
 const PASS_THROUGH_NAMES = ["TERM", "LANG", "LC_ALL", "LC_CTYPE"];
 
-const BINARY: Record<"codex" | "claude", string> = {
+const BINARY: Record<ManagedCliProvider, string> = {
   codex: "codex",
   claude: "claude",
+  grok: "grok",
+  opencode: "opencode",
 };
 
 function managedExecutable(
-  provider: "codex" | "claude",
+  provider: ManagedCliProvider,
   paths: ConnectorPaths = PATHS,
 ): string {
   return path.join(
@@ -60,7 +64,7 @@ function managedExecutable(
 }
 
 function status(
-  provider: "codex" | "claude",
+  provider: ManagedCliProvider,
   overrides: Partial<ProviderStatus> = {},
 ): ProviderStatus {
   return {
@@ -181,7 +185,7 @@ interface HarnessOptions {
   writeError?: Error;
 }
 
-function harness(provider: "codex" | "claude", options: HarnessOptions = {}) {
+function harness(provider: ManagedCliProvider, options: HarnessOptions = {}) {
   const paths = options.paths ?? PATHS;
   const stages: string[] = [];
   const events: string[] = [];
@@ -245,7 +249,7 @@ function harness(provider: "codex" | "claude", options: HarnessOptions = {}) {
         if (options.providerInstallError) {
           throw options.providerInstallError;
         }
-        if (requested !== "codex" && requested !== "claude") {
+        if (!isManagedCliProvider(requested)) {
           throw new Error(`unexpected provider ${requested}`);
         }
         return {
@@ -959,7 +963,7 @@ describe("login script effective environment", () => {
    * `/bin/sh`. Nothing here touches a provider, a Terminal, or the network.
    */
   async function effectiveEnvironment(
-    provider: "codex" | "claude",
+    provider: ManagedCliProvider,
     paths: ConnectorPaths,
     seeded: Record<string, string>,
   ): Promise<Record<string, string>> {
@@ -1215,5 +1219,38 @@ describe("launch agent runtime activator", () => {
     ).rejects.toThrow(/24\.8\.0/);
     expect(versions).toEqual(["--version"]);
     expect(RELEASES.node.version).toBe("24.8.0");
+  });
+
+  it("signs in to Grok through its own `login` command", async () => {
+    const context = harness("grok", {
+      statuses: [
+        status("grok", { authentication: "signed_out" }),
+        status("grok"),
+      ],
+    });
+
+    await context.setup.connect("grok", context.onProgress);
+
+    expect(context.stages).toEqual(["installing", "authenticating", "verifying"]);
+    expect(context.writes[0]?.contents).toContain(
+      `${managedExecutable("grok")}' login`,
+    );
+    expect(exportedEnvironment(context.writes[0]?.contents ?? "").GROK_HOME).toBe(
+      PATHS.providerHome("grok"),
+    );
+  });
+
+  it("installs OpenCode without a browser login and leaves it signed out without a key", async () => {
+    const signedOut = status("opencode", { authentication: "signed_out" });
+    const context = harness("opencode", { statuses: [signedOut] });
+
+    await expect(
+      context.setup.connect("opencode", context.onProgress),
+    ).resolves.toEqual(signedOut);
+
+    expect(context.events).toContain("install-provider");
+    expect(context.events).not.toContain("open-terminal");
+    expect(context.events).not.toContain("write-login-script");
+    expect(context.stages).toEqual(["installing", "verifying"]);
   });
 });

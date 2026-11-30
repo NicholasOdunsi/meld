@@ -9,7 +9,10 @@ import type { CommandResult } from "../launchd/command-runner";
 import type { ProcessInvocation, ProcessResult } from "./process-runner";
 import {
   MAX_DIAGNOSTIC_CHARS,
+  PROVIDER_BINARY,
   ProviderInstaller,
+  isManagedCliProvider,
+  managedProviderEnvironment,
   redactDiagnostic,
   type ManagedCliProvider,
 } from "./provider-installer";
@@ -25,6 +28,8 @@ const CLAUDE_VERSION = RELEASES.providers.claude.version;
 const BINARY: Record<ManagedCliProvider, string> = {
   codex: "codex",
   claude: "claude",
+  grok: "grok",
+  opencode: "opencode",
 };
 
 function versionDir(provider: ManagedCliProvider): string {
@@ -58,7 +63,7 @@ function lockFile(
         resolved:
           overrides.resolved ??
           `https://registry.npmjs.org/${release.package}/-/${
-            release.package.split("/")[1]
+            release.package.split("/").at(-1)
           }-${release.version}.tgz`,
         integrity: overrides.integrity ?? release.integrity,
       },
@@ -407,6 +412,37 @@ describe("provider installer", () => {
     expect(claude.probes[0]?.env.CLAUDE_CONFIG_DIR).toBe(
       PATHS.providerHome("claude"),
     );
+  });
+
+  it("maps Grok and OpenCode to their commands and isolated config directories", async () => {
+    expect(PROVIDER_BINARY.grok).toBe("grok");
+    expect(PROVIDER_BINARY.opencode).toBe("opencode");
+    expect(isManagedCliProvider("grok")).toBe(true);
+    expect(isManagedCliProvider("opencode")).toBe(true);
+
+    const grok = managedProviderEnvironment(PATHS, "grok");
+    expect(grok.GROK_HOME).toBe(PATHS.providerHome("grok"));
+    expect(grok.HOME).toBe(PATHS.providerHome("grok"));
+
+    const home = PATHS.providerHome("opencode");
+    const opencode = managedProviderEnvironment(PATHS, "opencode");
+    expect(opencode.XDG_CONFIG_HOME).toBe(path.join(home, "config"));
+    expect(opencode.XDG_DATA_HOME).toBe(path.join(home, "data"));
+    expect(opencode.XDG_CACHE_HOME).toBe(path.join(home, "cache"));
+    expect(opencode.XDG_STATE_HOME).toBe(path.join(home, "state"));
+    expect(opencode.OPENROUTER_API_KEY).toBeUndefined();
+  });
+
+  it("installs and verifies Grok and OpenCode against their pinned locks", async () => {
+    for (const provider of ["grok", "opencode"] as const) {
+      const context = harness(provider);
+      await expect(context.installer.install(provider)).resolves.toMatchObject({
+        provider,
+        version: RELEASES.providers[provider].version,
+        executable: executablePath(provider),
+      });
+      expect(context.probes[0]?.args).toEqual(["--version"]);
+    }
   });
 
   it("rejects a lock whose resolved version drifted from the manifest", async () => {

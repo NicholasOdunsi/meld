@@ -57,6 +57,10 @@ export const MAX_UNREADABLE_VERDICTS = 3;
 const LOGIN_COMMAND: Record<ManagedCliProvider, readonly string[]> = {
   codex: ["login"],
   claude: ["auth", "login"],
+  grok: ["login"],
+  // OpenCode signs in with an OpenRouter key the person pastes into Orion, not
+  // a browser flow, so there is no login command to run.
+  opencode: [],
 };
 
 export type ProviderSetupFailure =
@@ -321,6 +325,14 @@ export class ProviderSetup {
     this.assertNotCancelled(signal);
 
     const installation = await this.install(requested, onProgress);
+
+    if (LOGIN_COMMAND[requested].length === 0) {
+      // No browser login for this provider: installing is the whole setup, and
+      // the status says whether the key is already in place.
+      await onProgress("verifying");
+      this.assertNotCancelled(signal);
+      return this.detector.detect(requested);
+    }
 
     await onProgress("authenticating");
     this.assertNotCancelled(signal);

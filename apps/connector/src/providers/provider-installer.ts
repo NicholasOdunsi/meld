@@ -116,7 +116,7 @@ function suffix(result: CommandResult): string {
 type LockVerdict = "matches" | "unreadable" | "mismatched";
 
 /** Providers that ship as a managed npm CLI (not HTTP API providers). */
-export const MANAGED_CLI_PROVIDERS = ["codex", "claude"] as const;
+export const MANAGED_CLI_PROVIDERS = ["codex", "claude", "grok", "opencode"] as const;
 export type ManagedCliProvider = (typeof MANAGED_CLI_PROVIDERS)[number];
 
 export function isManagedCliProvider(
@@ -129,6 +129,8 @@ export function isManagedCliProvider(
 export const PROVIDER_BINARY: Record<ManagedCliProvider, string> = {
   codex: "codex",
   claude: "claude",
+  grok: "grok",
+  opencode: "opencode",
 };
 
 /**
@@ -139,6 +141,10 @@ export const PROVIDER_BINARY: Record<ManagedCliProvider, string> = {
 export const PROVIDER_CONFIG_VARIABLE: Record<ManagedCliProvider, string> = {
   codex: "CODEX_HOME",
   claude: "CLAUDE_CONFIG_DIR",
+  grok: "GROK_HOME",
+  // OpenCode has no single home variable; it follows the XDG base directories,
+  // which managedProviderEnvironment points at subdirectories of its home.
+  opencode: "XDG_CONFIG_HOME",
 };
 
 /**
@@ -269,6 +275,12 @@ export function managedProviderEnvironment(
     HOME: home,
     [PROVIDER_CONFIG_VARIABLE[provider]]: home,
   };
+  if (provider === "opencode") {
+    environment.XDG_CONFIG_HOME = path.join(home, "config");
+    environment.XDG_DATA_HOME = path.join(home, "data");
+    environment.XDG_CACHE_HOME = path.join(home, "cache");
+    environment.XDG_STATE_HOME = path.join(home, "state");
+  }
   if (provider === "claude") {
     // On a complex reply Claude runs adaptive extended thinking and then cannot
     // fit a schema-valid StructuredOutput within its default five retries,

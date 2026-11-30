@@ -324,6 +324,20 @@ describe("provider detector", () => {
           authentication: "signed_out",
           compatibility: "unavailable",
         },
+        {
+          provider: "grok",
+          installation: "not_installed",
+          version: null,
+          authentication: "unknown",
+          compatibility: "unavailable",
+        },
+        {
+          provider: "opencode",
+          installation: "not_installed",
+          version: null,
+          authentication: "unknown",
+          compatibility: "unavailable",
+        },
       ] satisfies ProviderStatus[]);
     } finally {
       if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;
@@ -367,5 +381,120 @@ describe("provider detector", () => {
 
     expect(JSON.stringify(status)).not.toContain(secret);
     expect(context.reads).toEqual([]);
+  });
+});
+
+describe("provider detector: Grok and OpenCode", () => {
+  type Extra = "grok" | "opencode";
+
+  function extraHarness(options: {
+    models?: ProcessResult | Error;
+    version?: string;
+    hasOpenRouterKey?: () => Promise<boolean>;
+  }) {
+    const probes: ProcessInvocation[] = [];
+    const executables = new Set(
+      (["grok", "opencode"] as const).map((provider) =>
+        path.join(
+          PATHS.providerCurrent(provider),
+          "node_modules",
+          ".bin",
+          provider,
+        ),
+      ),
+    );
+    const detector = new ProviderDetector({
+      paths: PATHS,
+      fileSystem: {
+        exists: async (file: string) => executables.has(file),
+      } as unknown as ManagedFileSystem,
+      hasOpenRouterKey: options.hasOpenRouterKey,
+      processRunner: {
+        run: async (invocation) => {
+          probes.push(invocation);
+          const provider: Extra = invocation.executable.includes("/grok/")
+            ? "grok"
+            : "opencode";
+          if (invocation.args[0] === "--version") {
+            return result({
+              stdout: options.version ?? `${RELEASES.providers[provider].version}\n`,
+            });
+          }
+          if (options.models instanceof Error) {
+            throw options.models;
+          }
+          return options.models ?? result({ stdout: "grok-build\n" });
+        },
+      },
+    });
+    return { detector, probes };
+  }
+
+  it("treats Grok as authenticated when `grok models` exits 0", async () => {
+    const context = extraHarness({});
+    await expect(context.detector.detect("grok")).resolves.toEqual({
+      provider: "grok",
+      installation: "installed",
+      version: RELEASES.providers.grok.version,
+      models: RELEASES.providers.grok.models,
+      defaultModel: "grok-build",
+      authentication: "authenticated",
+      compatibility: "supported",
+    } satisfies ProviderStatus);
+    expect(context.probes.map((probe) => probe.args)).toEqual([
+      ["--version"],
+      ["models"],
+    ]);
+    expect(context.probes[0]?.env.GROK_HOME).toBe(PATHS.providerHome("grok"));
+  });
+
+  it("treats Grok as signed out on a failing exit or a login prompt", async () => {
+    const failing = extraHarness({ models: result({ code: 1 }) });
+    expect((await failing.detector.detect("grok")).authentication).toBe(
+      "signed_out",
+    );
+
+    for (const text of [
+      "Run `grok login` to continue",
+      "Not logged in",
+      "Unauthenticated",
+    ]) {
+      const prompt = extraHarness({ models: result({ stdout: text }) });
+      expect((await prompt.detector.detect("grok")).authentication, text).toBe(
+        "signed_out",
+      );
+    }
+  });
+
+  it("reports an outdated Grok or OpenCode as update_required", async () => {
+    const context = extraHarness({ version: "0.0.1\n" });
+    expect((await context.detector.detect("grok")).installation).toBe(
+      "update_required",
+    );
+    expect((await context.detector.detect("opencode")).installation).toBe(
+      "update_required",
+    );
+  });
+
+  it("decides OpenCode sign-in from the injected OpenRouter key check, never a probe", async () => {
+    const withKey = extraHarness({ hasOpenRouterKey: async () => true });
+    await expect(withKey.detector.detect("opencode")).resolves.toMatchObject({
+      provider: "opencode",
+      installation: "installed",
+      version: RELEASES.providers.opencode.version,
+      defaultModel: "openrouter/qwen/qwen3-coder-next",
+      authentication: "authenticated",
+    });
+    expect(withKey.probes.map((probe) => probe.args)).toEqual([["--version"]]);
+
+    const withoutKey = extraHarness({ hasOpenRouterKey: async () => false });
+    expect((await withoutKey.detector.detect("opencode")).authentication).toBe(
+      "signed_out",
+    );
+
+    const unwired = extraHarness({});
+    expect((await unwired.detector.detect("opencode")).authentication).toBe(
+      "signed_out",
+    );
   });
 });
