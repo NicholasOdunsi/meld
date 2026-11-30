@@ -52,7 +52,7 @@ import { dotGridStyle } from "./chrome/dot-grid";
 import { useNoPageBounce } from "./chrome/no-page-bounce";
 import { useTriangleShortcut, useTriangleTool } from "./chrome/use-triangle-tool";
 import { ZoomControl } from "./chrome/zoom-control";
-import { createFrameZoomBatch, frameZoomAnchor, frameZoomTarget, zoomAnchor, zoomAroundCenter, type Viewport } from "./chrome/zoom";
+import { MIN_ZOOM, createFrameZoomBatch, frameZoomAnchor, frameZoomTarget, zoomAnchor, zoomAroundCenter, type Viewport } from "./chrome/zoom";
 import { createCompilerLease } from "./live/compiler-lease";
 import { createHandEditing } from "./live/hand-editing";
 import { HandEditPanel } from "./live/hand-edit-panel";
@@ -488,7 +488,7 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
             return null;
           }
           if (focus && state.width > 160 && state.height > 112) {
-            const zoom = Math.max(0.1, Math.min(1, (state.width - 160) / frame.width, (state.height - 112) / frame.height));
+            const zoom = Math.max(MIN_ZOOM, Math.min(1, (state.width - 160) / frame.width, (state.height - 112) / frame.height));
             next.updateScene({ appState: {
               zoom: { value: zoom as typeof state.zoom.value },
               scrollX: (state.width + 64) / (2 * zoom) - frame.x - frame.width / 2,
