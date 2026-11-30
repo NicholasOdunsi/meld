@@ -82,4 +82,14 @@ describe("build projection", () => {
     expect(projection.reply).toContain("resets around");
     expect(projection.reply).not.toContain("chatgpt.com");
   });
+
+  it.each(["402 Payment Required", "Insufficient credits", "insufficient balance on account", "Quota exceeded for key"])(
+    "tells the user when the provider is out of credits (%s)", (message) => {
+      const projection = new BuildProjection(run(1));
+      projection.read({ kind: "event", sequence: 1, event: { type: "turn-item.updated", payload: {
+        runId: run(1), type: "error", status: "failed", failure: { class: "unknown", message },
+      } } });
+      projection.read({ kind: "event", sequence: 2, event: { type: "run.updated", payload: { id: run(1), ordinal: 1, status: "failed" } } });
+      expect(projection.reply).toBe("Out of credits with this AI's provider. Top up, or pick another AI in Settings → AI connections.");
+    });
 });

@@ -219,7 +219,7 @@ function waitForOpen(socket: EngineSocket): Promise<void> {
   });
 }
 
-export type BuildModel = { instanceId: "claudeAgent" | "codex"; model: string };
+export type BuildModel = { instanceId: "claudeAgent" | "codex" | "grok" | "opencode"; model: string };
 export type StartBuild = {
   commandId: string;
   threadId: string;

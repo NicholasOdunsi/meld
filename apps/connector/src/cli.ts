@@ -26,6 +26,7 @@ import {
 } from "./launchd/command-runner";
 import type { CredentialStore } from "./pairing/credential-store";
 import { KeychainStore } from "./pairing/keychain-store";
+import { ProviderKeyStore } from "./pairing/provider-key-store";
 import {
   PairingClient,
   type PairingResult,
@@ -83,6 +84,10 @@ export interface CliDependencies {
   waitForConnectorSettle(): Promise<void>;
   detectProviders(): Promise<ProviderStatus[]>;
   output(line: string): void;
+  readStdin(): Promise<string>;
+  keyStore: Pick<ProviderKeyStore, "save" | "clear">;
+  /** Restarts the installed LaunchAgent so it picks up a changed provider key. */
+  restartAgent(): Promise<void>;
 }
 
 function runtimeDependencies(): CliDependencies {
@@ -126,8 +131,21 @@ function runtimeDependencies(): CliDependencies {
         paths,
         fileSystem: nodeManagedFileSystem,
         processRunner: nodeProcessRunner,
+        // A Keychain error throws, so the detector reports "unknown", not "signed out".
+        hasOpenRouterKey: async () => (await new ProviderKeyStore(runner).read()) !== undefined,
       }).detectAll(),
     output: console.log,
+    readStdin: async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+      return Buffer.concat(chunks).toString("utf8");
+    },
+    keyStore: new ProviderKeyStore(runner),
+    restartAgent: async () => {
+      const uid = process.getuid?.();
+      if (uid === undefined) return;
+      await runner.run("/bin/launchctl", ["kickstart", "-k", `gui/${uid}/${paths.launchLabel}`]).catch(() => undefined);
+    },
   };
 }
 
@@ -349,6 +367,21 @@ async function attemptCleanup(
   }
 }
 
+async function providerKey(args: string[], dependencies: CliDependencies): Promise<void> {
+  const action = args[1];
+  if (args.length !== 3 || args[2] !== "openrouter" || (action !== "set" && action !== "clear")) {
+    throw new Error("Usage: cli key <set|clear> openrouter");
+  }
+  if (action === "set") {
+    await dependencies.keyStore.save((await dependencies.readStdin()).trim());
+  } else {
+    await dependencies.keyStore.clear();
+  }
+  // A running connector keeps the old key until the engine restarts.
+  await dependencies.restartAgent().catch(() => undefined);
+  dependencies.output("Saved. The connector is restarting.");
+}
+
 export async function runCli(
   argv: string[],
   dependencies: CliDependencies = runtimeDependencies(),
@@ -382,9 +415,13 @@ export async function runCli(
       await uninstall(dependencies);
       return;
 
+    case "key":
+      await providerKey(args, dependencies);
+      return;
+
     default:
       throw new Error(
-        "Usage: cli <pair --join CODE | start | status | uninstall>",
+        "Usage: cli <pair --join CODE | start | status | uninstall | key <set|clear> openrouter>",
       );
   }
 }

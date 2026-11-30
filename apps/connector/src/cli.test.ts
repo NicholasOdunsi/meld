@@ -190,6 +190,9 @@ function harness(options: {
         },
       ]),
       output: (line) => output.push(line),
+      readStdin: vi.fn(async () => ""),
+      keyStore: { save: vi.fn(async () => undefined), clear: vi.fn(async () => undefined) },
+      restartAgent: vi.fn(async () => undefined),
     },
     events,
     output,
@@ -500,10 +503,48 @@ async function productionUninstallHarness(options: {
     waitForConnectorSettle: vi.fn(async () => undefined),
     detectProviders: vi.fn(async () => []),
     output: (line) => output.push(line),
+    readStdin: vi.fn(async () => ""),
+    keyStore: { save: vi.fn(async () => undefined), clear: vi.fn(async () => undefined) },
+    restartAgent: vi.fn(async () => undefined),
   };
 
   return { dependencies, paths: realPaths, output, runner };
 }
+
+describe("connector CLI provider keys", () => {
+  const key = "sk-or-v1-abcdefghijklmnop";
+
+  it("saves a trimmed OpenRouter key from stdin and restarts the connector", async () => {
+    const context = harness();
+    vi.mocked(context.dependencies.readStdin).mockResolvedValue(`${key}\n`);
+    await runCli(["key", "set", "openrouter"], context.dependencies);
+    expect(context.dependencies.keyStore.save).toHaveBeenCalledExactlyOnceWith(key);
+    expect(context.dependencies.restartAgent).toHaveBeenCalledOnce();
+    expect(context.output).toEqual(["Saved. The connector is restarting."]);
+    expect(context.output.join("\n")).not.toContain(key);
+  });
+
+  it("does not restart when the key is rejected", async () => {
+    const context = harness();
+    vi.mocked(context.dependencies.readStdin).mockResolvedValue("hello\n");
+    vi.mocked(context.dependencies.keyStore.save).mockRejectedValue(new Error("That doesn't look like an OpenRouter key."));
+    await expect(runCli(["key", "set", "openrouter"], context.dependencies)).rejects.toThrow("doesn't look like");
+    expect(context.dependencies.restartAgent).not.toHaveBeenCalled();
+  });
+
+  it("clears the key and restarts the connector", async () => {
+    const context = harness();
+    await runCli(["key", "clear", "openrouter"], context.dependencies);
+    expect(context.dependencies.keyStore.clear).toHaveBeenCalledOnce();
+    expect(context.dependencies.restartAgent).toHaveBeenCalledOnce();
+  });
+
+  it("rejects other providers with a usage error", async () => {
+    const context = harness();
+    await expect(runCli(["key", "set", "grok"], context.dependencies)).rejects.toThrow("Usage: cli key <set|clear> openrouter");
+    expect(context.dependencies.readStdin).not.toHaveBeenCalled();
+  });
+});
 
 describe("production uninstall recovery", () => {
   it("is idempotent when no local installation exists", async () => {

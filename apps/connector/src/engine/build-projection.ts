@@ -15,7 +15,7 @@ const TurnItemSchema = z.object({
   status: z.string(),
   requestId: z.string().optional(),
   prompt: z.string().nullable().optional(),
-  failure: z.object({ class: z.string(), resetAt: z.string().nullish() }).nullish(),
+  failure: z.object({ class: z.string(), message: z.string().nullish(), resetAt: z.string().nullish() }).nullish(),
 });
 const MessageSchema = z.object({
   id: z.string(),
@@ -63,6 +63,8 @@ const STEPS = new Map([
   ["checkpoint", "Saving changes"],
 ]);
 
+const OUT_OF_CREDITS = /insufficient (credits|balance)|payment required|\b402\b|quota exceeded/i;
+
 type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>;
 type TurnItem = z.infer<typeof TurnItemSchema>;
 
@@ -103,6 +105,10 @@ export class BuildProjection {
     const reset = this.failure.resetAt ? new Date(this.failure.resetAt) : undefined;
     const when = reset && !Number.isNaN(reset.getTime())
       ? ` It resets around ${reset.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.` : "";
+    // Matched on the provider's text, but only Meld's own copy is shown.
+    if (OUT_OF_CREDITS.test(`${this.failure.class} ${this.failure.message ?? ""}`)) {
+      return "Out of credits with this AI's provider. Top up, or pick another AI in Settings → AI connections.";
+    }
     switch (this.failure.class) {
       case "usage_limit":
         return `This build stopped because the selected AI agent has reached its usage limit.${when} Try again after it resets, or start the build with another agent.`;

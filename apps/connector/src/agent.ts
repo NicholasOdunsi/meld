@@ -19,6 +19,7 @@ import {
 } from "./launchd/command-runner";
 import type { CredentialStore } from "./pairing/credential-store";
 import { KeychainStore } from "./pairing/keychain-store";
+import { ProviderKeyStore } from "./pairing/provider-key-store";
 import { ArtifactDownloader } from "./providers/artifact-downloader";
 import { createClaudeAdapter } from "./providers/claude-adapter";
 import { createCodexAdapter } from "./providers/codex-adapter";
@@ -127,10 +128,13 @@ function buildProviderGraph(dependencies: AgentDependencies): {
     processRunner,
     platform,
   });
+  const providerKeys = new ProviderKeyStore(dependencies.runner);
   const detector = new ProviderDetector({
     paths,
     fileSystem: managedFileSystem,
     processRunner,
+    // A Keychain error throws, so the detector reports "unknown", not "signed out".
+    hasOpenRouterKey: async () => (await providerKeys.read()) !== undefined,
   });
   const setup = new ProviderSetup({
     paths,
@@ -194,6 +198,7 @@ export async function startAgent(
   const engine = new EngineProcess({
     paths, fileSystem, runner: dependencies.runner, spawner: nodeEngineSpawner(paths),
     pickPort: pickFreePort, fetch, sleep: (ms) => sleep(ms),
+    keyStore: new ProviderKeyStore(dependencies.runner),
   });
   const client = new EngineClient({
     getHandle: async () => {
