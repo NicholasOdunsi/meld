@@ -14,7 +14,7 @@ import { resolveAgentReadiness } from "./agent-readiness";
 const DEVICE_ID = "30000000-0000-4000-8000-000000000003";
 const OTHER_DEVICE_ID = "40000000-0000-4000-8000-000000000004";
 
-function readyConnection(provider: "codex" | "claude") {
+function readyConnection(provider: "codex" | "claude" | "grok" | "opencode") {
   return {
     provider,
     installation: "installed" as const,
@@ -55,6 +55,39 @@ function supabaseWithPreference(
 describe("resolveAgentReadiness", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("is not content-ready when the only ready provider is build-only", async () => {
+    mocks.listDevices.mockResolvedValue([
+      device({ providers: [readyConnection("grok"), readyConnection("opencode")] }),
+    ]);
+
+    const result = await resolveAgentReadiness(
+      supabaseWithPreference({
+        default_device_id: DEVICE_ID,
+        default_provider: "grok",
+      }),
+    );
+
+    expect(result).toEqual({ ready: false, reason: "offline" });
+  });
+
+  it("offers only content providers when build-only ones are also ready", async () => {
+    mocks.listDevices.mockResolvedValue([
+      device({ providers: [readyConnection("grok"), readyConnection("claude")] }),
+    ]);
+
+    const result = await resolveAgentReadiness(
+      supabaseWithPreference({
+        default_device_id: DEVICE_ID,
+        default_provider: "grok",
+      }),
+    );
+
+    expect(result).toMatchObject({ ready: true, defaultProvider: "claude" });
+    expect(result.ready && result.providers.map((p) => p.provider)).toEqual([
+      "claude",
+    ]);
   });
 
   it("is ready and offers every runnable provider on the default device", async () => {

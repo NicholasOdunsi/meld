@@ -3,7 +3,7 @@ import type { ProjectActivity } from "./rollup";
 
 export type NeedsYouAction = "Answer" | "Review" | "Fix";
 
-const PROVIDER_NAMES: Record<Provider, string> = { claude: "Claude", codex: "Codex", deepseek: "DeepSeek" };
+const PROVIDER_NAMES: Record<Provider, string> = { claude: "Claude", codex: "Codex", deepseek: "DeepSeek", grok: "Grok", opencode: "Open-source models" };
 const providerName = (provider: Provider | null) => (provider ? PROVIDER_NAMES[provider] : "your AI");
 
 export function describeNeedsYou(room: RoomActivity): { title: string; action: NeedsYouAction } {

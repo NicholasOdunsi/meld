@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   AIContextPackageSchema,
   AITaskKindSchema,
+  BuildProviderSchema,
+  PROVIDER_DISPLAY_NAME,
+  ProviderSchema,
   RoomReplyResultSchema,
+  isBuildProvider,
+  isContentProvider,
 } from "./ai";
 import { AIResultEnvelopeSchema } from "./ws";
 
@@ -497,5 +502,25 @@ describe("AIContextPackageSchema.designSystemSource", () => {
         designSystemSource: { text: oversized, fileName: "brand.md" },
       }),
     ).toThrow();
+  });
+});
+
+describe("providers", () => {
+  it("accepts grok and opencode", () => {
+    expect(ProviderSchema.parse("grok")).toBe("grok");
+    expect(ProviderSchema.parse("opencode")).toBe("opencode");
+  });
+  it("splits build and content providers", () => {
+    expect(isBuildProvider("grok")).toBe(true);
+    expect(isBuildProvider("deepseek")).toBe(false);
+    expect(isContentProvider("opencode")).toBe(false);
+    expect(isContentProvider("claude")).toBe(true);
+    expect(BuildProviderSchema.safeParse("deepseek").success).toBe(false);
+  });
+  it("names every provider", () => {
+    expect(PROVIDER_DISPLAY_NAME.opencode).toBe("Open-source models");
+    expect(Object.keys(PROVIDER_DISPLAY_NAME).sort()).toEqual(
+      [...ProviderSchema.options].sort(),
+    );
   });
 });

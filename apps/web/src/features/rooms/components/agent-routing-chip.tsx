@@ -19,6 +19,8 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   codex: "Codex",
   claude: "Claude",
   deepseek: "DeepSeek",
+  grok: "Grok",
+  opencode: "Open-source models",
 };
 
 const MENU_LABEL = "AI model";
@@ -27,6 +29,8 @@ const PROVIDER_MARK: Record<Provider, string> = {
   codex: "/codex-mark.svg",
   claude: "/claude-mark.svg",
   deepseek: "/deepseek-mark.svg",
+  grok: "/grok-mark.svg",
+  opencode: "/opencode-mark.svg",
 };
 
 function ProviderButtonContent({

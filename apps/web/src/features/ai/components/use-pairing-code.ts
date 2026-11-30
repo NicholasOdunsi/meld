@@ -1,6 +1,6 @@
 "use client";
 
-import type { Provider } from "@meld/contracts";
+import { PROVIDER_DISPLAY_NAME, type Provider } from "@meld/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // The single terminal command a user runs to pair this Mac. Extracted here
@@ -30,7 +30,8 @@ export type PairingCode = {
 class PairingCodeRequestError extends Error {}
 
 export function providerLabel(provider: Provider) {
-  return provider === "codex" ? "Codex" : "Claude";
+  // "Claude" (not the contracts name "Claude Code") is the pinned setup wording.
+  return provider === "claude" ? "Claude" : PROVIDER_DISPLAY_NAME[provider];
 }
 
 function parsePairingCode(value: unknown, provider: Provider): PairingCode {
