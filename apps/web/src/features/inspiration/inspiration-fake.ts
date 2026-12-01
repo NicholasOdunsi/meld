@@ -7,6 +7,7 @@ import {
   type ShelfLibraryItem,
   type ShelfRoom,
 } from "@meld/contracts";
+import type { ListAIConnectionsRpcResult } from "@/features/ai/ai-connections";
 import { E2E_DESIGN_ROOM_ID } from "@/features/rooms/e2e-fake";
 import type { ShelfTokenView } from "./inspiration-shared";
 import type { SaveInspirationResult } from "./save-inspiration-item";
@@ -183,4 +184,82 @@ export function fakeShelfLibraryItems(workspaceId: string): ShelfLibraryItem[] {
         .flatMap((link) => (link.roomId === FAKE_INSPIRATION_ROOM.roomId ? [FAKE_INSPIRATION_ROOM] : [])),
       imageUrl: item.imageUrl,
     }));
+}
+
+// Preview Mac: a stand-in "list_ai_connections" RPC result for Orion
+// Preview's Settings → AI connections panel, so it can be smoke-tested
+// without Supabase. Claude/Codex connected, Grok/OpenCode need attention.
+export const FAKE_AI_CONNECTIONS_DEVICE_ID = "00000000-0000-4000-8000-0000000000dd";
+
+type FakeAIConnectionsState = { preferredProvider: string | null; preferredModel: string | null };
+const AI_CONNECTIONS_STORE_KEY = "__orionAIConnectionsFake";
+
+function aiConnectionsStore(): FakeAIConnectionsState {
+  const globalState = globalThis as typeof globalThis & { [AI_CONNECTIONS_STORE_KEY]?: FakeAIConnectionsState };
+  globalState[AI_CONNECTIONS_STORE_KEY] ??= { preferredProvider: null, preferredModel: null };
+  return globalState[AI_CONNECTIONS_STORE_KEY];
+}
+
+export function resetAIConnectionsFake(): void {
+  const globalState = globalThis as typeof globalThis & { [AI_CONNECTIONS_STORE_KEY]?: FakeAIConnectionsState };
+  globalState[AI_CONNECTIONS_STORE_KEY] = { preferredProvider: null, preferredModel: null };
+}
+
+export function fakeListAIConnections(): ListAIConnectionsRpcResult {
+  const { preferredProvider, preferredModel } = aiConnectionsStore();
+  return {
+    deviceId: FAKE_AI_CONNECTIONS_DEVICE_ID,
+    deviceName: "Preview Mac",
+    preferredProvider,
+    preferredModel,
+    providers: [
+      {
+        provider: "claude",
+        installation: "installed",
+        version: "2.1.0",
+        models: ["claude-opus-5.5", "claude-sonnet-5.5"],
+        defaultModel: "claude-sonnet-5.5",
+        authentication: "authenticated",
+        compatibility: "supported",
+      },
+      {
+        provider: "codex",
+        installation: "installed",
+        version: "1.4.0",
+        models: ["gpt-5.2-codex"],
+        defaultModel: "gpt-5.2-codex",
+        authentication: "authenticated",
+        compatibility: "supported",
+      },
+      {
+        provider: "grok",
+        installation: "installed",
+        version: "1.0.77",
+        models: ["grok-build"],
+        defaultModel: "grok-build",
+        authentication: "signed_out",
+        compatibility: "supported",
+      },
+      {
+        provider: "opencode",
+        installation: "installed",
+        version: "1.15.13",
+        models: [
+          "openrouter/qwen/qwen3-coder-next",
+          "openrouter/moonshotai/kimi-k2.7-code",
+          "openrouter/z-ai/glm-5.3",
+          "openrouter/deepseek/deepseek-v3.2",
+        ],
+        defaultModel: "openrouter/qwen/qwen3-coder-next",
+        authentication: "signed_out",
+        compatibility: "supported",
+      },
+    ],
+  };
+}
+
+export function fakeSetBuildPreference(provider: string | null, model: string | null): void {
+  const state = aiConnectionsStore();
+  state.preferredProvider = provider;
+  state.preferredModel = provider ? model : null;
 }

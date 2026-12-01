@@ -2,6 +2,7 @@ import { BuildPreferenceRequestSchema } from "@meld/contracts";
 import { authenticateShelfRequest } from "@/features/inspiration/shelf-auth";
 import { shelfError } from "@/features/inspiration/shelf-responses";
 import { ListAIConnectionsRpcSchema, mapAIConnections } from "@/features/ai/ai-connections";
+import { isRoomFakeEnabled } from "@/features/rooms/e2e-gate";
 import { createShelfServerClient } from "@/lib/supabase/shelf-server";
 
 function rpcErrorMessage(error: unknown): string {
@@ -14,6 +15,7 @@ function connectShelfServerClient(): ReturnType<typeof createShelfServerClient> 
   try {
     return createShelfServerClient();
   } catch {
+    if (isRoomFakeEnabled()) return {} as ReturnType<typeof createShelfServerClient>;
     console.error("Shelf server configuration error");
     return null;
   }
@@ -25,6 +27,11 @@ export async function GET(request: Request) {
 
   const principal = await authenticateShelfRequest(request, supabase);
   if (!principal) return shelfError("unauthorized");
+
+  if (isRoomFakeEnabled()) {
+    const { fakeListAIConnections } = await import("@/features/inspiration/inspiration-fake");
+    return Response.json(mapAIConnections(fakeListAIConnections(), principal.workspaceId));
+  }
 
   const { data, error } = await supabase.rpc("list_ai_connections", {
     actor_user_id: principal.userId,
@@ -54,6 +61,12 @@ export async function PATCH(request: Request) {
   const parsed = BuildPreferenceRequestSchema.safeParse(json);
   if (!parsed.success) {
     return Response.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  if (isRoomFakeEnabled()) {
+    const { fakeSetBuildPreference } = await import("@/features/inspiration/inspiration-fake");
+    fakeSetBuildPreference(parsed.data.provider, parsed.data.model);
+    return new Response(null, { status: 204 });
   }
 
   const { data: _data, error } = await supabase.rpc("set_build_preference", {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createShelfServerClient: vi.fn(),
@@ -146,6 +146,37 @@ describe("/api/shelf/ai-connections", () => {
       mocks.rpc.mockResolvedValue({ data: null, error: { message: "boom" } });
       const response = await PATCH(patchRequest({ provider: "grok", model: "grok-build" }));
       expect(response.status).toBe(503);
+    });
+  });
+
+  describe("fake mode (MELD_E2E_FAKE_*)", () => {
+    const env = process.env;
+
+    beforeEach(async () => {
+      process.env = { ...env, MELD_E2E_FAKE_DISCOVERY: "true", MELD_E2E_FAKE_WORKSPACES: "true", NODE_ENV: "test" };
+      mocks.authenticateShelfRequest.mockResolvedValue(PRINCIPAL);
+      const { resetAIConnectionsFake } = await import("@/features/inspiration/inspiration-fake");
+      resetAIConnectionsFake();
+    });
+
+    afterEach(() => {
+      process.env = env;
+    });
+
+    it("serves fixture data and lets PATCH roundtrip through GET, without touching the RPC", async () => {
+      const before = await GET(new Request("http://localhost/api/shelf/ai-connections"));
+      expect(before.status).toBe(200);
+      const beforeBody = await before.json();
+      expect(beforeBody.preferred).toBeNull();
+      expect(beforeBody.providers).toHaveLength(4);
+      expect(mocks.rpc).not.toHaveBeenCalled();
+
+      const patchResponse = await PATCH(patchRequest({ provider: "grok", model: "grok-build" }));
+      expect(patchResponse.status).toBe(204);
+      expect(mocks.rpc).not.toHaveBeenCalled();
+
+      const after = await GET(new Request("http://localhost/api/shelf/ai-connections"));
+      expect((await after.json()).preferred).toEqual({ provider: "grok", model: "grok-build" });
     });
   });
 });
