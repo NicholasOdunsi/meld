@@ -15,4 +15,6 @@ public protocol OrionClient: Sendable {
     func decideTasteCard(id: String, decision: TasteDecision, expectedVersion: Int, token: String) async throws(ShelfAPIError) -> TasteDecisionResult
     func resetTasteTile(_ tile: TasteTile, token: String) async throws(ShelfAPIError) -> TasteTileReset
     func composeTaste(_ request: TasteComposeRequest, token: String) async throws(ShelfAPIError) -> TasteComposeResponse
+    func aiConnections(token: String) async throws(ShelfAPIError) -> AIConnections
+    func setBuildPreference(provider: String?, model: String?, token: String) async throws(ShelfAPIError)
 }

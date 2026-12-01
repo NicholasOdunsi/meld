@@ -86,6 +86,25 @@ public struct URLSessionOrionClient: OrionClient {
         try await sendJSON(path: "api/shelf/taste/reset-tile", method: "POST", body: ResetBody(tile: tile), token: token)
     }
 
+    public func aiConnections(token: String) async throws(ShelfAPIError) -> AIConnections {
+        var request = URLRequest(url: baseURL.appending(path: "api/shelf/ai-connections"))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return try await send(request)
+    }
+
+    public func setBuildPreference(provider: String?, model: String?, token: String) async throws(ShelfAPIError) {
+        var request = URLRequest(url: baseURL.appending(path: "api/shelf/ai-connections"))
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            request.httpBody = try JSONEncoder().encode(BuildPreferenceBody(provider: provider, model: model))
+        } catch {
+            throw ShelfAPIError(code: .unavailable, message: String(localized: "Couldn't prepare the request."))
+        }
+        try await sendNoContent(request)
+    }
+
     public func composeTaste(_ request: TasteComposeRequest, token: String) async throws(ShelfAPIError) -> TasteComposeResponse {
         var form = MultipartFormBody()
         if !request.words.isEmpty { form.addField(name: "words", value: request.words) }
@@ -120,6 +139,18 @@ public struct URLSessionOrionClient: OrionClient {
     private struct TileBody: Encodable { let tile: TasteTile; let value: JSONValue; let expectedVersion: Int }
     private struct DecisionBody: Encodable { let decision: String; let expectedVersion: Int }
     private struct ResetBody: Encodable { let tile: TasteTile }
+    private struct BuildPreferenceBody: Encodable {
+        let provider: String?
+        let model: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(model, forKey: .model)
+        }
+
+        enum CodingKeys: String, CodingKey { case provider, model }
+    }
 
     private func sendJSON<Body: Encodable, Response: Decodable>(path: String, method: String, body: Body, token: String) async throws(ShelfAPIError) -> Response {
         var request = URLRequest(url: baseURL.appending(path: path))
@@ -153,10 +184,31 @@ public struct URLSessionOrionClient: OrionClient {
         }
     }
 
+    /// Waits for a 204; the body (if any) is ignored.
+    private func sendNoContent(_ request: URLRequest) async throws(ShelfAPIError) {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw .network
+        }
+        guard let http = response as? HTTPURLResponse else { throw .network }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Self.error(from: data, status: http.statusCode)
+        }
+    }
+
     private static func error(from data: Data, status: Int) -> ShelfAPIError {
         if let envelope = try? JSONDecoder().decode(ShelfErrorEnvelope.self, from: data),
            let code = ShelfAPIError.Code(rawValue: envelope.error.code) {
             return ShelfAPIError(code: code, message: envelope.error.message)
+        }
+        // Some routes (e.g. PATCH ai-connections) answer 400/409 with a flat
+        // `{ "error": "message" }` instead of the usual envelope.
+        if let flat = try? JSONDecoder().decode(FlatShelfError.self, from: data) {
+            let code: ShelfAPIError.Code = status == 409 ? .conflict : .invalidRequest
+            return ShelfAPIError(code: code, message: flat.error)
         }
         let code: ShelfAPIError.Code = switch status {
         case 401: .unauthorized
@@ -170,4 +222,10 @@ public struct URLSessionOrionClient: OrionClient {
         }
         return ShelfAPIError(code: code, message: String(localized: "Orion couldn't save that right now. It will try again."))
     }
+}
+
+/// The flat `{ "error": "message" }` body a few routes (e.g. PATCH
+/// ai-connections on a 400 or 409) return instead of `ShelfErrorEnvelope`.
+private struct FlatShelfError: Decodable {
+    let error: String
 }

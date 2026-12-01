@@ -29,6 +29,12 @@ public actor FakeOrionClient: OrionClient {
     public private(set) var resets: [TasteTile] = []
     public private(set) var composeRequests: [TasteComposeRequest] = []
 
+    public var aiConnectionsResult: Result<AIConnections, ShelfAPIError> = .success(
+        AIConnections(device: nil, preferred: nil, providers: [], devicesUrl: "/w/settings/devices")
+    )
+    public var setBuildPreferenceResult: Result<Void, ShelfAPIError> = .success(())
+    public private(set) var buildPreferencesSet: [(provider: String?, model: String?)] = []
+
     public init(
         uploadResults: [Result<ShelfUploadResponse, ShelfAPIError>] = [],
         connectResult: Result<ShelfConnectResponse, ShelfAPIError> = .success(
@@ -111,5 +117,14 @@ public actor FakeOrionClient: OrionClient {
     public func composeTaste(_ request: TasteComposeRequest, token: String) async throws(ShelfAPIError) -> TasteComposeResponse {
         composeRequests.append(request)
         return try composeResult.get()
+    }
+
+    public func aiConnections(token: String) async throws(ShelfAPIError) -> AIConnections {
+        try aiConnectionsResult.get()
+    }
+
+    public func setBuildPreference(provider: String?, model: String?, token: String) async throws(ShelfAPIError) {
+        buildPreferencesSet.append((provider, model))
+        try setBuildPreferenceResult.get()
     }
 }
