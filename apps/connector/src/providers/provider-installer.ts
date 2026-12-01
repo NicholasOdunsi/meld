@@ -295,6 +295,32 @@ export function managedProviderEnvironment(
   return environment;
 }
 
+/**
+ * The subset of `managedProviderEnvironment` that the T3 engine's own driver
+ * process must also see, via the provider instance's `environment` field.
+ * The pinned grok and opencode drivers do not read `config.homePath`; without
+ * these overrides a managed login and an engine build session resolve
+ * different home directories for the same provider.
+ */
+export function providerInstanceEnvironment(
+  paths: ConnectorPaths,
+  provider: ManagedCliProvider,
+): Record<string, string> | undefined {
+  if (provider === "grok") {
+    return { GROK_HOME: paths.providerHome("grok") };
+  }
+  if (provider === "opencode") {
+    const home = paths.providerHome("opencode");
+    return {
+      XDG_CONFIG_HOME: path.join(home, "config"),
+      XDG_DATA_HOME: path.join(home, "data"),
+      XDG_CACHE_HOME: path.join(home, "cache"),
+      XDG_STATE_HOME: path.join(home, "state"),
+    };
+  }
+  return undefined;
+}
+
 /** Bounds Claude's extended thinking so it does not spiral on complex replies. */
 const MANAGED_CLAUDE_MAX_THINKING_TOKENS = "8000";
 

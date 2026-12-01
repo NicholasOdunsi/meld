@@ -8,7 +8,10 @@ import { z } from "zod";
 import type { ManagedFileSystem } from "../config/connector-config";
 import type { ConnectorPaths } from "../config/paths";
 import type { CommandRunner } from "../launchd/command-runner";
-import { redactDiagnostic } from "../providers/provider-installer";
+import {
+  providerInstanceEnvironment,
+  redactDiagnostic,
+} from "../providers/provider-installer";
 import { RELEASES } from "../providers/release-manifest";
 import { engineLauncherEnvironment } from "./engine-installer";
 
@@ -77,8 +80,11 @@ export async function writeEngineProviderSettings(paths: ConnectorPaths, fileSys
     { provider: "grok", driver: "grok", binary: "grok", enabled: true },
     { provider: "opencode", driver: "opencode", binary: "opencode", enabled: true },
   ] as const) {
-    const instance = z.object({ config: z.record(z.string(), z.unknown()).optional() })
-      .passthrough().parse(providerInstances[driver] ?? {});
+    const instance = z.object({
+      config: z.record(z.string(), z.unknown()).optional(),
+      environment: z.record(z.string(), z.string()).optional(),
+    }).passthrough().parse(providerInstances[driver] ?? {});
+    const environment = providerInstanceEnvironment(paths, provider);
     providerInstances[driver] = {
       ...instance,
       driver,
@@ -88,6 +94,9 @@ export async function writeEngineProviderSettings(paths: ConnectorPaths, fileSys
         binaryPath: path.join(paths.providerCurrent(provider), "node_modules", ".bin", binary),
         homePath: paths.providerHome(provider),
       },
+      ...(environment
+        ? { environment: { ...instance.environment, ...environment } }
+        : {}),
     };
   }
   await fileSystem.makeDirectory(directory);

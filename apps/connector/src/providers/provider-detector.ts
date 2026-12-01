@@ -38,8 +38,13 @@ const STATUS_COMMAND: Record<ManagedCliProvider, readonly string[]> = {
   opencode: [],
 };
 
-/** What `grok models` prints when the person is not signed in. */
-const GROK_SIGNED_OUT = /grok login|not logged in|unauthenticated/i;
+/**
+ * What `grok models` prints when the person is signed in. Exit 0 is not
+ * sufficient on its own: the real CLI also exits 0 and prints
+ * "You are not authenticated." when signed out, so authentication requires
+ * this affirmative text rather than the absence of a login prompt.
+ */
+const GROK_SIGNED_IN = /you are logged in/i;
 
 const ClaudeStatusSchema = z.object({ loggedIn: z.boolean() });
 
@@ -218,10 +223,9 @@ export class ProviderDetector {
       return "authenticated";
     }
     if (provider === "grok") {
-      // Mirrors the engine: a clean exit that does not ask for `grok login`.
-      return GROK_SIGNED_OUT.test(`${stdout}\n${stderr}`)
-        ? "signed_out"
-        : "authenticated";
+      return GROK_SIGNED_IN.test(`${stdout}\n${stderr}`)
+        ? "authenticated"
+        : "signed_out";
     }
 
     // Claude exits 0 either way and prints its verdict as JSON, so the verdict

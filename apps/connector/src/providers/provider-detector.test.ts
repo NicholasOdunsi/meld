@@ -423,7 +423,9 @@ describe("provider detector: Grok and OpenCode", () => {
           if (options.models instanceof Error) {
             throw options.models;
           }
-          return options.models ?? result({ stdout: "grok-build\n" });
+          return (
+            options.models ?? result({ stdout: "You are logged in as test@example.com\ngrok-build\n" })
+          );
         },
       },
     });
@@ -464,6 +466,22 @@ describe("provider detector: Grok and OpenCode", () => {
         "signed_out",
       );
     }
+  });
+
+  it("treats a clean exit without the affirmative login text as signed out", async () => {
+    // The real CLI exits 0 and prints this even when not authenticated, so
+    // exit code alone must never be read as "authenticated".
+    const notAuthenticated = extraHarness({
+      models: result({ stdout: "You are not authenticated.\n" }),
+    });
+    expect(
+      (await notAuthenticated.detector.detect("grok")).authentication,
+    ).toBe("signed_out");
+
+    const bareSuccess = extraHarness({ models: result({ stdout: "grok-build\n" }) });
+    expect((await bareSuccess.detector.detect("grok")).authentication).toBe(
+      "signed_out",
+    );
   });
 
   it("reports an outdated Grok or OpenCode as update_required", async () => {

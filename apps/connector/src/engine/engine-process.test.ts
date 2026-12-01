@@ -192,6 +192,7 @@ describe("writeEngineProviderSettings", () => {
             binaryPath: path.join(paths.providerCurrent("grok"), "node_modules", ".bin", "grok"),
             homePath: paths.providerHome("grok"),
           },
+          environment: { GROK_HOME: paths.providerHome("grok") },
         },
         opencode: {
           driver: "opencode",
@@ -199,6 +200,12 @@ describe("writeEngineProviderSettings", () => {
           config: {
             binaryPath: path.join(paths.providerCurrent("opencode"), "node_modules", ".bin", "opencode"),
             homePath: paths.providerHome("opencode"),
+          },
+          environment: {
+            XDG_CONFIG_HOME: path.join(paths.providerHome("opencode"), "config"),
+            XDG_DATA_HOME: path.join(paths.providerHome("opencode"), "data"),
+            XDG_CACHE_HOME: path.join(paths.providerHome("opencode"), "cache"),
+            XDG_STATE_HOME: path.join(paths.providerHome("opencode"), "state"),
           },
         },
       },
