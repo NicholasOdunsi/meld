@@ -236,7 +236,7 @@ public struct AIConnections: Codable, Sendable, Equatable { public let device: D
 func aiConnections(token: String) async throws(ShelfAPIError) -> AIConnections
 func setBuildPreference(provider: String?, model: String?, token: String) async throws(ShelfAPIError)
 // ConnectorKeyHelper
-struct ConnectorKeyHelper { 
+struct ConnectorKeyHelper {
   static func command(root: URL) -> (executable: URL, arguments: [String]) // node = root/runtime/current/bin/node, script = root/connector/current/cli.mjs (verify the real cli entry name in ~/Library/Application Support/Meld/connector/current and in apps/connector/package.json build output)
   func save(_ key: String) async throws // runs `<node> <cli> key set openrouter`, writes key to stdin, never in arguments
   func clear() async throws
@@ -259,7 +259,7 @@ struct ConnectorKeyHelper {
 
 ### Task 8: End-to-end verification
 
-- [ ] Run all suites: `pnpm --filter @meld/contracts exec vitest run`, `pnpm --filter @meld/connector exec vitest run`, `pnpm --filter web exec vitest run`, the three `tsc --noEmit` checks, `pnpm lint` (repo root), `cd apps/mac && swift test`.
-- [ ] Re-run the Task 2 pgTAP recipe for the new test file.
-- [ ] Build the connector bundle (`cd apps/connector && pnpm build`) and confirm `dist/agent.mjs` contains `provider-key.openrouter` and `@xai-official/grok`. Do **not** install it over the owner's running connector.
-- [ ] Write a short manual test checklist for the owner to `.context/grok-opencode-manual-test.md` (connect Grok, add OpenRouter key, set "Builds use", run one build with each).
+- [x] Run all suites: `pnpm --filter @meld/contracts exec vitest run`, `pnpm --filter @meld/connector exec vitest run`, `pnpm --filter web exec vitest run`, the three `tsc --noEmit` checks, `pnpm lint` (repo root), `cd apps/mac && swift test`.
+- [x] Re-run the Task 2 pgTAP recipe for the new test file.
+- [x] Build the connector bundle (`cd apps/connector && pnpm build`) and confirm `dist/agent.mjs` contains `provider-key.openrouter` and `@xai-official/grok`. Do **not** install it over the owner's running connector.
+- [x] Write a short manual test checklist for the owner to `.context/grok-opencode-manual-test.md` (connect Grok, add OpenRouter key, set "Builds use", run one build with each).
