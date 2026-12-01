@@ -5,11 +5,11 @@ import { OPENROUTER_KEY_ACCOUNT, ProviderKeyStore } from "./provider-key-store";
 const KEY = "sk-or-v1-abcdefghijklmnop";
 
 function fake(result: CommandResult | Error = { stdout: "", code: 0 }) {
-  const run = vi.fn(async (_command: string, _args: string[]) => {
+  const run = vi.fn<CommandRunner["run"]>(async () => {
     if (result instanceof Error) throw result;
     return result;
   });
-  return { run, runner: { run } as CommandRunner };
+  return { run, runner: { run } };
 }
 
 describe("ProviderKeyStore", () => {
@@ -17,9 +17,9 @@ describe("ProviderKeyStore", () => {
     const { run, runner } = fake();
     await new ProviderKeyStore(runner).save(KEY);
     expect(OPENROUTER_KEY_ACCOUNT).toBe("provider-key.openrouter");
-    expect(run).toHaveBeenCalledExactlyOnceWith("/usr/bin/security", [
-      "add-generic-password", "-U", "-s", "com.meld.agent", "-a", "provider-key.openrouter", "-w", KEY,
-    ]);
+    expect(run).toHaveBeenCalledExactlyOnceWith("/usr/bin/security", ["-i"], {
+      stdin: `add-generic-password -U -s com.meld.agent -a provider-key.openrouter -w ${KEY}\n`,
+    });
   });
 
   it("rejects a malformed key without calling the runner", async () => {
@@ -30,6 +30,7 @@ describe("ProviderKeyStore", () => {
 
   it("reads the trimmed key, or undefined when none is stored", async () => {
     expect(await new ProviderKeyStore(fake({ stdout: `${KEY}\n`, code: 0 }).runner).read()).toBe(KEY);
+    expect(await new ProviderKeyStore(fake({ stdout: "\n", code: 0 }).runner).read()).toBeUndefined();
     const missing = fake({ stdout: "", code: 44 });
     expect(await new ProviderKeyStore(missing.runner).read()).toBeUndefined();
     expect(missing.run).toHaveBeenCalledWith("/usr/bin/security", [

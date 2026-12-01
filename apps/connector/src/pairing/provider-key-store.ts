@@ -17,22 +17,27 @@ export class ProviderKeyStore {
   async read(): Promise<string | undefined> {
     const result = await this.run("read", ["find-generic-password", "-s", SERVICE, "-a", OPENROUTER_KEY_ACCOUNT, "-w"]);
     if (result.code === ITEM_NOT_FOUND) return undefined;
-    return result.stdout.trim();
+    return result.stdout.trim() || undefined;
   }
 
   async save(key: string): Promise<void> {
     if (!OPENROUTER_KEY_PATTERN.test(key)) throw new Error("That doesn't look like an OpenRouter key.");
-    await this.run("save", ["add-generic-password", "-U", "-s", SERVICE, "-a", OPENROUTER_KEY_ACCOUNT, "-w", key], [0]);
+    // The interactive security tool accepts one command on stdin and returns
+    // its status at EOF. The validated key alphabet contains no metacharacters.
+    const command = `add-generic-password -U -s ${SERVICE} -a ${OPENROUTER_KEY_ACCOUNT} -w ${key}\n`;
+    await this.run("save", ["-i"], [0], command);
   }
 
   async clear(): Promise<void> {
     await this.run("clear", ["delete-generic-password", "-s", SERVICE, "-a", OPENROUTER_KEY_ACCOUNT]);
   }
 
-  private async run(operation: string, args: string[], accepted: number[] = [0, ITEM_NOT_FOUND]): Promise<CommandResult> {
+  private async run(operation: string, args: string[], accepted: number[] = [0, ITEM_NOT_FOUND], stdin?: string): Promise<CommandResult> {
     let result: CommandResult;
     try {
-      result = await this.runner.run(SECURITY, args);
+      result = stdin === undefined
+        ? await this.runner.run(SECURITY, args)
+        : await this.runner.run(SECURITY, args, { stdin });
     } catch {
       throw new Error(`Keychain ${operation} failed.`);
     }

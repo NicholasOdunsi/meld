@@ -6,7 +6,7 @@ import {
   type ProviderStatus,
 } from "@meld/contracts";
 
-function readyProviders(providers: ProviderStatus[]): BuildProvider[] {
+export function readyBuildProviders(providers: ProviderStatus[]): BuildProvider[] {
   const ready = new Set<BuildProvider>();
   for (const status of providers) {
     if (
@@ -29,7 +29,7 @@ export function pickBuildProvider(
   requested: BuildProvider | null | undefined,
   preferred: BuildProvider | null,
 ): BuildProvider {
-  const ready = readyProviders(providers);
+  const ready = readyBuildProviders(providers);
   if (requested) {
     if (ready.includes(requested)) return requested;
     throw new Error(

@@ -5,10 +5,10 @@ import {
   type BuildProvider,
 } from "@meld/contracts";
 import { z } from "zod";
-import { resolveAgentReadiness } from "@/features/ai/agent-readiness";
+import { readDefaultPreference } from "@/features/ai/agent-readiness";
 import { listDevices } from "@/features/ai/device-service";
 import { createClient } from "@/lib/supabase/server";
-import { pickBuildProvider } from "./build-provider";
+import { pickBuildProvider, readyBuildProviders } from "./build-provider";
 
 const Target = z.object({ roomId: z.uuid(), provider: BuildProviderSchema.nullish(), model: z.string().trim().min(1).max(100).nullish() });
 const CodeLinkInput = z.preprocess((value) => {
@@ -77,13 +77,26 @@ export async function readRoomBuilds(room: unknown) {
 export async function enqueueCodeLink(value: unknown) {
   const input = Target.extend({ deviceId: z.uuid().optional(), target: CodeLinkInput }).parse(value);
   const supabase = await createClient(new Headers());
-  const readiness = await resolveAgentReadiness(supabase);
-  const deviceId = input.deviceId ?? (readiness.ready ? readiness.defaultDeviceId : null);
-  if (!deviceId) throw new Error("Connect a Mac with Claude or Codex before linking code.");
-  const { provider } = await managedProvider(supabase, deviceId, input.provider);
+  const [devices, preference] = await Promise.all([
+    listDevices(supabase),
+    input.deviceId ? null : readDefaultPreference(supabase),
+  ]);
+  const activeDevices = devices.filter((device) => device.status === "active");
+  const compatibleDevices = activeDevices.filter(({ providers }) =>
+    readyBuildProviders(providers).some((provider) => !input.provider || input.provider === provider),
+  );
+  const device = input.deviceId
+    ? activeDevices.find(({ id }) => id === input.deviceId)
+    : compatibleDevices.find(({ id }) => id === preference?.defaultDeviceId)
+      ?? compatibleDevices.sort((a, b) =>
+        (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "")
+          || b.createdAt.localeCompare(a.createdAt),
+      )[0];
+  if (!device) throw new Error("Connect a coding AI on the Mac in Settings → AI connections before linking code.");
+  const provider = pickBuildProvider(device.providers, input.provider, device.preferredBuildProvider ?? null);
   const result = await supabase.rpc("queue_build_task", {
     target_room_id: input.roomId, target_kind: "code_link", target_provider: provider,
-    target_device_id: deviceId, target_link: input.target,
+    target_device_id: device.id, target_link: input.target,
   });
   if (result.error) throw new Error("Could not queue the code link. Check the repository and the paired Mac.");
   return z.uuid().parse(result.data);

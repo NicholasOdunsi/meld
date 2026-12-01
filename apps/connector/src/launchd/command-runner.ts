@@ -19,6 +19,7 @@ export interface CommandOptions {
   cwd?: string;
   signal?: AbortSignal;
   env?: Readonly<Record<string, string>>;
+  stdin?: string;
 }
 
 export interface CommandRunner {
@@ -32,7 +33,7 @@ export interface CommandRunner {
 export const nodeCommandRunner: CommandRunner = {
   run(command, args, options) {
     return new Promise((resolve, reject) => {
-      execFile(
+      const child = execFile(
         command,
         args,
         {
@@ -57,6 +58,10 @@ export const nodeCommandRunner: CommandRunner = {
           reject(error);
         },
       );
+      if (options?.stdin !== undefined && child.stdin) {
+        child.stdin.on("error", reject);
+        child.stdin.end(options.stdin);
+      }
     });
   },
 };

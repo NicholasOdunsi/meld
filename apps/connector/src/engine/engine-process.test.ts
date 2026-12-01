@@ -4,7 +4,7 @@ import type { ManagedFileSystem } from "../config/connector-config";
 import type { CommandOptions } from "../launchd/command-runner";
 import { RELEASES } from "../providers/release-manifest";
 import { connectorPaths } from "../config/paths";
-import { engineEnvironment, EngineProcess, ENGINE_RESTART_DELAYS_MS, writeEngineProviderSettings } from "./engine-process";
+import { engineEnvironment, EngineProcess, ENGINE_RESTART_DELAYS_MS, writeEngineProviderSettings, type EngineSpawner } from "./engine-process";
 
 const paths = connectorPaths("/Users/test");
 
@@ -29,7 +29,7 @@ function harness(options: { healthyAfter?: number; sessionOutput?: string; versi
   const kills: string[] = [];
   let resolveExit: (code: number | null) => void = () => {};
   const spawner = {
-    spawn: vi.fn((_executable: string, _args: string[], _env: Record<string, string>) => ({
+    spawn: vi.fn<EngineSpawner["spawn"]>(() => ({
       pid: 4242,
       exited: new Promise<number | null>((resolve) => { resolveExit = resolve; }),
       kill: (signal: NodeJS.Signals) => { kills.push(signal); resolveExit(0); },

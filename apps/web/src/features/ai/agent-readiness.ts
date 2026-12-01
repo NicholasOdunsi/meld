@@ -181,7 +181,7 @@ type DefaultPreference = {
 // AI preferences"). ai_user_preferences forbids "half a default" at the DB
 // level, so device and provider are both present or both absent; a partial row
 // therefore reads as no default.
-async function readDefaultPreference(
+export async function readDefaultPreference(
   supabase: SupabaseClient,
 ): Promise<DefaultPreference | null> {
   const { data, error } = await supabase
