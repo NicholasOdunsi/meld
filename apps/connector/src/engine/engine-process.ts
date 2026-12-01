@@ -82,9 +82,17 @@ export async function writeEngineProviderSettings(paths: ConnectorPaths, fileSys
   ] as const) {
     const instance = z.object({
       config: z.record(z.string(), z.unknown()).optional(),
-      environment: z.record(z.string(), z.string()).optional(),
+      environment: z.array(z.object({ name: z.string() }).passthrough()).optional(),
     }).passthrough().parse(providerInstances[driver] ?? {});
-    const environment = providerInstanceEnvironment(paths, provider);
+    const overrides = providerInstanceEnvironment(paths, provider);
+    const environment = overrides
+      ? [
+          ...(instance.environment ?? []).filter(
+            (entry) => !overrides.some((override) => override.name === entry.name),
+          ),
+          ...overrides,
+        ]
+      : instance.environment;
     providerInstances[driver] = {
       ...instance,
       driver,
@@ -94,9 +102,7 @@ export async function writeEngineProviderSettings(paths: ConnectorPaths, fileSys
         binaryPath: path.join(paths.providerCurrent(provider), "node_modules", ".bin", binary),
         homePath: paths.providerHome(provider),
       },
-      ...(environment
-        ? { environment: { ...instance.environment, ...environment } }
-        : {}),
+      ...(environment ? { environment } : {}),
     };
   }
   await fileSystem.makeDirectory(directory);

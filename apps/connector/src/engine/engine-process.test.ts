@@ -192,7 +192,9 @@ describe("writeEngineProviderSettings", () => {
             binaryPath: path.join(paths.providerCurrent("grok"), "node_modules", ".bin", "grok"),
             homePath: paths.providerHome("grok"),
           },
-          environment: { GROK_HOME: paths.providerHome("grok") },
+          environment: [
+            { name: "GROK_HOME", value: paths.providerHome("grok"), sensitive: false },
+          ],
         },
         opencode: {
           driver: "opencode",
@@ -201,15 +203,34 @@ describe("writeEngineProviderSettings", () => {
             binaryPath: path.join(paths.providerCurrent("opencode"), "node_modules", ".bin", "opencode"),
             homePath: paths.providerHome("opencode"),
           },
-          environment: {
-            XDG_CONFIG_HOME: path.join(paths.providerHome("opencode"), "config"),
-            XDG_DATA_HOME: path.join(paths.providerHome("opencode"), "data"),
-            XDG_CACHE_HOME: path.join(paths.providerHome("opencode"), "cache"),
-            XDG_STATE_HOME: path.join(paths.providerHome("opencode"), "state"),
-          },
+          environment: [
+            { name: "XDG_CONFIG_HOME", value: path.join(paths.providerHome("opencode"), "config"), sensitive: false },
+            { name: "XDG_DATA_HOME", value: path.join(paths.providerHome("opencode"), "data"), sensitive: false },
+            { name: "XDG_CACHE_HOME", value: path.join(paths.providerHome("opencode"), "cache"), sensitive: false },
+            { name: "XDG_STATE_HOME", value: path.join(paths.providerHome("opencode"), "state"), sensitive: false },
+          ],
         },
       },
     });
     expect(data).not.toContain("OPENROUTER_API_KEY");
+  });
+
+  it("preserves unmatched environment entries, including secret metadata, and replaces only the managed names", async () => {
+    const unrelatedSecret = { name: "SOME_API_KEY", value: "", sensitive: true, secret: { ref: "vault:some-api-key" } };
+    const stalePath = { name: "GROK_HOME", value: "/stale/path", sensitive: false };
+    const files = fakeSettings({
+      providerInstances: {
+        grok: { config: {}, environment: [unrelatedSecret, stalePath] },
+      },
+    });
+
+    await writeEngineProviderSettings(paths, files);
+    const [, data] = files.writePrivateText.mock.calls[0]!;
+    const written = JSON.parse(data);
+
+    expect(written.providerInstances.grok.environment).toEqual([
+      unrelatedSecret,
+      { name: "GROK_HOME", value: paths.providerHome("grok"), sensitive: false },
+    ]);
   });
 });

@@ -13,6 +13,7 @@ import {
   ProviderInstaller,
   isManagedCliProvider,
   managedProviderEnvironment,
+  providerInstanceEnvironment,
   redactDiagnostic,
   type ManagedCliProvider,
 } from "./provider-installer";
@@ -431,6 +432,23 @@ describe("provider installer", () => {
     expect(opencode.XDG_CACHE_HOME).toBe(path.join(home, "cache"));
     expect(opencode.XDG_STATE_HOME).toBe(path.join(home, "state"));
     expect(opencode.OPENROUTER_API_KEY).toBeUndefined();
+  });
+
+  it("builds the T3 engine provider-instance environment array for Grok and OpenCode", () => {
+    expect(providerInstanceEnvironment(PATHS, "grok")).toEqual([
+      { name: "GROK_HOME", value: PATHS.providerHome("grok"), sensitive: false },
+    ]);
+
+    const home = PATHS.providerHome("opencode");
+    expect(providerInstanceEnvironment(PATHS, "opencode")).toEqual([
+      { name: "XDG_CONFIG_HOME", value: path.join(home, "config"), sensitive: false },
+      { name: "XDG_DATA_HOME", value: path.join(home, "data"), sensitive: false },
+      { name: "XDG_CACHE_HOME", value: path.join(home, "cache"), sensitive: false },
+      { name: "XDG_STATE_HOME", value: path.join(home, "state"), sensitive: false },
+    ]);
+
+    expect(providerInstanceEnvironment(PATHS, "claude")).toBeUndefined();
+    expect(providerInstanceEnvironment(PATHS, "codex")).toBeUndefined();
   });
 
   it("installs and verifies Grok and OpenCode against their pinned locks", async () => {
