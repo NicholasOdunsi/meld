@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProviderStatus } from "@meld/contracts";
 import {
@@ -161,10 +162,11 @@ async function pair(
   dependencies: CliDependencies,
 ): Promise<void> {
   const code = pairingCode(argv);
+  const builtCliEntry = path.join(path.dirname(dependencies.builtAgentEntry), "cli.mjs");
   if (
     !(await dependencies.fileSystem.exists(
       dependencies.builtAgentEntry,
-    ))
+    )) || !(await dependencies.fileSystem.exists(builtCliEntry))
   ) {
     throw new Error(
       `The connector bundle is missing. Run \`${BUILD_COMMAND}\` before pairing.`,
@@ -187,6 +189,7 @@ async function pair(
   await dependencies.fileSystem.makeDirectory(
     dependencies.paths.bundleDir,
   );
+  await dependencies.fileSystem.copyFile(builtCliEntry, dependencies.paths.cliEntry);
   await dependencies.fileSystem.copyFile(
     dependencies.builtAgentEntry,
     dependencies.paths.agentEntry,

@@ -24,6 +24,28 @@ struct ConnectorKeyHelperTests {
         #expect(arguments == [root.appending(path: "connector/current/cli.mjs").path])
     }
 
+    @Test func commandUsesThePairingNodeUntilTheManagedRuntimeExists() throws {
+        let files = FileManager.default
+        let library = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: library) }
+        let root = library.appending(path: "Application Support/Meld")
+        let agents = library.appending(path: "LaunchAgents")
+        try files.createDirectory(at: agents, withIntermediateDirectories: true)
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: ["ProgramArguments": ["/bin/sh", root.appending(path: "connector/current/agent.mjs").path]],
+            format: .xml,
+            options: 0
+        )
+        try plist.write(to: agents.appending(path: "com.meld.agent.plist"))
+
+        #expect(ConnectorKeyHelper.command(root: root).executable.path == "/bin/sh")
+
+        let managedNode = root.appending(path: "runtime/current/bin/node")
+        try files.createDirectory(at: managedNode.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: managedNode, withDestinationURL: URL(fileURLWithPath: "/bin/sh"))
+        #expect(ConnectorKeyHelper.command(root: root).executable.path == managedNode.path)
+    }
+
     @Test func saveRunsKeySetWithTheKeyOnStdinAndNeverInArguments() async throws {
         let runner = RecordingRunner()
         let helper = ConnectorKeyHelper(root: root, runner: runner)

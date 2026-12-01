@@ -19,6 +19,7 @@ const connectorRoot = path.resolve(
   "..",
 );
 const artifact = path.join(connectorRoot, "dist", "agent.mjs");
+const cliArtifact = path.join(connectorRoot, "dist", "cli.mjs");
 const temporaryRoot = await mkdtemp(
   path.join(tmpdir(), "meld-connector-bundle-"),
 );
@@ -83,6 +84,8 @@ try {
     /api\.deepseek\.com/,
     "the DeepSeek adapter was not bundled into agent.mjs",
   );
+  assert.ok(source.includes("@xai-official/grok"));
+  assert.ok(source.includes("provider-key.openrouter"));
 
   const result = spawnSync(process.execPath, [invokedAgent], {
     cwd: temporaryRoot,
@@ -99,6 +102,24 @@ try {
   assert.notEqual(result.status, 0);
   assert.match(diagnostic, /Meld connector is not configured/);
   assert.doesNotMatch(diagnostic, /ERR_MODULE_NOT_FOUND/);
+
+  const installedCli = path.join(
+    temporaryHome, "Library", "Application Support", "Meld", "connector", "current", "cli.mjs",
+  );
+  await mkdir(path.dirname(installedCli), { recursive: true });
+  await copyFile(cliArtifact, installedCli);
+  const invokedCli = await realpath(installedCli);
+  const keyCommand = spawnSync(process.execPath, [invokedCli, "key", "set", "openrouter"], {
+    cwd: temporaryRoot,
+    env: { ...process.env, HOME: temporaryHome },
+    input: "\n",
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  // Blank stdin reaches key validation without writing to the real Keychain.
+  assert.equal(keyCommand.error, undefined);
+  assert.equal(keyCommand.status, 1);
+  assert.match(keyCommand.stderr, /That doesn't look like an OpenRouter key/);
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true });
 }

@@ -2,8 +2,7 @@ import Foundation
 
 /// Runs the installed connector's `key set|clear openrouter` command so
 /// Settings can store or remove the OpenRouter key the OpenCode engine
-/// uses, without the Mac app ever holding or sending the key itself —
-/// Keychain writes happen inside the connector process, over its stdin.
+/// uses. The app passes the key over stdin and the connector writes it to Keychain.
 struct ConnectorKeyHelper: Sendable {
     /// Everything that actually launches a process, behind a protocol so
     /// tests never touch the real installed connector.
@@ -27,18 +26,31 @@ struct ConnectorKeyHelper: Sendable {
         URL.applicationSupportDirectory.appending(path: "Meld", directoryHint: .isDirectory)
     }
 
-    /// `node = root/runtime/current/bin/node` (installed by Task... the
-    /// runtime installer), `cli = root/connector/current/cli.mjs` — the
-    /// path `apps/connector/src/cli.ts` builds to (`tsup.config.ts` emits
-    /// `dist/cli.mjs`, copied into place the same way `dist/agent.mjs`
-    /// is), matching `connectorPaths()` in
-    /// `apps/connector/src/config/paths.ts` (`bundleDir =
-    /// root/connector/current`, runtime node at
-    /// `runtimeCurrent/bin/node`).
+    /// Pairing installs the CLI beside the agent. Until a provider installs the
+    /// managed runtime, the LaunchAgent records the Node used during pairing.
     static func command(root: URL) -> (executable: URL, arguments: [String]) {
         let node = root.appending(path: "runtime/current/bin/node")
         let cli = root.appending(path: "connector/current/cli.mjs")
+        if !FileManager.default.isExecutableFile(atPath: node.path),
+           let pairingNode = launchAgentNode(root: root) {
+            return (pairingNode, [cli.path])
+        }
         return (node, [cli.path])
+    }
+
+    private struct LaunchAgent: Decodable {
+        let ProgramArguments: [String]
+    }
+
+    private static func launchAgentNode(root: URL) -> URL? {
+        let plist = root.deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "LaunchAgents/com.meld.agent.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let agent = try? PropertyListDecoder().decode(LaunchAgent.self, from: data),
+              let node = agent.ProgramArguments.first,
+              node.hasPrefix("/"),
+              FileManager.default.isExecutableFile(atPath: node) else { return nil }
+        return URL(fileURLWithPath: node)
     }
 
     /// Writes `key` to the connector's stdin; it never appears in the

@@ -30,6 +30,7 @@ import { runCli, type CliDependencies } from "./cli";
 
 const paths = connectorPaths("/Users/ada");
 const builtAgentEntry = "/workspace/apps/connector/dist/agent.mjs";
+const builtCliEntry = "/workspace/apps/connector/dist/cli.mjs";
 const gatewayUrl = "ws://127.0.0.1:8787/ws";
 const deviceId = "00000000-0000-4000-8000-000000000123";
 const token = "dt_top_secret";
@@ -70,6 +71,7 @@ function harness(options: {
 
   if (options.bundleExists ?? true) {
     files.set(builtAgentEntry, "bundled agent");
+    files.set(builtCliEntry, "bundled CLI");
   }
   if (options.configured ?? false) {
     files.set(
@@ -213,6 +215,16 @@ describe("connector CLI", () => {
     expect(context.pair).not.toHaveBeenCalled();
   });
 
+  it("fails before redeeming when only the agent was built", async () => {
+    const context = harness();
+    context.files.delete(builtCliEntry);
+
+    await expect(
+      runCli(["pair", "--join", "ABCD-EFGH"], context.dependencies),
+    ).rejects.toThrow(/pnpm --filter @meld\/connector build/);
+    expect(context.pair).not.toHaveBeenCalled();
+  });
+
   it("pairs, persists, copies, and installs in the load-bearing order", async () => {
     const context = harness();
 
@@ -227,9 +239,11 @@ describe("connector CLI", () => {
       "save credential",
       "write config",
       "copy bundle",
+      "copy bundle",
       "install LaunchAgent",
     ]);
     expect(context.files.get(paths.agentEntry)).toBe("bundled agent");
+    expect(context.files.get(paths.cliEntry)).toBe("bundled CLI");
     expect(JSON.parse(context.files.get(paths.configFile) ?? "")).toEqual({
       gatewayUrl,
       deviceId,
