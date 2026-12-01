@@ -55,6 +55,7 @@ public actor FakeOrionClient: OrionClient {
     public func setTileResult(_ r: Result<TasteVersion, ShelfAPIError>) { tileResult = r }
     public func setDecideResult(_ r: Result<TasteDecisionResult, ShelfAPIError>) { decideResult = r }
     public func setComposeResult(_ r: Result<TasteComposeResponse, ShelfAPIError>) { composeResult = r }
+    public func setAIConnectionsResult(_ r: Result<AIConnections, ShelfAPIError>) { aiConnectionsResult = r }
 
     public func connect(code: String, deviceName: String) async throws(ShelfAPIError) -> ShelfConnectResponse {
         connectCodes.append(code)

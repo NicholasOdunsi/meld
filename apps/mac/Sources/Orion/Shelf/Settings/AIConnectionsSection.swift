@@ -129,14 +129,23 @@ struct AIConnectionsSection: View {
                 ForEach(connections.providers, id: \.provider) { provider in
                     providerRow(provider, model: model)
                 }
-                Picker("Builds use", selection: $model.selectedBuildProvider) {
+                // A plain `$model.selectedBuildProvider` binding + `.onChange` would also
+                // fire when `load()` reassigns the property on its own post-save refresh,
+                // re-triggering a save and potentially reverting a different field (see
+                // `setOpenCodeModel` below). This binding's `set` only runs when the Picker
+                // itself reports a user-driven selection change, so `load()`'s plain
+                // property assignment can never cascade into another save.
+                Picker("Builds use", selection: Binding(
+                    get: { model.selectedBuildProvider },
+                    set: { provider in
+                        model.selectedBuildProvider = provider
+                        Task { await model.setBuildProvider(provider, using: appModel) }
+                    }
+                )) {
                     Text("Automatic").tag(String?.none)
                     ForEach(connections.providers, id: \.provider) { provider in
                         Text(provider.label).tag(Optional(provider.provider))
                     }
-                }
-                .onChange(of: model.selectedBuildProvider) { _, provider in
-                    Task { await model.setBuildProvider(provider, using: appModel) }
                 }
             } else {
                 Text("Connect your Mac first.").foregroundStyle(.secondary)
@@ -174,13 +183,18 @@ struct AIConnectionsSection: View {
                     Text(keyErrorMessage).foregroundStyle(.secondary)
                 }
                 if !provider.models.isEmpty {
-                    Picker("Model", selection: $model.selectedOpenCodeModel) {
+                    // Same reasoning as "Builds use" above: a Binding whose `set` only
+                    // fires on user interaction, not on `load()`'s own reassignment.
+                    Picker("Model", selection: Binding(
+                        get: { model.selectedOpenCodeModel },
+                        set: { modelID in
+                            model.selectedOpenCodeModel = modelID
+                            Task { await model.setOpenCodeModel(modelID, using: appModel) }
+                        }
+                    )) {
                         ForEach(provider.models, id: \.self) { modelID in
                             Text(modelID).tag(modelID)
                         }
-                    }
-                    .onChange(of: model.selectedOpenCodeModel) { _, modelID in
-                        Task { await model.setOpenCodeModel(modelID, using: appModel) }
                     }
                 }
             }
