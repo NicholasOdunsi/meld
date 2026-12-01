@@ -27,22 +27,7 @@ struct AIConnectionsModelTests {
         )
     }
 
-    /// Regression for the reviewed Critical bug: `load()`'s own post-save refresh
-    /// reassigns `selectedBuildProvider`/`selectedOpenCodeModel` unconditionally.
-    /// In the view, a plain `$model.x` binding + `.onChange(of: model.x)` can't
-    /// tell a user's pick apart from `load()`'s own write, so a reload that
-    /// happened to change `selectedOpenCodeModel` (e.g. because OpenCode is no
-    /// longer preferred, so it resets to OpenCode's `defaultModel`) used to fire
-    /// a second, spurious `setBuildPreference` call that silently overwrote the
-    /// selection the user had just made. The fix drives both Pickers from a
-    /// `Binding` whose `set` only runs on a user-driven selection change, so
-    /// `AIConnectionsSection` no longer has an `.onChange` to misfire at all.
-    ///
-    /// This test pins the model-layer half of that guarantee directly (no
-    /// SwiftUI involved): `setBuildProvider`'s own reload must never, by
-    /// itself, call `setBuildPreference` again, even when it does change
-    /// `selectedOpenCodeModel` underneath.
-    @Test func settingTheBuildProviderReloadsWithoutCascadingIntoASecondSave() async throws {
+    @Test func selectingGrokSavesWithoutAModelAndReloadsThePreference() async {
         let client = FakeOrionClient()
         let dependencies = TestDependencies(client: client)
         let appModel = dependencies.makeModel()
@@ -58,10 +43,7 @@ struct AIConnectionsModelTests {
         #expect(model.selectedBuildProvider == "opencode")
         #expect(model.selectedOpenCodeModel == "custom-model")
 
-        // User picks Grok in "Builds use". The PATCH succeeds, and the server's
-        // post-save state now prefers grok - so `load()`'s refresh resets
-        // `selectedOpenCodeModel` to OpenCode's defaultModel, reproducing
-        // exactly the condition that used to trigger a second, spurious save.
+        // The server now prefers Grok, so the refresh restores OpenCode's default.
         await client.setAIConnectionsResult(.success(connections(
             preferredProvider: "grok", preferredModel: nil,
             openCodeDefaultModel: "default-model", openCodeModels: ["custom-model", "default-model"]
@@ -69,18 +51,14 @@ struct AIConnectionsModelTests {
         await model.setBuildProvider("grok", using: appModel)
 
         #expect(model.selectedBuildProvider == "grok")
-        #expect(model.selectedOpenCodeModel == "default-model") // load() did change it...
+        #expect(model.selectedOpenCodeModel == "default-model")
         let saved = await client.buildPreferencesSet
-        #expect(saved.count == 1) // ...but that change didn't cascade into another save.
+        #expect(saved.count == 1)
         #expect(saved.first?.provider == "grok")
         #expect(saved.first?.model == nil)
     }
 
-    /// Same shape, the other direction: picking an OpenCode model must not,
-    /// via its own reload, cascade into a spurious re-save of the build
-    /// provider (which happens to already equal "opencode" here, but the
-    /// reload's plain assignment must still not be mistaken for a user pick).
-    @Test func settingTheOpenCodeModelReloadsWithoutCascadingIntoASecondSave() async throws {
+    @Test func selectingAnOpenCodeModelSavesAndReloadsThePreference() async {
         let client = FakeOrionClient()
         let dependencies = TestDependencies(client: client)
         let appModel = dependencies.makeModel()
@@ -104,5 +82,25 @@ struct AIConnectionsModelTests {
         #expect(saved.count == 1)
         #expect(saved.first?.provider == "opencode")
         #expect(saved.first?.model == "custom-model")
+    }
+
+    @Test func selectingOpenCodeSendsTheDisplayedModel() async {
+        let client = FakeOrionClient()
+        let appModel = TestDependencies(client: client).makeModel()
+        let model = AIConnectionsModel()
+
+        await client.setAIConnectionsResult(.success(connections(
+            preferredProvider: "grok", preferredModel: nil,
+            openCodeDefaultModel: "default-model", openCodeModels: ["custom-model", "default-model"]
+        )))
+        await model.load(using: appModel)
+        #expect(model.selectedOpenCodeModel == "default-model")
+
+        await model.setBuildProvider("opencode", using: appModel)
+
+        let saved = await client.buildPreferencesSet
+        #expect(saved.count == 1)
+        #expect(saved.first?.provider == "opencode")
+        #expect(saved.first?.model == "default-model")
     }
 }

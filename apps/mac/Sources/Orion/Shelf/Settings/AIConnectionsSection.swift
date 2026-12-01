@@ -91,8 +91,9 @@ final class AIConnectionsModel {
 
     func setBuildProvider(_ provider: String?, using appModel: AppModel) async {
         guard let token = appModel.libraryToken() else { return }
+        let modelID = provider == "opencode" && !selectedOpenCodeModel.isEmpty ? selectedOpenCodeModel : nil
         do {
-            try await appModel.libraryClient().setBuildPreference(provider: provider, model: nil, token: token)
+            try await appModel.libraryClient().setBuildPreference(provider: provider, model: modelID, token: token)
             await load(using: appModel)
         } catch {
             loadErrorMessage = error.message
