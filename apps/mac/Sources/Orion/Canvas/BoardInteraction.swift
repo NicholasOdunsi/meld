@@ -11,6 +11,9 @@ final class BoardInteraction {
         case moving(last: CGPoint)
         case resizing(id: String, handle: BoardHandle, original: CGRect)
         case marquee(start: CGPoint, additive: Set<String>)
+        case creating(id: String, start: CGPoint, tool: BoardTool)
+        case drawing(id: String, points: [CGPoint])
+        case erasing(erased: Set<String>)
     }
 
     let store: BoardStore
@@ -85,13 +88,25 @@ final class BoardInteraction {
     }
 
     func toolDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clickCount: Int) {
-        if store.tool == .select { selectDown(at: point, modifiers: modifiers, clickCount: clickCount) }
+        switch store.tool {
+        case .select: selectDown(at: point, modifiers: modifiers, clickCount: clickCount)
+        case .hand, .image: break
+        default: createDown(at: point, modifiers: modifiers)
+        }
     }
     func toolDragged(to point: CGPoint, modifiers: NSEvent.ModifierFlags) {
-        if store.tool == .select { selectDragged(to: point, modifiers: modifiers) }
+        switch store.tool {
+        case .select: selectDragged(to: point, modifiers: modifiers)
+        case .hand, .image: break
+        default: createDragged(to: point, modifiers: modifiers)
+        }
     }
     func toolUp(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
-        if store.tool == .select { selectUp(at: point, modifiers: modifiers) }
+        switch store.tool {
+        case .select: selectUp(at: point, modifiers: modifiers)
+        case .hand, .image: break
+        default: createUp(at: point, modifiers: modifiers)
+        }
     }
     func toolKeyDown(_ event: NSEvent) -> Bool { handleKey(event) }
 }

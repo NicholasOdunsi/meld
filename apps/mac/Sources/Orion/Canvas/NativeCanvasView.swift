@@ -26,6 +26,7 @@ struct NativeCanvasView: View {
             }
             .accessibilityLabel("Canvas")
             BoardEventCatcher(interaction: interaction)
+            BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
