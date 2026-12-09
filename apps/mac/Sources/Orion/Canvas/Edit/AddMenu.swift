@@ -2,15 +2,21 @@ import AppKit
 import OrionDesignSystem
 import SwiftUI
 
-/// The two tabs this task adds. Later tasks add Styles, Brand, Pages and History.
-enum PreviewEditTab: Hashable {
+/// Edit, Layers, Styles, Brand and Pages. History is a later task.
+enum PreviewEditTab: Hashable, CaseIterable {
     case edit
     case layers
+    case styles
+    case brand
+    case pages
 
     var title: String {
         switch self {
         case .edit: "Edit"
         case .layers: "Layers"
+        case .styles: "Styles"
+        case .brand: "Brand"
+        case .pages: "Pages"
         }
     }
 
@@ -18,11 +24,14 @@ enum PreviewEditTab: Hashable {
         switch self {
         case .edit: .pencil
         case .layers: .shapes
+        case .styles: .paintBrush
+        case .brand: .palette
+        case .pages: .globe
         }
     }
 }
 
-/// Edit and Layers, plus Add and Remove. Each tab is an icon with its name as the tooltip.
+/// The panel's tabs, plus Add and Remove. Each tab is an icon with its name as the tooltip.
 struct PreviewEditTabBar: View {
     let tab: PreviewEditTab
     let structureEnabled: Bool
@@ -31,20 +40,26 @@ struct PreviewEditTabBar: View {
     let remove: () -> Void
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xxs) {
-            PreviewEditTabButton(item: .edit, selected: tab == .edit) { choose(.edit) }
-            PreviewEditTabButton(item: .layers, selected: tab == .layers) { choose(.layers) }
-            Spacer(minLength: OrionSpacing.xxs)
-            AddMenu(enabled: structureEnabled, insert: insert)
-            Button(action: remove) {
-                PixelIconView(.trash)
-                    .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
-                    .contentShape(.rect)
+        VStack(spacing: OrionSpacing.xxs) {
+            HStack(spacing: OrionSpacing.xxs) {
+                ForEach(PreviewEditTab.allCases, id: \.self) { item in
+                    PreviewEditTabButton(item: item, selected: tab == item) { choose(item) }
+                        .frame(maxWidth: .infinity)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!structureEnabled)
-            .help("Remove")
-            .accessibilityLabel("Remove")
+            HStack(spacing: OrionSpacing.xxs) {
+                Spacer(minLength: 0)
+                AddMenu(enabled: structureEnabled, insert: insert)
+                Button(action: remove) {
+                    PixelIconView(.trash)
+                        .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(!structureEnabled)
+                .help("Remove")
+                .accessibilityLabel("Remove")
+            }
         }
     }
 }
@@ -57,14 +72,16 @@ private struct PreviewEditTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: OrionSpacing.xxs) {
+            VStack(spacing: 0) {
                 PixelIconView(item.icon)
                 Text(item.title)
-                    .font(OrionFont.ui(size: 12, weight: .semibold))
+                    .font(OrionFont.ui(size: 10, weight: .semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-            .padding(.horizontal, OrionSpacing.xxs)
-            .frame(height: OrionSpacing.xl)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, OrionSpacing.xxs)
+            .padding(.horizontal, 1)
             .foregroundStyle((selected ? OrionColorRole.accent : OrionColorRole.textSecondary).resolve(in: scheme))
             .background(selected ? OrionColorRole.surfaceStrong.resolve(in: scheme) : Color.clear,
                         in: .rect(cornerRadius: OrionRadius.small))

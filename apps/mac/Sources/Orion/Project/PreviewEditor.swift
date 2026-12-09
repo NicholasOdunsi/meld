@@ -46,6 +46,11 @@ enum PreviewRequest: Equatable {
     case remove
     case move(target: PreviewSource, position: String)
     case insert(snippet: String, position: String)
+    case classes
+    case setClasses([String])
+    case tokens
+    case setToken(name: String, value: String)
+    case pages
 
     init?(json: [String: Any]) {
         switch json["kind"] as? String {
@@ -125,6 +130,14 @@ final class PreviewEditor {
     private(set) var pageEvent = 0
     /// Bumps after a helper write, so Layers refreshes without waiting on the page.
     private(set) var writeEvent = 0
+    /// The selected element's literal classes, or a reason such as `not-literal` or `no-tailwind`.
+    private(set) var classNames: [String] = []
+    private(set) var classReason: String?
+    /// Brand tokens from the project's CSS. `brandReason` is `no-tokens` when none were found.
+    private(set) var brandTokens: [BrandToken] = []
+    private(set) var brandReason: String?
+    /// Routes the Pages tab can open.
+    private(set) var pageList: [ListedPage] = []
     var hasSource: Bool { source != nil }
     var needsBoardExchange: Bool { starID != nil || lastPushed != .some(nil) }
 
@@ -276,6 +289,28 @@ final class PreviewEditor {
             guard let src = source else { return }
             await enqueue { [weak self] in
                 await self?.performStructure(.insert(snippet, position), starID: starID, source: src, generation: generation)
+            }.value
+        case .classes:
+            let src = source
+            await enqueue { [weak self] in
+                await self?.performClasses(starID: starID, source: src, generation: generation)
+            }.value
+        case .setClasses(let names):
+            guard let src = source else { return }
+            await enqueue { [weak self] in
+                await self?.performSetClasses(names, starID: starID, source: src, generation: generation)
+            }.value
+        case .tokens:
+            await enqueue { [weak self] in
+                await self?.performTokens(starID: starID, generation: generation)
+            }.value
+        case .setToken(let name, let value):
+            await enqueue { [weak self] in
+                await self?.performSetToken(name: name, value: value, starID: starID, generation: generation)
+            }.value
+        case .pages:
+            await enqueue { [weak self] in
+                await self?.performPages(starID: starID, generation: generation)
             }.value
         }
     }
@@ -515,6 +550,142 @@ final class PreviewEditor {
         case "other-file": "It lives in another file, so it can't move there yet."
         default: reasonText(reply)
         }
+    }
+
+    private func performClasses(starID: String, source: PreviewSource?, generation: Int) async {
+        guard isCurrent(starID, generation), let root = root(starID) else { return }
+        let tailwind = usesTailwind(root)
+        let reply: [String: Any]?
+        if let source {
+            reply = await call(["op": "classes", "root": root.path, "src": srcJSON(source)])
+        } else {
+            reply = nil
+        }
+        guard isCurrent(starID, generation) else { return }
+        if !tailwind || reply?["reason"] as? String == "no-tailwind" {
+            classNames = []
+            classReason = "no-tailwind"
+            return
+        }
+        if let reply, isOK(reply), let names = stringList(reply["classes"]) {
+            classNames = names
+            classReason = nil
+            return
+        }
+        classNames = []
+        classReason = reply?["reason"] as? String
+    }
+
+    private func performSetClasses(_ names: [String], starID: String, source: PreviewSource, generation: Int) async {
+        guard isCurrent(starID, generation) else { return }
+        if lockReason(starID) != nil {
+            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+            return
+        }
+        guard let root = root(starID) else { return }
+        publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
+        let reply = await call(["op": "setClasses", "root": root.path, "src": srcJSON(source), "classes": names])
+        if reply?["reason"] as? String == "not-literal" {
+            guard isCurrent(starID, generation) else { return }
+            classNames = []
+            classReason = "not-literal"
+            publish(fields: selection?.fields, reason: nil, starID: starID)
+            return
+        }
+        let wrote = await commitEdit(reply, starID: starID, generation: generation, reselect: true)
+        guard wrote, isCurrent(starID, generation), classReason != "no-tailwind" else { return }
+        classNames = names
+        classReason = nil
+    }
+
+    private func performTokens(starID: String, generation: Int) async {
+        guard isCurrent(starID, generation), let root = root(starID) else { return }
+        let reply = await call(["op": "tokens", "root": root.path])
+        guard isCurrent(starID, generation) else { return }
+        guard let reply, isOK(reply) else {
+            brandTokens = []
+            brandReason = reply?["reason"] as? String ?? "no-tokens"
+            return
+        }
+        brandTokens = objectList(reply["tokens"]).compactMap { item in
+            guard let name = item["name"] as? String, let value = item["value"] as? String,
+                  let kind = item["kind"] as? String, let file = item["file"] as? String else { return nil }
+            return BrandToken(name: name, value: value, kind: kind, file: file)
+        }
+        brandReason = brandTokens.isEmpty ? "no-tokens" : nil
+    }
+
+    private func performSetToken(name: String, value: String, starID: String, generation: Int) async {
+        guard isCurrent(starID, generation) else { return }
+        if lockReason(starID) != nil {
+            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+            return
+        }
+        guard let root = root(starID) else { return }
+        publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
+        let reply = await call(["op": "setToken", "root": root.path, "name": name, "value": value])
+        let wrote = await commitEdit(reply, starID: starID, generation: generation, reselect: false)
+        guard wrote, isCurrent(starID, generation) else { return }
+        if let index = brandTokens.firstIndex(where: { $0.property == name }) {
+            brandTokens[index].value = value
+        }
+    }
+
+    private func performPages(starID: String, generation: Int) async {
+        guard isCurrent(starID, generation), let root = root(starID) else { return }
+        let reply = await call(["op": "pages", "root": root.path])
+        guard isCurrent(starID, generation) else { return }
+        guard let reply, isOK(reply) else {
+            pageList = []
+            return
+        }
+        pageList = objectList(reply["pages"]).compactMap { item in
+            guard let route = item["route"] as? String, let file = item["file"] as? String else { return nil }
+            return ListedPage(route: route, file: file)
+        }
+    }
+
+    /// Records a successful write the way a move or remove does. Returns false when the helper refused.
+    private func commitEdit(_ reply: [String: Any]?, starID: String, generation: Int, reselect: Bool) async -> Bool {
+        guard let reply, isOK(reply) else {
+            if isCurrent(starID, generation) {
+                publish(fields: selection?.fields, reason: reasonText(reply), starID: starID)
+            }
+            return false
+        }
+        if let changes = changes(from: reply) {
+            histories[starID, default: PreviewEditHistory()].record(changes)
+        }
+        noteWrite()
+        guard isCurrent(starID, generation) else { return true }
+        publish(fields: selection?.fields, reason: nil, starID: starID)
+        if reselect { await PreviewPageRegistry.current?.reselect() }
+        return true
+    }
+
+    /// Same dependency check the helper uses before it will edit Tailwind classes.
+    private func usesTailwind(_ root: URL) -> Bool {
+        guard let data = try? Data(contentsOf: root.appending(path: "package.json")),
+              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        for field in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+            if let deps = manifest[field] as? [String: Any], deps["tailwindcss"] != nil { return true }
+        }
+        return false
+    }
+
+    private func stringList(_ value: Any?) -> [String]? {
+        if let names = value as? [String] { return names }
+        if let names = value as? [Any] {
+            let strings = names.compactMap { $0 as? String }
+            return strings.count == names.count ? strings : nil
+        }
+        return nil
+    }
+
+    private func objectList(_ value: Any?) -> [[String: Any]] {
+        if let rows = value as? [[String: Any]] { return rows }
+        if let rows = value as? [Any] { return rows.compactMap { $0 as? [String: Any] } }
+        return []
     }
 
     private func notePage() { pageEvent &+= 1 }
