@@ -1,6 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import { FIELDS } from "@meld/screen-runtime/edit/types";
 import { z } from "zod";
-import { apply, inspect, restore } from "./edit-session";
+import { apply, inspect, restore, type Change, type Failure, type Source as SourcePoint } from "./edit-session";
+import { locateElementAt, type ElementRange } from "./locate-element";
+import { snippet } from "./snippets";
+import { insertElement, moveElement, removeElement, type InsertPosition, type MovePosition } from "./structure";
 
 const Source = z.object({
   file: z.string().min(1).max(300),
@@ -19,9 +25,132 @@ const Request = z.discriminatedUnion("op", [
     op: z.literal("restore"), root: z.string().min(1),
     files: z.array(z.object({ path: z.string().min(1).max(300), expect: z.string(), contents: z.string() }).strict()).min(1).max(20),
   }).strict(),
+  z.object({ op: z.literal("remove"), root: z.string().min(1), src: Source }).strict(),
+  z.object({
+    op: z.literal("move"), root: z.string().min(1), src: Source,
+    target: Source, position: z.enum(["before", "after", "inside-start", "inside-end"]),
+  }).strict(),
+  z.object({
+    op: z.literal("insert"), root: z.string().min(1), src: Source,
+    snippet: z.enum(["text", "box", "image", "button"]), position: z.enum(["after", "inside-end"]),
+  }).strict(),
 ]);
 
 const REJECTED = { ok: false, reason: "not-found" } as const;
+
+const MAX_FILE_CHARS = 200_000;
+const JSX_FILE = /\.(tsx|jsx|js)$/;
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
+
+type Resolved = { absolute: string; relative: string };
+type EditResult = { ok: true; changes: Change[] } | { ok: false; reason: Failure | "other-file" };
+
+// Same containment rules as edit-session.apply. Structural edits are pure, so the wrapper owns the root, size and write.
+async function resolveInRoot(root: string, file: string): Promise<Resolved | null> {
+  const realRoot = await fs.realpath(root).catch(() => null);
+  if (!realRoot) return null;
+  const lexical = (base: string) => path.relative(base, file);
+  const escapes = (rel: string) => !rel || rel.startsWith("..") || path.isAbsolute(rel);
+  let candidate = path.isAbsolute(file) ? lexical(realRoot) : path.normalize(file);
+  if (path.isAbsolute(file) && escapes(candidate)) candidate = lexical(path.resolve(root));
+  if (!candidate || candidate.startsWith("..") || path.isAbsolute(candidate)) return null;
+  if (candidate.split(path.sep).includes("node_modules") || !JSX_FILE.test(candidate)) return null;
+  const real = await fs.realpath(path.join(realRoot, candidate)).catch(() => null);
+  if (!real || !real.startsWith(realRoot + path.sep)) return null;
+  const relative = path.relative(realRoot, real);
+  if (relative.split(path.sep).includes("node_modules") || !JSX_FILE.test(relative)) return null;
+  return { absolute: real, relative };
+}
+
+async function writeAtomically(file: string, contents: string): Promise<void> {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, contents);
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
+function findRange(text: string, file: string, src: SourcePoint): ElementRange | null {
+  return locateElementAt(text, file, src.line, src.column)
+    ?? (src.fuzzy && src.column > 1 ? locateElementAt(text, file, src.line, src.column - 1) : null);
+}
+
+async function readEditable(root: string, src: SourcePoint): Promise<{ resolved: Resolved; text: string; range: ElementRange } | Failure> {
+  const resolved = await resolveInRoot(root, src.file);
+  if (!resolved) return "outside-root";
+  const text = await fs.readFile(resolved.absolute, "utf8").catch(() => null);
+  if (text === null) return "not-found";
+  if (text.length > MAX_FILE_CHARS) return "too-large";
+  const range = findRange(text, resolved.relative, src);
+  if (!range) return "not-found";
+  return { resolved, text, range };
+}
+
+async function commit(resolved: Resolved, before: string, after: string): Promise<EditResult> {
+  await writeAtomically(resolved.absolute, after);
+  return { ok: true, changes: [{ path: resolved.relative, before, after }] };
+}
+
+// The pure editors return the whole file, or one of these reason strings. A rewritten
+// module is never exactly a reason, so the two are told apart by the text itself.
+function refused(result: string): { ok: false; reason: Failure } | null {
+  if (result === "not-found" || result === "not-literal" || result === "too-large" || result === "outside-root" || result === "conflict") {
+    return { ok: false, reason: result };
+  }
+  return null;
+}
+
+async function usesTailwind(root: string): Promise<boolean> {
+  const text = await fs.readFile(path.join(root, "package.json"), "utf8").catch(() => null);
+  if (!text) return false;
+  try {
+    const manifest = JSON.parse(text) as Record<string, unknown>;
+    return DEPENDENCY_FIELDS.some((field) => {
+      const deps = manifest[field];
+      return !!deps && typeof deps === "object" && Object.hasOwn(deps, "tailwindcss");
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function remove(root: string, src: SourcePoint): Promise<EditResult> {
+  const found = await readEditable(root, src);
+  if (typeof found === "string") return { ok: false, reason: found };
+  const after = removeElement(found.text, found.range);
+  const rejection = refused(after);
+  if (rejection) return rejection;
+  return commit(found.resolved, found.text, after);
+}
+
+async function move(root: string, src: SourcePoint, target: SourcePoint, position: MovePosition): Promise<EditResult> {
+  const sourceFile = await resolveInRoot(root, src.file);
+  if (!sourceFile) return { ok: false, reason: "outside-root" };
+  const targetFile = await resolveInRoot(root, target.file);
+  if (!targetFile) return { ok: false, reason: "outside-root" };
+  if (sourceFile.relative !== targetFile.relative) return { ok: false, reason: "other-file" };
+  const text = await fs.readFile(sourceFile.absolute, "utf8").catch(() => null);
+  if (text === null) return { ok: false, reason: "not-found" };
+  if (text.length > MAX_FILE_CHARS) return { ok: false, reason: "too-large" };
+  const from = findRange(text, sourceFile.relative, src);
+  const to = findRange(text, sourceFile.relative, target);
+  if (!from || !to) return { ok: false, reason: "not-found" };
+  const after = moveElement(text, from, to, position);
+  const rejection = refused(after);
+  if (rejection) return rejection;
+  return commit(sourceFile, text, after);
+}
+
+async function insert(root: string, src: SourcePoint, kind: "text" | "box" | "image" | "button", position: InsertPosition): Promise<EditResult> {
+  const found = await readEditable(root, src);
+  if (typeof found === "string") return { ok: false, reason: found };
+  const after = insertElement(found.text, found.range, snippet(kind, await usesTailwind(root)), position);
+  const rejection = refused(after);
+  if (rejection) return rejection;
+  return commit(found.resolved, found.text, after);
+}
 
 export async function handle(request: unknown): Promise<unknown> {
   const parsed = Request.safeParse(request);
@@ -30,6 +159,9 @@ export async function handle(request: unknown): Promise<unknown> {
   try {
     if (data.op === "inspect") return await inspect(data.root, data.src);
     if (data.op === "apply") return await apply(data.root, data.src, data.tweak);
+    if (data.op === "remove") return await remove(data.root, data.src);
+    if (data.op === "move") return await move(data.root, data.src, data.target, data.position);
+    if (data.op === "insert") return await insert(data.root, data.src, data.snippet, data.position);
     return await restore(data.root, data.files);
   } catch {
     return REJECTED;
