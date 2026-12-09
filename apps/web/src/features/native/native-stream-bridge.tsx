@@ -21,6 +21,10 @@ import { generateDesignScreen, getDesignScreenGeneration, listRoomDesignScreens 
 import { dismissMessageProposal } from "@/features/rooms/proposals";
 import { loadRoomScreen } from "@/features/canvas-excalidraw/load-screen";
 import { readRoomExcalidrawBoard, saveRoomExcalidrawBoard } from "@/features/canvas-excalidraw/room-board-actions";
+import { createCompilerLease } from "@/features/canvas-excalidraw/live/compiler-lease";
+import { loadRuntimeBundle } from "@/features/canvas-excalidraw/live/runtime-bundle";
+import { createScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
+import { createCanvasScreen, readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
 import { previewChromeCss, previewTheme } from "@/features/canvas-next/preview-theme";
 import {
@@ -34,6 +38,7 @@ import {
   type StreamArtifact,
 } from "./bridge";
 import { createBoardHandlers } from "./native-board-handlers";
+import { createLiveEngine } from "./native-live-engine";
 import { buildStreamSnapshot } from "./stream-snapshot";
 import { parseDesignMention } from "./design-intent";
 import { listRoomScreenFeed, type ScreenFeedRow } from "./screen-feed";
@@ -230,9 +235,39 @@ export function NativeStreamBridge({
     }
   }, [snapshot.screens, roomId]);
 
+  // Made once per room, not inside the effect below: that effect runs again on every
+  // chat message, and the engine's open screens (and their unsaved edits) must survive it.
+  const live = useMemo(() => {
+    // The worker compiler, as the web Canvas uses. The inline one would put Babel in this page's bundle.
+    const compiler = createScreenCompiler();
+    return {
+      lease: createCompilerLease(compiler),
+      engine: createLiveEngine(roomId, {
+        readSource: readScreenSource,
+        saveScreenVersion,
+        readConversion: readBoardConversion,
+        loadLegacy: async (id) => {
+          const screen = await loadRoomScreen(roomId, id);
+          return screen && !screen.sourceKind && screen.preview
+            ? buildFramePreviewDoc(screen, previewTheme(getComputedStyle(document.body)), previewChromeCss)
+            : null;
+        },
+        paste: { create: createCanvasScreen },
+        compiler,
+        runtimeBundle: loadRuntimeBundle,
+        now: Date.now,
+      }),
+    };
+  }, [roomId]);
+  useEffect(() => {
+    live.lease.retain();
+    return () => live.lease.release(Promise.resolve());
+  }, [live]);
+
   useEffect(() => {
     return registerStreamHandler({
       ...createBoardHandlers(roomId, { read: readRoomExcalidrawBoard, save: saveRoomExcalidrawBoard }),
+      live: live.engine,
       startDrawing: (input) => input.roomId === roomId ? startWalyDrawing(input) : Promise.resolve(SEND_FAILED),
       walyDoc: (input) => input.roomId === roomId ? startWalyDoc(input) : Promise.resolve(SEND_FAILED),
       walyDocStatus: (input) => input.roomId === roomId ? readWalyDoc(roomId, input.taskId) : Promise.resolve(SEND_FAILED),
@@ -418,7 +453,7 @@ export function NativeStreamBridge({
         } catch { return { status: "error", message: "Could not rename Constellation." }; }
       },
     });
-  }, [roomId, messages, reconcile, refreshStars, refreshScreens, refreshBuilds]);
+  }, [roomId, live, messages, reconcile, refreshStars, refreshScreens, refreshBuilds]);
 
   return null;
 }
