@@ -19,6 +19,8 @@ final class BoardInteraction {
     let store: BoardStore
     var drag: Drag = .none
     var spaceHeld = false
+    /// Double-click on a screen frame. The canvas wakes that screen.
+    var onOpenScreen: (@MainActor (String) -> Void)?
 
     init(store: BoardStore) { self.store = store }
 

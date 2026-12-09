@@ -1,0 +1,260 @@
+import AppKit
+import OrionAppCore
+import OrionDesignSystem
+import SwiftUI
+import WebKit
+
+/// The live screen's page, placed over its frame. The root view covers the board and only accepts
+/// clicks inside the frame (and the pill above it), so the rest of the board still receives them.
+struct LiveScreenView: NSViewRepresentable {
+    var document: String
+    var loadID: Int
+    var zoom: CGFloat
+    var commands: [LiveHostCommand]
+    var box: CGRect
+    var state: LiveScreenSession.State
+    var usingIt: Bool
+    var focus: NSColor
+    var session: LiveScreenSession
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> LiveScreenContainer {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        configuration.userContentController.addUserScript(script)
+        configuration.userContentController.add(context.coordinator, name: "orionLive")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
+        webView.shadow = nil
+        return LiveScreenContainer(webView: webView)
+    }
+
+    func updateNSView(_ view: LiveScreenContainer, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.session = session
+        view.webView.pageZoom = zoom
+        view.webView.frame = box
+        view.webView.isHidden = document.isEmpty
+        view.outline.frame = box
+        view.outline.layer?.borderColor = focus.cgColor
+        view.outline.isHidden = state != .live && state != .stuck
+
+        let loading = coordinator.loadID != loadID
+        if loading {
+            coordinator.loadID = loadID
+            coordinator.lastCommandID = commands.map(\.id).max() ?? 0
+            if !document.isEmpty { view.webView.loadHTMLString(document, baseURL: nil) }
+        }
+
+        let signature = "\(Self.describe(state))|\(usingIt)|\(document.isEmpty)"
+        if coordinator.signature != signature {
+            coordinator.signature = signature
+            view.install(session: session, state: state)
+        }
+        var hot = [CGRect]()
+        if !document.isEmpty { hot.append(box) }
+        if let pill = view.pill, !pill.isHidden {
+            pill.layoutSubtreeIfNeeded()
+            let size = pill.fittingSize
+            let frame = CGRect(x: box.midX - size.width / 2, y: box.minY - OrionSpacing.xs - size.height, width: size.width, height: size.height)
+            pill.frame = frame
+            if size.width > 1, size.height > 1 { hot.append(frame) }
+        }
+        if let error = view.error, !error.isHidden {
+            error.layoutSubtreeIfNeeded()
+            let size = error.fittingSize
+            error.frame = CGRect(x: box.midX - size.width / 2, y: box.minY - OrionSpacing.xs - size.height, width: size.width, height: size.height)
+        }
+        view.stopped?.frame = box
+        view.hotRects = hot
+
+        guard !loading else { return }
+        for command in commands where command.id > coordinator.lastCommandID {
+            coordinator.lastCommandID = command.id
+            guard let script = Self.script(command) else { continue }
+            view.webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    static func dismantleNSView(_ view: LiveScreenContainer, coordinator: Coordinator) {
+        view.webView.configuration.userContentController.removeScriptMessageHandler(forName: "orionLive")
+        view.webView.navigationDelegate = nil
+        view.webView.uiDelegate = nil
+    }
+
+    private static func describe(_ state: LiveScreenSession.State) -> String {
+        switch state {
+        case .opening: "opening"
+        case .live: "live"
+        case .stuck: "stuck"
+        case .failed(let message): "failed:\(message)"
+        }
+    }
+
+    private static func script(_ command: LiveHostCommand) -> String? {
+        let payload: [String: Any]
+        switch command.action {
+        case .pickMode(let enabled, let epoch):
+            payload = ["source": "orion-host", "type": "pick-mode", "enabled": enabled, "epoch": epoch]
+        case .selectElement(let src, let epoch):
+            payload = ["source": "orion-host", "type": "select-element", "src": src, "epoch": epoch]
+        case .clearSelection:
+            payload = ["source": "orion-host", "type": "clear-selection"]
+        }
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return "window.postMessage(\(json), '*')"
+    }
+
+    /// Forwards `orion-frame` messages into the native session. Installed before the page's own scripts.
+    static let bridgeSource = """
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (data && data.source === 'orion-frame') window.webkit.messageHandlers.orionLive.postMessage(data);
+    });
+    """
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+        weak var session: LiveScreenSession?
+        var loadID = 0
+        var lastCommandID = 0
+        var signature = ""
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let parsed = LiveFrameMessage(body: message.body) else { return }
+            session?.receive(parsed)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard action.targetFrame?.isMainFrame ?? true else { return .allow }
+            guard let url = action.request.url else { return .allow }
+            if url.scheme == "about" || url.scheme == "data" { return .allow }
+            return .cancel
+        }
+
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+            for action: WKNavigationAction, windowFeatures: WKWindowFeatures
+        ) -> WKWebView? { nil }
+    }
+}
+
+/// Full-canvas view that holds the page. Clicks outside the frame fall through to the board.
+final class LiveScreenContainer: NSView {
+    let webView: WKWebView
+    let outline = ClickThroughView()
+    var hotRects: [CGRect] = []
+    var pill: NSHostingView<LivePill>?
+    var stopped: NSHostingView<LiveStoppedOverlay>?
+    var error: NSHostingView<LiveErrorPill>?
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        outline.wantsLayer = true
+        outline.layer?.borderWidth = 2
+        outline.layer?.shadowOpacity = 0
+        addSubview(webView)
+        addSubview(outline)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard hotRects.contains(where: { $0.contains(local) }) else { return nil }
+        return super.hitTest(point)
+    }
+
+    func install(session: LiveScreenSession, state: LiveScreenSession.State) {
+        pill = show(pill, when: state == .live, in: self, content: LivePill(session: session))
+        stopped = show(stopped, when: state == .stuck, in: self, content: LiveStoppedOverlay { Task { await session.reload() } })
+        let message = if case .failed(let text) = state { text } else { "" }
+        error = show(error, when: !message.isEmpty, in: self, content: LiveErrorPill(message: message))
+    }
+
+    private func show<Content: View>(_ existing: NSHostingView<Content>?, when visible: Bool, in parent: NSView, content: Content) -> NSHostingView<Content>? {
+        guard visible else {
+            existing?.isHidden = true
+            return existing
+        }
+        let host = existing ?? NSHostingView(rootView: content)
+        host.sizingOptions = .intrinsicContentSize
+        host.rootView = content
+        host.isHidden = false
+        if host.superview == nil { parent.addSubview(host) }
+        return host
+    }
+}
+
+final class ClickThroughView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct LivePill: View {
+    @Bindable var session: LiveScreenSession
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: OrionSpacing.sm) {
+            Text("Live · click something to tweak it")
+            Toggle("Use it", isOn: $session.usingIt)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .font(OrionFont.ui(size: 13))
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .padding(.horizontal, OrionSpacing.md)
+        .padding(.vertical, OrionSpacing.xs)
+        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+    }
+}
+
+struct LiveErrorPill: View {
+    let message: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text("This screen hit an error: \(String(message.prefix(120)))")
+            .font(OrionFont.ui(size: 13))
+            .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+            .multilineTextAlignment(.center)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, OrionSpacing.md)
+            .padding(.vertical, OrionSpacing.xs)
+            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+    }
+}
+
+struct LiveStoppedOverlay: View {
+    let reload: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: OrionSpacing.sm) {
+            Text("This screen stopped responding")
+            Button("Reload", action: reload)
+                .buttonStyle(.borderless)
+        }
+        .font(OrionFont.ui(size: 13))
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .multilineTextAlignment(.center)
+        .padding(OrionSpacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(OrionColorRole.canvas.resolve(in: scheme))
+    }
+}

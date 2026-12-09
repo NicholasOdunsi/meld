@@ -17,6 +17,7 @@ struct NativeCanvasHost: View {
     private static let starGap = 80.0
 
     let frame: FrameModel
+    @State private var screenPictures = BoardScreenPictures()
     @Environment(\.colorScheme) private var scheme
 
     init(frame: FrameModel) {
@@ -26,7 +27,7 @@ struct NativeCanvasHost: View {
     var body: some View {
         if let roomID = frame.visibleStream?.roomID {
             let store = frame.boardStore(for: roomID)
-            NativeCanvasView(store: store, images: frame.boardImages, screenImage: { screenImage(for: $0) })
+            NativeCanvasView(store: store, images: frame.boardImages, engine: frame, screenImage: { screenImage(for: $0, in: store) })
                 // A new room is a new board, with its own pointer state.
                 .id(roomID)
                 .onChange(of: focusKey(for: store), initial: true) { focus(store) }
@@ -111,15 +112,28 @@ struct NativeCanvasHost: View {
         store.camera = BoardCamera.fitting(BoardGeometry.bounds(of: element), in: store.viewSize, maxZoom: 1)
     }
 
-    /// `ds-<uuid>` frames show the design screen's picture. Board-only screens come in Part 2.
-    private func screenImage(for boardScreenID: String) -> NSImage? {
+    /// `ds-<uuid>` frames show the design screen's picture. Other frames are board-only screens.
+    private func screenImage(for boardScreenID: String, in store: BoardStore) -> NSImage? {
         let prefix = "ds-"
-        guard boardScreenID.hasPrefix(prefix) else { return nil }
-        let designID = boardScreenID.dropFirst(prefix.count).lowercased()
-        guard let screen = frame.visibleStream?.screens.first(where: { $0.id.lowercased() == designID }) else {
-            return nil
+        if boardScreenID.hasPrefix(prefix) {
+            let designID = String(boardScreenID.dropFirst(prefix.count)).lowercased()
+            guard let screen = frame.visibleStream?.screens.first(where: { $0.id.lowercased() == designID }) else {
+                return nil
+            }
+            return ScreenCardStore.shared.image(for: screen)
         }
-        return ScreenCardStore.shared.image(for: screen)
+        guard let screen = store.document.screens.first(where: { $0.id == boardScreenID }) else { return nil }
+        return screenPictures.image(for: screen, renderedAt: frameSize(of: boardScreenID, in: store))
+    }
+
+    private func frameSize(of boardScreenID: String, in store: BoardStore) -> CGSize {
+        let link = BoardFactory.screenLinkPrefix + boardScreenID
+        guard let element = store.elements.first(where: { !$0.isDeleted && $0.kind == .embeddable && $0.link == link }) else {
+            return CGSize(width: 1280, height: 800)
+        }
+        let box = BoardGeometry.box(of: element)
+        guard box.width >= 1, box.height >= 1 else { return CGSize(width: 1280, height: 800) }
+        return box.size
     }
 }
 
