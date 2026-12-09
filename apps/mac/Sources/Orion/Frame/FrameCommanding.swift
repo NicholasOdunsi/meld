@@ -10,6 +10,8 @@ protocol FrameCommanding: AnyObject {
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus
+    /// Runs page code that answers with a string (used for JSON the app decodes itself).
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String?
     func load(path: String)
 }
 
@@ -97,4 +99,5 @@ extension FrameCommanding {
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus { .parse(nil) }
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus { .parse(nil) }
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus { .parse(nil) }
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? { nil }
 }

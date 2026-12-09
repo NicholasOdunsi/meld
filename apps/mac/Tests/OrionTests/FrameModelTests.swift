@@ -34,6 +34,13 @@ final class FakeFrameCommander: FrameCommanding {
         return designReplies.isEmpty ? .parse(nil) : designReplies.removeFirst()
     }
 
+    var stringReplies: [String?] = []
+    var stringCalls: [(body: String, arguments: [String: any Sendable])] = []
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? {
+        stringCalls.append((functionBody, arguments))
+        return stringReplies.isEmpty ? nil : stringReplies.removeFirst()
+    }
+
     var calls: [(body: String, arguments: [String: any Sendable])] = []
     var loads: [String] = []
     var result: FrameCallResult = .ok(path: nil)

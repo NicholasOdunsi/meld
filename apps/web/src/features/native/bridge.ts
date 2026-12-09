@@ -154,6 +154,8 @@ export type WalyDrawingStatus =
 
 export type StreamHandlers = {
   startDrawing?: (input: { roomId: string; instruction: string }) => Promise<WalyDrawingStatus>;
+  readBoard?: (input: { roomId: string }) => Promise<string>;
+  saveBoard?: (input: { roomId: string; expectedRevision: number; document: string }) => Promise<string>;
   walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string } }) => Promise<WalyDocStatus>;
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
   designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string }) => Promise<WalyDesignStatus>;
