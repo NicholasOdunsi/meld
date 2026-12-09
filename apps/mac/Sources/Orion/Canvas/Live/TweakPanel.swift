@@ -104,8 +104,13 @@ struct TweakPanel: View {
     @State private var keptSrc: String?
     @State private var pendingNewPick = false
     @State private var contentHeight: CGFloat = 0
+    @State private var tab: PanelTab = .tweak
     @FocusState private var instructionFocused: Bool
     @Environment(\.colorScheme) private var scheme
+
+    private enum PanelTab: Hashable {
+        case tweak, code
+    }
 
     init(session: LiveScreenSession, frame: FrameModel? = nil, roomID: String = "", screenID: String? = nil) {
         self.session = session
@@ -118,16 +123,21 @@ struct TweakPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: OrionSpacing.md) {
                 header
-                if fullyLocked {
-                    lockedNote
-                } else {
-                    section("Text", rows: rows(in: Self.textFields))
-                    section("Colour", rows: rows(in: Self.colourFields))
-                    section("Type", rows: rows(in: Self.typeFields))
-                    section("Spacing", rows: rows(in: Self.spacingFields))
-                    section("Shape", rows: rows(in: Self.shapeFields))
+                ZStack(alignment: .topLeading) {
+                    tweakControls
+                        .frame(maxWidth: .infinity, maxHeight: tab == .tweak ? .none : 0, alignment: .topLeading)
+                        .clipped()
+                        .opacity(tab == .tweak ? 1 : 0)
+                        .allowsHitTesting(tab == .tweak)
+                        .accessibilityHidden(tab != .tweak)
+                    CodePanel(session: session)
+                        .id(ObjectIdentifier(session))
+                        .frame(maxWidth: .infinity, maxHeight: tab == .code ? .none : 0, alignment: .topLeading)
+                        .clipped()
+                        .opacity(tab == .code ? 1 : 0)
+                        .allowsHitTesting(tab == .code)
+                        .accessibilityHidden(tab != .code)
                 }
-                footer
             }
             .padding(OrionSpacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,10 +167,34 @@ struct TweakPanel: View {
 
     @ViewBuilder
     private var header: some View {
-        if !model.label.isEmpty {
+        Picker("Panel", selection: $tab) {
+            Text("Tweak").tag(PanelTab.tweak)
+            Text("Code").tag(PanelTab.code)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .accessibilityLabel("Panel")
+        if tab == .tweak, !model.label.isEmpty {
             Text(model.label)
                 .font(OrionFont.ui(size: 13, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var tweakControls: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.md) {
+            if fullyLocked {
+                lockedNote
+            } else {
+                section("Text", rows: rows(in: Self.textFields))
+                section("Colour", rows: rows(in: Self.colourFields))
+                section("Type", rows: rows(in: Self.typeFields))
+                section("Spacing", rows: rows(in: Self.spacingFields))
+                section("Shape", rows: rows(in: Self.shapeFields))
+            }
+            footer
         }
     }
 

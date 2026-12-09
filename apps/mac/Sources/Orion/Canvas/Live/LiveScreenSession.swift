@@ -27,6 +27,8 @@ final class LiveScreenSession {
     private(set) var document = ""
     private(set) var kind = ""
     private(set) var files: [String: String] = [:]
+    /// The file the screen opens on. Tabs put it first, and Download saves it.
+    private(set) var entry = ""
     private(set) var editable = false
     private(set) var picked: (src: String, label: String)?
     private(set) var fields: [String: FieldState]?
@@ -78,10 +80,11 @@ final class LiveScreenSession {
             return
         }
         switch result {
-        case .ok(let id, let document, let kind, let files, _, let editable):
+        case .ok(let id, let document, let kind, let files, let entry, let editable):
             session = id
             self.kind = kind
             self.files = files
+            self.entry = entry
             self.editable = editable
             self.document = document
             loadID += 1
@@ -141,18 +144,20 @@ final class LiveScreenSession {
     func undo() async { await history(undo: true) }
     func redo() async { await history(undo: false) }
 
-    func setCode(_ files: [String: String]) async {
-        guard !session.isEmpty, !closed, editable else { return }
+    func setCode(_ files: [String: String]) async -> LiveCodeResult {
+        guard !session.isEmpty, !closed, editable else { return .error("") }
         let result = await engine.liveSetCode(session: session, files: files)
-        guard !closed else { return }
-        guard case .ok(let document) = result else { return }
-        self.files = files
-        picked = nil
-        fields = nil
-        selectOnReady = nil
-        solicitedSrc = nil
-        self.document = document
-        loadID += 1
+        guard !closed else { return result }
+        if case .ok(let document) = result {
+            self.files = files
+            picked = nil
+            fields = nil
+            selectOnReady = nil
+            solicitedSrc = nil
+            self.document = document
+            loadID += 1
+        }
+        return result
     }
 
     func close() async {
