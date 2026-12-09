@@ -112,6 +112,11 @@ struct CanvasLivePreview: NSViewRepresentable {
             _ = await evaluate("window.__orionPreviewEdit?.reselect()")
         }
 
+        /// Reloads this web view. History uses it after a restore so the page matches the files.
+        func reload() {
+            webView?.reload()
+        }
+
         /// Loads `route` in this web view. `:param` and `*` segments are replaced first.
         func open(route: String, values: [String: String]) {
             let filled = PageRoute.fill(route, values)
@@ -189,6 +194,7 @@ protocol PreviewPageControlling: AnyObject {
     func highlightPath(_ path: [Int]?) async
     func reselect() async
     func open(route: String, values: [String: String])
+    func reload()
 }
 
 /// The preview the owner is editing. A pick from that page replaces whichever view registered first.

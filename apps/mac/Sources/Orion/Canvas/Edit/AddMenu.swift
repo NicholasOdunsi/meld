@@ -2,13 +2,14 @@ import AppKit
 import OrionDesignSystem
 import SwiftUI
 
-/// Edit, Layers, Styles, Brand and Pages. History is a later task.
+/// Edit, Layers, Styles, Brand, Pages and History.
 enum PreviewEditTab: Hashable, CaseIterable {
     case edit
     case layers
     case styles
     case brand
     case pages
+    case history
 
     var title: String {
         switch self {
@@ -17,6 +18,7 @@ enum PreviewEditTab: Hashable, CaseIterable {
         case .styles: "Styles"
         case .brand: "Brand"
         case .pages: "Pages"
+        case .history: "History"
         }
     }
 
@@ -27,6 +29,7 @@ enum PreviewEditTab: Hashable, CaseIterable {
         case .styles: .paintBrush
         case .brand: .palette
         case .pages: .globe
+        case .history: .arrowClockwise
         }
     }
 }

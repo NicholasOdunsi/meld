@@ -5,6 +5,8 @@ import SwiftUI
 /// Native replacement for the web preview-edit panel. Every control goes through `PreviewEditor.handle`.
 struct PreviewEditPanel: View {
     let editor: PreviewEditor
+    var checkpoints: CheckpointCoordinator?
+    var locked: (String) -> String? = { _ in nil }
     private let seed: [LayerNode]
     @State private var tab: PreviewEditTab
     @State private var instruction = ""
@@ -12,8 +14,13 @@ struct PreviewEditPanel: View {
     @FocusState private var panelFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
-    init(editor: PreviewEditor, tab: PreviewEditTab = .edit, seed: [LayerNode] = []) {
+    init(
+        editor: PreviewEditor, tab: PreviewEditTab = .edit, seed: [LayerNode] = [],
+        checkpoints: CheckpointCoordinator? = nil, locked: @escaping (String) -> String? = { _ in nil }
+    ) {
         self.editor = editor
+        self.checkpoints = checkpoints
+        self.locked = locked
         self.seed = seed
         _tab = State(initialValue: tab)
     }
@@ -78,6 +85,10 @@ struct PreviewEditPanel: View {
                     BrandTab(editor: editor)
                 case .pages:
                     PagesTab(editor: editor)
+                case .history:
+                    if let checkpoints {
+                        HistoryTab(editor: editor, checkpoints: checkpoints, locked: locked)
+                    }
                 }
         }
         .padding(OrionSpacing.sm)

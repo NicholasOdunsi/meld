@@ -70,9 +70,16 @@ struct StarPreviewLayer: View {
         }
         .overlay(alignment: .topTrailing) {
             if frame.previewEditor.selection != nil {
-                PreviewEditPanel(editor: frame.previewEditor)
-                    .padding(OrionSpacing.md)
+                PreviewEditPanel(
+                    editor: frame.previewEditor, checkpoints: frame.checkpointing, locked: frame.previewEditLockReason
+                )
+                .padding(OrionSpacing.md)
             }
+        }
+        .overlay {
+            CheckpointChrome(
+                checkpoints: frame.checkpointing, editor: frame.previewEditor, locked: frame.previewEditLockReason
+            )
         }
         .onAppear(perform: stopEndedPreview)
         .onChange(of: runningIDs) { _, _ in stopEndedPreview() }

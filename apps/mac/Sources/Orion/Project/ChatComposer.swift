@@ -370,6 +370,9 @@ struct ChatComposer: View {
         if build && star == nil && !snapshot.stars.contains(where: { $0.id == destination && $0.build != nil }) {
             destination = nil
         }
+        if build, let destination {
+            await frame.checkpointing.beforeBuild(destination)
+        }
         let success = await frame.sendStream(body, provider: selection.provider, model: selection.model,
                                              attachmentIDs: attachments.map(\.id), starTaskID: destination, build: build)
         sending = false
