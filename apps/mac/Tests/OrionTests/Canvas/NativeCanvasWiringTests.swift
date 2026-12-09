@@ -48,4 +48,21 @@ struct NativeCanvasWiringTests {
         #expect(frame.boardStore(for: "a") === frame.boardStore(for: "a"))
         #expect(frame.boardStore(for: "a") !== frame.boardStore(for: "b"))
     }
+
+    @Test func aNewDesignLandsToTheRightOfTheBoard() {
+        let screen = StreamScreen(
+            id: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", name: "Sign in", state: .built,
+            versionID: nil, formFactor: "mobile", createdAt: Date(timeIntervalSince1970: 0), updating: false)
+        let building = StreamScreen(
+            id: "BBBBBBBB-BBBB-CCCC-DDDD-EEEEEEEEEEEE", name: "Later", state: .building,
+            versionID: nil, formFactor: "desktop", createdAt: Date(timeIntervalSince1970: 0), updating: true)
+        let ids = BoardIDs.counting(now: 1)
+        let existing = BoardFactory.frame(rect: CGRect(x: 0, y: 0, width: 100, height: 50), name: "Frame", ids: ids)
+        let added = BoardScreenFrames.missing(screens: [screen, building], elements: [existing], ids: ids)
+        #expect(added.count == 1)
+        #expect(added[0].x == 180)
+        #expect(added[0].width == 390 && added[0].height == 844)
+        #expect(BoardFactory.screenID(fromLink: added[0].link) == "ds-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        #expect(BoardScreenFrames.missing(screens: [screen], elements: [existing] + added, ids: ids).isEmpty)
+    }
 }

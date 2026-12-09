@@ -30,11 +30,31 @@ struct NativeCanvasHost: View {
                 // A new room is a new board, with its own pointer state.
                 .id(roomID)
                 .onChange(of: focusKey(for: store), initial: true) { focus(store) }
+                .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(OrionColorRole.canvas.resolve(in: scheme))
         }
+    }
+
+    /// Changes when a built design appears, so a screen Waly just finished gets a frame.
+    private func designKey(for store: BoardStore) -> String {
+        let ready = store.load == .ready
+        let screens = frame.visibleStream?.screens
+            .map { "\($0.id):\($0.state.rawValue):\($0.formFactor)" }
+            .joined(separator: ",") ?? ""
+        return "\(store.roomID)|\(ready)|\(screens)"
+    }
+
+    /// The website places every built design that isn't on the board yet. With the
+    /// native board on, that page isn't mounted, so the Mac does it.
+    private func placeMissingDesigns(in store: BoardStore) {
+        guard store.load == .ready, store.canEdit else { return }
+        let added = BoardScreenFrames.missing(
+            screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids)
+        guard !added.isEmpty else { return }
+        store.edit { $0.append(contentsOf: added) }
     }
 
     /// Changes when a new focus is asked for, and when the board finishes loading and its first fit.
@@ -100,5 +120,36 @@ struct NativeCanvasHost: View {
             return nil
         }
         return ScreenCardStore.shared.image(for: screen)
+    }
+}
+
+/// Frames for built designs that the board doesn't have yet, placed the way the website does.
+enum BoardScreenFrames {
+    static let gap = 80.0
+
+    /// `frameSizeForFormFactor` on the website. The card thumbnail uses different numbers.
+    static func size(for formFactor: String) -> CGSize {
+        switch formFactor {
+        case "mobile": CGSize(width: 390, height: 844)
+        case "tablet": CGSize(width: 834, height: 1112)
+        default: CGSize(width: 1280, height: 832)
+        }
+    }
+
+    static func missing(screens: [StreamScreen], elements: [BoardElement], ids: BoardIDs) -> [BoardElement] {
+        let present = Set(elements.filter { !$0.isDeleted && $0.kind == .embeddable }
+            .compactMap { BoardFactory.screenID(fromLink: $0.link) })
+        var right = BoardGeometry.bounds(of: elements.filter { !$0.isDeleted })?.maxX
+        var added: [BoardElement] = []
+        for screen in screens where screen.state == .built {
+            let boardID = "ds-" + screen.id.lowercased()
+            guard BoardFactory.screenID(fromLink: BoardFactory.screenLinkPrefix + boardID) == boardID,
+                  !present.contains(boardID) else { continue }
+            let size = size(for: screen.formFactor)
+            let origin = CGPoint(x: Double(right ?? -gap) + gap, y: 0)
+            added.append(BoardFactory.screenFrame(screenID: boardID, rect: CGRect(origin: origin, size: size), ids: ids))
+            right = origin.x + size.width
+        }
+        return added
     }
 }
