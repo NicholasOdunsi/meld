@@ -1,3 +1,4 @@
+import OrionAppCore
 import SwiftUI
 import WebKit
 
@@ -35,33 +36,37 @@ struct CanvasLivePreview: NSViewRepresentable {
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = coordinator
+        coordinator.webView = view
         view.load(URLRequest(url: url))
         return view
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.webView = view
         coordinator.onMessage = onMessage
-        guard coordinator.editing != editing || coordinator.textEditable != textEditable ||
-                coordinator.resizable != resizable else { return }
+        let changed = coordinator.editing != editing || coordinator.textEditable != textEditable || coordinator.resizable != resizable
         coordinator.editing = editing
         coordinator.textEditable = textEditable
         coordinator.resizable = resizable
-        coordinator.syncOverlay(in: view)
+        coordinator.noteEditing()
+        if changed { coordinator.syncOverlay(in: view) }
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "orionPreview")
+        coordinator.detach()
     }
 
     @MainActor
-    final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler, PreviewPageControlling {
         let origin: URL
         let nonce = UUID().uuidString
         var editing: Bool
         var textEditable: Bool
         var resizable: Bool
         var onMessage: @MainActor (PreviewMessage) -> Void
+        weak var webView: WKWebView?
 
         init(origin: URL, editing: Bool, textEditable: Bool, resizable: Bool,
              onMessage: @escaping @MainActor (PreviewMessage) -> Void) {
@@ -70,6 +75,41 @@ struct CanvasLivePreview: NSViewRepresentable {
             self.textEditable = textEditable
             self.resizable = resizable
             self.onMessage = onMessage
+        }
+
+        func detach() {
+            resign()
+            webView = nil
+        }
+
+        /// Keeps the first editing page when several previews are on screen. A pick replaces it.
+        func noteEditing() {
+            if editing {
+                if PreviewPageRegistry.current == nil { PreviewPageRegistry.current = self }
+            } else {
+                resign()
+            }
+        }
+
+        func tree() async -> [LayerNode] {
+            guard let json = await evaluate("JSON.stringify(window.__orionPreviewEdit?.tree() ?? [])") as? String,
+                  let data = json.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) else { return [] }
+            return LayerTree.decode(object)
+        }
+
+        func selectPath(_ path: [Int]) async -> Bool {
+            guard Self.scriptable(path) else { return false }
+            return Self.isTrue(await evaluate("Boolean(window.__orionPreviewEdit?.selectPath(\(Self.literal(path))))"))
+        }
+
+        func highlightPath(_ path: [Int]?) async {
+            if let path, !Self.scriptable(path) { return }
+            _ = await evaluate("window.__orionPreviewEdit?.highlightPath(\(Self.literal(path)))")
+        }
+
+        func reselect() async {
+            _ = await evaluate("window.__orionPreviewEdit?.reselect()")
         }
 
         func syncOverlay(in webView: WKWebView) {
@@ -85,6 +125,7 @@ struct CanvasLivePreview: NSViewRepresentable {
                   page.host == origin.host, page.port == origin.port,
                   let envelope = message.body as? [String: Any], envelope["nonce"] as? String == nonce,
                   let body = envelope["message"], let decoded = PreviewMessage(body: body) else { return }
+            PreviewPageRegistry.current = self
             onMessage(decoded)
         }
 
@@ -103,5 +144,45 @@ struct CanvasLivePreview: NSViewRepresentable {
                   destination.port == origin.port else { return .cancel }
             return .allow
         }
+
+        private func evaluate(_ script: String) async -> Any? {
+            guard let webView else { return nil }
+            return try? await webView.evaluateJavaScript(script)
+        }
+
+        private func resign() {
+            guard let current = PreviewPageRegistry.current as? Navigation, current === self else { return }
+            PreviewPageRegistry.current = nil
+        }
+
+        private static func scriptable(_ path: [Int]) -> Bool {
+            path.count <= 32 && path.allSatisfy { $0 >= 0 && $0 < 10_000 }
+        }
+
+        private static func literal(_ path: [Int]?) -> String {
+            guard let path else { return "null" }
+            return "[" + path.map(String.init).joined(separator: ",") + "]"
+        }
+
+        private static func isTrue(_ value: Any?) -> Bool {
+            if let flag = value as? Bool { return flag }
+            if let number = value as? NSNumber { return number.boolValue }
+            return false
+        }
     }
+}
+
+/// What Layers and `PreviewEditor` call on the preview page.
+@MainActor
+protocol PreviewPageControlling: AnyObject {
+    func tree() async -> [LayerNode]
+    func selectPath(_ path: [Int]) async -> Bool
+    func highlightPath(_ path: [Int]?) async
+    func reselect() async
+}
+
+/// The preview the owner is editing. A pick from that page replaces whichever view registered first.
+@MainActor
+enum PreviewPageRegistry {
+    static weak var current: (any PreviewPageControlling)?
 }

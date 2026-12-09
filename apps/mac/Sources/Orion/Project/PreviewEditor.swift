@@ -43,6 +43,9 @@ enum PreviewRequest: Equatable {
     case redo
     case describe(String)
     case close
+    case remove
+    case move(target: PreviewSource, position: String)
+    case insert(snippet: String, position: String)
 
     init?(json: [String: Any]) {
         switch json["kind"] as? String {
@@ -118,6 +121,11 @@ final class PreviewEditor {
 
     private(set) var starID: String?
     private(set) var selection: Selection?
+    /// Bumps when the page picks or clears, so Layers can refresh its tree.
+    private(set) var pageEvent = 0
+    /// Bumps after a helper write, so Layers refreshes without waiting on the page.
+    private(set) var writeEvent = 0
+    var hasSource: Bool { source != nil }
     var needsBoardExchange: Bool { starID != nil || lastPushed != .some(nil) }
 
     private let helper: any PreviewEditRunning
@@ -133,6 +141,14 @@ final class PreviewEditor {
     /// Every helper call (inspect, apply, restore) takes its turn on this one chain, so they never overlap.
     private var writeTail: Task<Void, Never>?
     private var generation = 0
+    /// The picked message `source(forPath:)` is waiting on. Finished before the selection update returns.
+    private var pathWait: PathWait?
+    private var pathTimeout: Task<Void, Never>?
+
+    private struct PathWait {
+        let token: UUID
+        let continuation: CheckedContinuation<PreviewSource?, Never>
+    }
 
     init(helper: any PreviewEditRunning,
          root: @escaping (String) -> URL?,
@@ -176,11 +192,22 @@ final class PreviewEditor {
     }
 
     func receive(_ message: PreviewMessage) {
+        let token = pathWait?.token
+        let pickedSource: PreviewSource? = if case .picked(let pick) = message { pick.src } else { nil }
+        let finishesPathWait: Bool = if case .picked = message { token != nil } else { false }
+        defer {
+            if finishesPathWait, let token {
+                completePathWait(token, source: pickedSource)
+            }
+        }
         guard let starID else { return }
         let generation = self.generation
         switch message {
-        case .cleared: clearSelection()
+        case .cleared:
+            notePage()
+            clearSelection()
         case .picked(let next):
+            notePage()
             if next.elementId == nil || next.elementId != pick?.elementId {
                 clearSelection()
             } else if next == pick {
@@ -235,6 +262,48 @@ final class PreviewEditor {
             await enqueue { [weak self] in
                 await self?.performTweak(field: field, value: value, index: index, starID: starID, source: src, generation: generation)
             }.value
+        case .remove:
+            guard let src = source else { return }
+            await enqueue { [weak self] in
+                await self?.performStructure(.remove, starID: starID, source: src, generation: generation)
+            }.value
+        case .move(let target, let position):
+            guard let src = source else { return }
+            await enqueue { [weak self] in
+                await self?.performStructure(.move(target, position), starID: starID, source: src, generation: generation)
+            }.value
+        case .insert(let snippet, let position):
+            guard let src = source else { return }
+            await enqueue { [weak self] in
+                await self?.performStructure(.insert(snippet, position), starID: starID, source: src, generation: generation)
+            }.value
+        }
+    }
+
+    /// Selects `path` in the page and returns that element's source. Waits up to 1.5 seconds
+    /// (`RESELECT_WAIT_MS`) for the picked message. Nil when the page is missing, the path
+    /// cannot be selected, or the message never arrives.
+    func source(forPath path: [Int]) async -> PreviewSource? {
+        guard let page = PreviewPageRegistry.current else { return nil }
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                pathWait = PathWait(token: token, continuation: continuation)
+                pathTimeout?.cancel()
+                pathTimeout = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    self?.completePathWait(token, source: nil)
+                }
+                Task { @MainActor in
+                    let selected = await page.selectPath(path)
+                    if !selected { self.completePathWait(token, source: nil) }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.completePathWait(token, source: nil)
+            }
         }
     }
 
@@ -379,8 +448,85 @@ final class PreviewEditor {
         if let changes = changes(from: reply) {
             histories[starID, default: PreviewEditHistory()].record(changes)
         }
+        noteWrite()
         guard isCurrent(starID, generation) else { return }
         publish(fields: fields(from: reply) ?? selection?.fields, reason: nil, starID: starID)
+    }
+
+    private enum StructureChange {
+        case remove
+        case move(PreviewSource, String)
+        case insert(String, String)
+
+        var op: String {
+            switch self {
+            case .remove: "remove"
+            case .move: "move"
+            case .insert: "insert"
+            }
+        }
+
+        var isMove: Bool {
+            if case .move = self { return true }
+            return false
+        }
+    }
+
+    /// One queued structural edit. `source` is the element that was selected when the edit was requested.
+    private func performStructure(_ change: StructureChange, starID: String, source: PreviewSource, generation: Int) async {
+        guard isCurrent(starID, generation) else { return }
+        if lockReason(starID) != nil {
+            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+            return
+        }
+        guard let root = root(starID) else { return }
+        publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
+        var object: [String: Any] = ["op": change.op, "root": root.path, "src": srcJSON(source)]
+        switch change {
+        case .remove:
+            break
+        case .move(let target, let position):
+            object["target"] = srcJSON(target)
+            object["position"] = position
+        case .insert(let snippet, let position):
+            object["snippet"] = snippet
+            object["position"] = position
+        }
+        let reply = await call(object)
+        guard let reply, isOK(reply) else {
+            if isCurrent(starID, generation) {
+                let reason = change.isMove ? moveRefusal(reply) : reasonText(reply)
+                publish(fields: selection?.fields, reason: reason, starID: starID)
+            }
+            return
+        }
+        if let changes = changes(from: reply) {
+            histories[starID, default: PreviewEditHistory()].record(changes)
+        }
+        noteWrite()
+        guard isCurrent(starID, generation) else { return }
+        publish(fields: selection?.fields, reason: nil, starID: starID)
+        await PreviewPageRegistry.current?.reselect()
+    }
+
+    private func moveRefusal(_ reply: [String: Any]?) -> String {
+        switch reply?["reason"] as? String {
+        case "not-literal": "That part is built by code, so it can't be moved here."
+        case "other-file": "It lives in another file, so it can't move there yet."
+        default: reasonText(reply)
+        }
+    }
+
+    private func notePage() { pageEvent &+= 1 }
+    private func noteWrite() { writeEvent &+= 1 }
+
+    private func completePathWait(_ token: UUID, source: PreviewSource?) {
+        guard pathWait?.token == token else { return }
+        let continuation = pathWait?.continuation
+        pathWait = nil
+        pathTimeout?.cancel()
+        pathTimeout = nil
+        continuation?.resume(returning: source)
     }
 
     /// Undo/redo act on the Star's history, not on one element, so they only need the Star to still be edited.
@@ -400,6 +546,7 @@ final class PreviewEditor {
         // Writes are serialised, so the stacks are as we read them; mutate in place after the await.
         if undo { histories[starID, default: PreviewEditHistory()].didUndo() }
         else { histories[starID, default: PreviewEditHistory()].didRedo() }
+        noteWrite()
         if self.starID == starID, let pick {
             await inspect(pick, starID: starID, generation: generation)
         }
