@@ -1,0 +1,111 @@
+import Foundation
+import OrionAppCore
+import Testing
+@testable import Orion
+
+@MainActor
+struct LiveScreenSessionTests {
+    @Test func openBecomesLiveWithTheDocument() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        await session.open()
+        #expect(session.state == .live)
+        #expect(session.document == "<html>Hi</html>")
+    }
+
+    @Test func pickedCallsInspectAndFillsFields() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        await session.open()
+        session.receive(.picked(src: "App.tsx:0:2", label: "Heading", epoch: 1))
+        await session.settled()
+        #expect(engine.inspectedSources == ["App.tsx:0:2"])
+        #expect(session.fields?["text"]?.editable == true)
+        #expect(session.fields?["text"]?.value == "Hi")
+    }
+
+    @Test func tweakReplacesDocumentAndSetsCanUndo() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        await session.open()
+        session.receive(.picked(src: "App.tsx:0:2", label: "Heading", epoch: 1))
+        await session.settled()
+        await session.tweak(field: "text", value: "Hello", index: nil)
+        #expect(session.document == "<html>Hello</html>")
+        #expect(session.canUndo)
+        #expect(session.canRedo == false)
+        // The tweak moves the element's byte range. The next edit must use that src.
+        #expect(engine.tweakSources == ["App.tsx:0:2"])
+        #expect(session.picked?.src == "App.tsx:4:9")
+    }
+
+    @Test func tweakDropsTheSelectionWhenTheElementIsGone() async {
+        let engine = FakeLiveEngine()
+        engine.tweaked = .ok(document: "<html>gone</html>", src: nil, canUndo: true, canRedo: false)
+        let session = session(engine)
+        await session.open()
+        session.receive(.picked(src: "App.tsx:0:2", label: "Heading", epoch: 1))
+        await session.settled()
+        await session.tweak(field: "text", value: "Hello", index: nil)
+        #expect(session.document == "<html>gone</html>")
+        #expect(session.picked == nil)
+    }
+
+    @Test func stuckMarksTheScreenStuck() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        await session.open()
+        session.receive(.stuck)
+        #expect(session.state == .stuck)
+    }
+
+    @Test func closeCallsLiveCloseOnce() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        await session.open()
+        await session.close()
+        await session.close()
+        #expect(engine.closes == ["abc"])
+    }
+
+    private func session(_ engine: FakeLiveEngine) -> LiveScreenSession {
+        LiveScreenSession(elementID: "frame-1", roomID: "room", boardScreenID: "screen", boardHTML: "<p>Hi</p>", engine: engine)
+    }
+}
+
+@MainActor
+final class FakeLiveEngine: LiveEngine {
+    var opened = LiveOpenResult.ok(
+        session: "abc", document: "<html>Hi</html>", kind: "react",
+        files: ["App.tsx": "Hi"], entry: "App.tsx", editable: true)
+    var inspected = LiveInspectResult.ok(fields: ["text": FieldState(editable: true, value: "Hi")], label: "Hi")
+    var tweaked = LiveTweakResult.ok(document: "<html>Hello</html>", src: "App.tsx:4:9", canUndo: true, canRedo: false)
+    var inspectedSources: [String] = []
+    var tweakSources: [String] = []
+    var closes: [String] = []
+
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult { opened }
+
+    func liveInspect(session: String, src: String) async -> LiveInspectResult {
+        inspectedSources.append(src)
+        return inspected
+    }
+
+    func liveTweak(session: String, src: String, field: String, value: String, index: Int?) async -> LiveTweakResult {
+        tweakSources.append(src)
+        return tweaked
+    }
+
+    func liveHistory(session: String, undo: Bool, src: String?) async -> LiveTweakResult { tweaked }
+
+    func liveSetCode(session: String, files: [String: String]) async -> LiveCodeResult { .ok(document: "<html></html>") }
+
+    func liveClose(session: String) async -> LiveCloseResult {
+        closes.append(session)
+        return .unchanged
+    }
+
+    func livePaste(roomID: String, name: String, code: String, formFactor: String) async -> LivePasteResult {
+        .error("Couldn't create that screen. Try again.")
+    }
+}

@@ -20,13 +20,18 @@ struct NativeCanvasView: View {
     let images: BoardImages
     let screenImage: (String) -> NSImage?
     @State private var interaction: BoardInteraction
+    @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
 
-    init(store: BoardStore, images: BoardImages, screenImage: @escaping (String) -> NSImage?) {
+    init(store: BoardStore, images: BoardImages, engine: any LiveEngine, screenImage: @escaping (String) -> NSImage?) {
         self.store = store
         self.images = images
         self.screenImage = screenImage
-        _interaction = State(initialValue: BoardInteraction(store: store))
+        let live = LiveScreenHost(store: store, engine: engine)
+        let interaction = BoardInteraction(store: store)
+        interaction.onOpenScreen = { [weak live] id in live?.open(id) }
+        _live = State(initialValue: live)
+        _interaction = State(initialValue: interaction)
     }
 
     var body: some View {
@@ -38,6 +43,13 @@ struct NativeCanvasView: View {
             }
             .accessibilityLabel("Canvas")
             BoardEventCatcher(interaction: interaction)
+            // Above the catcher, but the page only accepts clicks inside its frame.
+            if let session = live.session, let box = liveBox(for: session) {
+                LiveScreenView(
+                    document: session.document, loadID: session.loadID, zoom: CGFloat(store.camera.zoom),
+                    commands: session.hostCommands, box: box, state: session.state, usingIt: session.usingIt,
+                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session)
+            }
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction, onImage: pickImage)
         }
@@ -49,7 +61,11 @@ struct NativeCanvasView: View {
         }
         .onChange(of: store.needsInitialFit) { fitIfNeeded() }
         .task(id: store.roomID) { await store.open() }
-        .onDisappear { Task { await store.flushSave() } }
+        .onChange(of: store.selection) { live.closeIfDeselected(store.selection) }
+        .onDisappear {
+            Task { await store.flushSave() }
+            live.sleep()
+        }
         .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers, location in
             receive(providers, at: location)
         }
@@ -62,10 +78,18 @@ struct NativeCanvasView: View {
     private var loadedPictures: Int {
         var found = 0
         for element in store.elements {
-            guard let id = element.customData?["orionLibraryItemId"]?.stringValue else { continue }
-            if images.image(for: id) != nil { found += 1 }
+            if let id = element.customData?["orionLibraryItemId"]?.stringValue, images.image(for: id) != nil { found += 1 }
+            if let screenID = BoardFactory.screenID(fromLink: element.link), screenImage(screenID) != nil { found += 1 }
         }
         return found
+    }
+
+    /// The screen's frame in view points, so the page moves and scales with the camera.
+    private func liveBox(for session: LiveScreenSession) -> CGRect? {
+        guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
+        let box = store.camera.toView(BoardGeometry.box(of: element))
+        guard box.width >= 1, box.height >= 1 else { return nil }
+        return box
     }
 
     private var renderer: BoardRenderer {

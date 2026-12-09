@@ -19,6 +19,12 @@ extension BoardInteraction {
                 store.editingTextID = hit
                 return
             }
+            // A screen frame wakes up instead of being dragged.
+            if clickCount == 2, element.kind == .embeddable {
+                store.select([hit])
+                onOpenScreen?(hit)
+                return
+            }
             let group = groupOf(hit)
             if modifiers.contains(.shift) {
                 store.select(store.selection.isSuperset(of: group) ? store.selection.subtracting(group) : store.selection.union(group))
