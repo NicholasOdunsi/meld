@@ -20,6 +20,7 @@ import type { RoomMessage } from "@/features/rooms/repository";
 import { generateDesignScreen, getDesignScreenGeneration, listRoomDesignScreens } from "@/features/design/design-screen-generation";
 import { dismissMessageProposal } from "@/features/rooms/proposals";
 import { loadRoomScreen } from "@/features/canvas-excalidraw/load-screen";
+import { readRoomExcalidrawBoard, saveRoomExcalidrawBoard } from "@/features/canvas-excalidraw/room-board-actions";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
 import { previewChromeCss, previewTheme } from "@/features/canvas-next/preview-theme";
 import {
@@ -32,6 +33,7 @@ import {
   type FrameResult,
   type StreamArtifact,
 } from "./bridge";
+import { createBoardHandlers } from "./native-board-handlers";
 import { buildStreamSnapshot } from "./stream-snapshot";
 import { parseDesignMention } from "./design-intent";
 import { listRoomScreenFeed, type ScreenFeedRow } from "./screen-feed";
@@ -230,6 +232,7 @@ export function NativeStreamBridge({
 
   useEffect(() => {
     return registerStreamHandler({
+      ...createBoardHandlers(roomId, { read: readRoomExcalidrawBoard, save: saveRoomExcalidrawBoard }),
       startDrawing: (input) => input.roomId === roomId ? startWalyDrawing(input) : Promise.resolve(SEND_FAILED),
       walyDoc: (input) => input.roomId === roomId ? startWalyDoc(input) : Promise.resolve(SEND_FAILED),
       walyDocStatus: (input) => input.roomId === roomId ? readWalyDoc(roomId, input.taskId) : Promise.resolve(SEND_FAILED),

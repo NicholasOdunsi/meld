@@ -72,6 +72,10 @@ extension WebViewController: FrameCommanding {
         return WalyDrawingStatus.parse(value)
     }
 
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? {
+        try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page) as? String
+    }
+
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus {
         let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
         return WalyDocStatus.parse(value)
