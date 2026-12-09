@@ -27,11 +27,14 @@ struct NativeCanvasHost: View {
     var body: some View {
         if let roomID = frame.visibleStream?.roomID {
             let store = frame.boardStore(for: roomID)
-            NativeCanvasView(store: store, images: frame.boardImages, engine: frame, screenImage: { screenImage(for: $0, in: store) })
-                // A new room is a new board, with its own pointer state.
-                .id(roomID)
-                .onChange(of: focusKey(for: store), initial: true) { focus(store) }
-                .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }
+            NativeCanvasView(
+                store: store, images: frame.boardImages, engine: frame, frame: frame,
+                screenImage: { screenImage(for: $0, in: store) }
+            )
+            // A new room is a new board, with its own pointer state.
+            .id(roomID)
+            .onChange(of: focusKey(for: store), initial: true) { focus(store) }
+            .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

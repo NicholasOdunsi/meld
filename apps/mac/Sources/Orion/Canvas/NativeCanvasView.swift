@@ -19,17 +19,17 @@ struct NativeCanvasView: View {
     let store: BoardStore
     let images: BoardImages
     let screenImage: (String) -> NSImage?
-    /// The frame that owns this board, when the live engine is the app frame. Send uses its design route.
-    private let designFrame: FrameModel?
+    /// The same frame the host already owns. Send and build previews both use it.
+    let frame: FrameModel
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
 
-    init(store: BoardStore, images: BoardImages, engine: any LiveEngine, screenImage: @escaping (String) -> NSImage?) {
+    init(store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel, screenImage: @escaping (String) -> NSImage?) {
         self.store = store
         self.images = images
         self.screenImage = screenImage
-        self.designFrame = engine as? FrameModel
+        self.frame = frame
         let live = LiveScreenHost(store: store, engine: engine)
         let interaction = BoardInteraction(store: store)
         interaction.onOpenScreen = { [weak live] id in live?.open(id) }
@@ -56,7 +56,8 @@ struct NativeCanvasView: View {
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(
                 store: store, interaction: interaction, onImage: pickImage,
-                liveSession: live.session, frame: designFrame)
+                liveSession: live.session, frame: frame)
+            StarPreviewLayer(store: store, frame: frame)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
         .clipped()
