@@ -107,6 +107,28 @@ final class AppModel {
         await drain()
     }
 
+    /// Sends one Canvas picture to the Inspiration library through the outbox and
+    /// answers its library id. Nil when it didn't upload; nothing is left queued then.
+    func uploadBoardPicture(_ data: Data) async -> UUID? {
+        let entry: OutboxEntry
+        do {
+            let normalized = try await Self.normalize(CapturedImage(data: data, sourceURL: nil), using: dependencies.normalizer)
+            entry = try await dependencies.outbox.enqueue(normalized, note: nil, sourceURL: nil, roomID: nil)
+        } catch {
+            return nil
+        }
+        // A drain already running may finish before it reaches this entry, so try a second pass.
+        for _ in 0..<2 {
+            let report = await drain()
+            if let uploaded = report.uploaded.first(where: { $0.entryID == entry.id }) {
+                return uploaded.response.itemId
+            }
+            if report.isUnauthorized || report.retryAfter != nil { break }
+        }
+        try? await dependencies.outbox.remove(entry)
+        return nil
+    }
+
     func connect(baseURLString: String, code: String) async throws(ShelfAPIError) {
         let trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme == "http" || url.scheme == "https" else {
@@ -218,7 +240,8 @@ final class AppModel {
         }
     }
 
-    private func drain() async {
+    @discardableResult
+    private func drain() async -> DrainReport {
         let report = await uploader.drain()
         waitingCount = report.remaining
         for uploaded in report.uploaded {
@@ -231,6 +254,7 @@ final class AppModel {
         if report.isUnauthorized { markDisconnected() }
         if iconResetTask == nil { icon = idleIcon }
         if let retryAfter = report.retryAfter { scheduleDrain(after: retryAfter) }
+        return report
     }
 
     private func markDisconnected() {

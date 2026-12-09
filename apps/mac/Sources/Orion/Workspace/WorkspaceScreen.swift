@@ -19,6 +19,7 @@ struct WorkspaceScreen: View {
     @State private var paneBounds: CGRect = .zero
     @State private var paletteBounds: CGRect = .zero
     @State private var canvasFrame = WalyFrameBox()
+    @AppStorage(NativeCanvas.defaultsKey) private var usesNativeCanvas = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -32,8 +33,9 @@ struct WorkspaceScreen: View {
         let showsWalyActions = model.stagedLink != nil || model.developmentSetup != nil
             || model.websiteBuild != nil || model.walyQuestion != nil || model.walyDocUndo != nil
         return ZStack(alignment: .bottom) {
-            // Keeps the app's one web view mounted: its frame bridge feeds the sidebar.
-            if !model.panes.tools.contains(.canvas) {
+            // Keeps the app's one web view mounted: its frame bridge feeds the sidebar
+            // (and reads and saves the native board).
+            if !model.panes.tools.contains(.canvas) || usesNativeCanvas {
                 WebViewHost(webView: webView)
                     .frame(width: 0, height: 0)
                     .opacity(0)
@@ -312,6 +314,10 @@ struct WorkspaceScreen: View {
         .onChange(of: model.panes.tools.contains(.canvas)) { _, visible in
             frame.setWorkspaceCanvas(visible)
         }
+        // The page's tab depends on the switch: only the web Canvas needs "user-flows".
+        .onChange(of: usesNativeCanvas) {
+            frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
+        }
         .onKeyPress(phases: .down) { press in
             if press.key == .escape {
                 waly.cancel()
@@ -560,25 +566,31 @@ struct WorkspaceScreen: View {
                         register: { [weak model] in model?.captures[.browser] = $0 })
         case .canvas:
             // CanvasBoard lays the web view out to fill the pane, so its frame is the web view's.
-            CanvasBoard(frame: frame, webView: webView, focusesWorkspaceScreen: true)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
-                    canvasFrame.rect = $0
+            Group {
+                if usesNativeCanvas {
+                    NativeCanvasHost(frame: frame)
+                } else {
+                    CanvasBoard(frame: frame, webView: webView, focusesWorkspaceScreen: true)
                 }
-                .onAppear {
-                    // Captures only the web view and the frame box, never `self`.
-                    let webView = webView
-                    let box = canvasFrame
-                    model.captures[.canvas] = WalyPaneCapture(screenID: { point in
-                        try? await webView.callAsyncJavaScript(
-                            "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
-                            arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
-                            in: nil, contentWorld: .page
-                        ) as? String
-                    }) { rect in
-                        let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
-                        return (await WalyCapture.snapshot(webView, local: local), nil)
-                    }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
+                canvasFrame.rect = $0
+            }
+            .onAppear {
+                // Captures only the web view and the frame box, never `self`.
+                let webView = webView
+                let box = canvasFrame
+                model.captures[.canvas] = WalyPaneCapture(screenID: { point in
+                    try? await webView.callAsyncJavaScript(
+                        "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
+                        arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
+                        in: nil, contentWorld: .page
+                    ) as? String
+                }) { rect in
+                    let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
+                    return (await WalyCapture.snapshot(webView, local: local), nil)
                 }
+            }
         case .terminal:
             TerminalPane(directory: FileManager.default.homeDirectoryForCurrentUser)
         }

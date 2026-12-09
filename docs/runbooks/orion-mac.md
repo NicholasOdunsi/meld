@@ -167,3 +167,17 @@ Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project
 1. Say “Sketch the sign-up flow with a decision for a valid email.” Waly should open Canvas and focus the new drawing after it saves.
 2. Move a box and check that its arrow stays attached. Edit the text or move a note as you would with any Canvas shape.
 3. With other content near the viewport, ask for a second sketch. It should appear in clear space. Reload the project and confirm both sketches are still on Canvas.
+
+## Native Canvas, Part 1 (board)
+
+Turn on Settings → "Use the new Canvas". Open a project with an existing web board.
+
+1. Every shape from the web board shows in the same place (rectangles, ellipses, diamonds, triangles, lines, arrows, pen, text, frames, Star areas, screens).
+2. Trackpad: two-finger pan, pinch zoom, ⌘-scroll zoom. Zoom reaches 1% and 3000%.
+3. Each dock tool draws; shortcuts V H F P R O Y D L A T 9 E switch tools.
+4. Select, ⇧-select, marquee, move, resize (⇧ keeps shape), delete, ⌘D, ⌘Z, ⇧⌘Z, arrows nudge.
+5. Shape panel changes fill, stroke, thickness, style, corners, opacity and text size; each is one undo step.
+6. Drop a PNG from Finder, paste a copied image, and use the Image tool. All three land and survive a relaunch.
+7. Wait 2 s, quit Orion, open the same project on the website: every change is there and the web can edit it.
+8. Edit on the website, then edit on the Mac without reloading: the Mac shows "This Canvas changed somewhere else." Reload fixes it.
+9. Turn the switch off: the old Canvas is back with the same content.
