@@ -427,6 +427,7 @@ struct PreviewEditorTests {
         func highlightPath(_ path: [Int]?) async {}
         func reselect() async {}
         func open(route: String, values: [String: String]) { opened.append((route, values)) }
+        func reload() {}
         func selectPath(_ path: [Int]) async -> Bool {
             selections.append(path)
             if fail { return false }

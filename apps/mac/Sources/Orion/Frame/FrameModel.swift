@@ -14,16 +14,23 @@ final class FrameModel {
     private(set) var snapshot: FrameSnapshot?
     private(set) var stream: StreamSnapshot?
     let buildPreview = BuildPreview()
+    /// One store for every Star. The canvas host is recreated with the view, so the store lives here.
+    let checkpoints = CheckpointStore()
+    let checkpointing: CheckpointCoordinator
     @ObservationIgnored private(set) lazy var previewEditor = PreviewEditor(
         helper: PreviewEditHelper(node: buildPreview.nodeURL),
         root: { [weak self] starID in self?.buildPreview.worktree(for: starID) },
         lockReason: { [weak self] starID in self?.previewEditLockReason(starID) },
         send: { [weak self] body, starID in
             guard let self, self.previewEditLockReason(starID) == nil else { return false }
+            await self.checkpointing.beforeBuild(starID)
             let choice = self.selectedStreamModel
             let usesBuildProvider = choice.provider == "codex" || choice.provider == "claude"
             return await self.sendStream(body, provider: usesBuildProvider ? choice.provider : nil,
                                          model: usesBuildProvider ? choice.model : nil, starTaskID: starID, build: true)
+        },
+        beforeWrite: { [weak self] starID in
+            await self?.checkpointing.beforeEdit(starID)
         })
 
     func previewEditLockReason(_ starID: String) -> String? {
@@ -293,6 +300,13 @@ final class FrameModel {
     @ObservationIgnored private var timeZoneObserver: (any NSObjectProtocol)?
 
     init() {
+        let store = checkpoints
+        let preview = buildPreview
+        checkpointing = CheckpointCoordinator(
+            store: store,
+            worktree: { preview.worktree(for: $0) },
+            clock: { Date.now }
+        )
         classicProjectIDs = Set(UserDefaults.standard.stringArray(forKey: Self.classicProjectsKey) ?? [])
         timeZoneObserver = NotificationCenter.default.addObserver(
             forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main

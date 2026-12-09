@@ -145,6 +145,8 @@ final class PreviewEditor {
     private let root: (String) -> URL?
     private let lockReason: (String) -> String?
     private let send: @MainActor (String, String) async -> Bool
+    /// Star id, called before a helper write that is allowed to run. Not used for a refused edit.
+    private let beforeWrite: @MainActor (String) async -> Void
     private var source: PreviewSource?
     private var pick: PreviewPick?
     private var selectionID = UUID().uuidString
@@ -166,8 +168,13 @@ final class PreviewEditor {
     init(helper: any PreviewEditRunning,
          root: @escaping (String) -> URL?,
          lockReason: @escaping (String) -> String?,
-         send: @escaping @MainActor (_ body: String, _ starID: String) async -> Bool) {
-        self.helper = helper; self.root = root; self.lockReason = lockReason; self.send = send
+         send: @escaping @MainActor (_ body: String, _ starID: String) async -> Bool,
+         beforeWrite: @escaping @MainActor (String) async -> Void = { _ in }) {
+        self.helper = helper
+        self.root = root
+        self.lockReason = lockReason
+        self.send = send
+        self.beforeWrite = beforeWrite
     }
 
     func toggle(_ id: String) {
@@ -461,13 +468,35 @@ final class PreviewEditor {
         }
     }
 
+    /// Drops line-level undo for one Star. A checkpoint restore puts the files somewhere those edits no longer match.
+    func clearHistory(for starID: String) {
+        histories.removeValue(forKey: starID)
+        guard self.starID == starID, selection != nil else { return }
+        publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+    }
+
+    /// The worktree for a helper write that is allowed to run. A refused edit does not call `beforeWrite`.
+    private func beginWrite(starID: String, generation: Int) async -> URL? {
+        guard isCurrent(starID, generation) else { return nil }
+        if lockReason(starID) != nil {
+            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+            return nil
+        }
+        guard root(starID) != nil else { return nil }
+        await beforeWrite(starID)
+        guard isCurrent(starID, generation) else { return nil }
+        if lockReason(starID) != nil {
+            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
+            return nil
+        }
+        return root(starID)
+    }
+
     /// One queued edit. `source`, `starID` and `generation` are what was selected when the edit was requested;
     /// if the selection moved on before this turn, the edit is dropped without touching the helper.
     private func performTweak(field: String, value: String, index: Int?, starID: String,
                               source: PreviewSource, generation: Int) async {
-        guard isCurrent(starID, generation) else { return }
-        if lockReason(starID) != nil { publish(fields: selection?.fields, reason: selection?.reason, starID: starID); return }
-        guard let root = root(starID) else { return }
+        guard let root = await beginWrite(starID: starID, generation: generation) else { return }
         publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
         var tweak: [String: Any] = ["field": field, "value": value]
         if let index { tweak["index"] = index }
@@ -509,12 +538,7 @@ final class PreviewEditor {
 
     /// One queued structural edit. `source` is the element that was selected when the edit was requested.
     private func performStructure(_ change: StructureChange, starID: String, source: PreviewSource, generation: Int) async {
-        guard isCurrent(starID, generation) else { return }
-        if lockReason(starID) != nil {
-            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
-            return
-        }
-        guard let root = root(starID) else { return }
+        guard let root = await beginWrite(starID: starID, generation: generation) else { return }
         publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
         var object: [String: Any] = ["op": change.op, "root": root.path, "src": srcJSON(source)]
         switch change {
@@ -577,12 +601,7 @@ final class PreviewEditor {
     }
 
     private func performSetClasses(_ names: [String], starID: String, source: PreviewSource, generation: Int) async {
-        guard isCurrent(starID, generation) else { return }
-        if lockReason(starID) != nil {
-            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
-            return
-        }
-        guard let root = root(starID) else { return }
+        guard let root = await beginWrite(starID: starID, generation: generation) else { return }
         publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
         let reply = await call(["op": "setClasses", "root": root.path, "src": srcJSON(source), "classes": names])
         if reply?["reason"] as? String == "not-literal" {
@@ -616,12 +635,7 @@ final class PreviewEditor {
     }
 
     private func performSetToken(name: String, value: String, starID: String, generation: Int) async {
-        guard isCurrent(starID, generation) else { return }
-        if lockReason(starID) != nil {
-            publish(fields: selection?.fields, reason: selection?.reason, starID: starID)
-            return
-        }
-        guard let root = root(starID) else { return }
+        guard let root = await beginWrite(starID: starID, generation: generation) else { return }
         publish(fields: selection?.fields, reason: nil, starID: starID, pending: true)
         let reply = await call(["op": "setToken", "root": root.path, "name": name, "value": value])
         let wrote = await commitEdit(reply, starID: starID, generation: generation, reselect: false)
