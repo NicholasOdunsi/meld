@@ -193,3 +193,17 @@ Turn on Settings → "Use the new Canvas". Open a project with an existing web b
 7. Build Star with a running preview: the app shows inside its Star area and follows pan and zoom.
 8. Edit preview: pick a heading, change text and colour; the file changes on disk; Undo works.
 9. Sizes: phone, tablet and desktop show next to the Star area, each with the right layout; Sizes off removes them.
+
+## Native Canvas, Part 3 (visual editing)
+
+On a Next.js + Tailwind Build Star with its preview running and Edit preview on:
+
+1. Layers lists the page; hovering a row outlines the element; clicking selects it.
+2. Drag a card above its sibling: the page and the file both change; Undo puts it back.
+3. Drag an element out of a .map() list: the "built by code" message shows and nothing changes.
+4. Add a Button after a heading; Remove it; Undo brings it back.
+5. Styles: remove a class and add one; the page updates once per pause.
+6. Brand: change the primary colour; every place using it changes.
+7. Pages: every page is listed; clicking one navigates the preview.
+8. History: an edit and a build each left a checkpoint; Go back restores the files and keeps a "Before going back" checkpoint; going back to that restores the newer state.
+9. `git status` and `git log` in the build's worktree show no commits or staged files from Orion.
