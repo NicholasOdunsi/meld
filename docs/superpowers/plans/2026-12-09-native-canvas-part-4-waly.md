@@ -59,6 +59,8 @@ public struct WalyDrawingSpec: Decodable, Equatable, Sendable {
 }
 
 public enum WalyDrawingFetch: Equatable, Sendable { case pending, ready(WalyDrawingSpec), failed; public static func parse(_ json: String) -> WalyDrawingFetch }
+// readWalyDrawing answers {status:"pending"}, {status:"ready", drawing} or, on any failure,
+// {status:"error", message}. It never sends "failed", so "error" and anything unreadable → .failed.
 
 public enum WalyDrawingLayout {
     public static func anchorID(taskID: String) -> String                       // "waly-<taskId>:title"
@@ -72,13 +74,14 @@ public enum WalyDrawingLayout {
 ```
 
 Rules for `elements`:
+- Node boxes are placed relative to the smallest column and row in the drawing, as `drawingSkeleton` does: `x = (column − min column) × 340`, `y = 64 + (row − min row) × 210`, size 240×120. A drawing whose columns start at 2 still starts at x 0.
 - Node label text: `BoardFactory.text` with `containerId` = node id, `textAlign: "center"`, `verticalAlign: "middle"`, fontSize 18, centred in the node box, and the node's `boundElements` lists it (`type: "text"`).
 - Arrows go from the centre-right of the `from` node to the centre-left of the `to` node when `to.column > from.column`, bottom-centre → top-centre when `to.row > from.row`, otherwise centre → centre. Each gets `startBinding`/`endBinding` (`focus: 0, gap: 4`) and is added to both nodes' `boundElements` (`type: "arrow"`). An edge label is a text element with `containerId` = arrow id, fontSize 16, at the arrow's midpoint.
 - Text sizes come from `BoardTextLayout`-equivalent maths, but pure: width = `max(1, longest line count) × fontSize × 0.6`, height = `lines × fontSize × 1.25`. A pure approximation is fine here because Excalidraw re-measures on load.
 
 Behaviour (`WalyDrawing.draw` with native on): the same messages as today ("Drawing on Canvas…", pill "Added your drawing to Canvas", the same failure copy). Poll every 1.5 s up to the same 150 s. When `.ready`, if the board doesn't yet contain `anchorID`, `store.edit { $0.append(contentsOf: placed(...near: centre of the current view...)) }`, then fit the camera to the new elements. The store is `frame.boardStore(for: roomID)`.
 
-- [ ] **Step 1: Failing tests**: a 3-node, 2-edge drawing → 1 title + 3 shapes + 3 labels + 2 arrows; ids as specified; the decision node is a diamond; the note is dashed; bindings and boundElements are consistent both ways; `position` with no occupied returns origin, with a blocker returns the closest free candidate (copy the cases from `apps/web/src/features/canvas-excalidraw/waly-drawing-layout.test.ts` one for one); `WalyDrawingFetch.parse` for ready/pending/failed. Also a test that applying the same task twice adds the elements once.
+- [ ] **Step 1: Failing tests**: a 3-node, 2-edge drawing → 1 title + 3 shapes + 3 labels + 2 arrows; ids as specified; the decision node is a diamond; the note is dashed; bindings and boundElements are consistent both ways; `position` with no occupied returns origin, with a blocker returns the closest free candidate (copy the cases from `apps/web/src/features/canvas-excalidraw/waly-drawing-layout.test.ts` one for one); `WalyDrawingFetch.parse` for ready, pending, `{"status":"error","message":"…"}` (→ `.failed`) and garbage (→ `.failed`); a drawing whose columns start at 2 still starts at x 0. Also a test that applying the same task twice adds the elements once.
 - [ ] **Step 2–4:** implement, run, then by eye: say "draw the sign-up flow" with native on, take a screenshot, and open the same board on the website to confirm it renders there too.
 - [ ] **Step 5: Commit** — `git commit -m "Waly draws on the native Canvas"`.
 

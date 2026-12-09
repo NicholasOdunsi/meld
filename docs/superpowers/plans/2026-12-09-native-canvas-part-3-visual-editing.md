@@ -17,7 +17,7 @@
 - After any helper build, `pnpm --filter @meld/preview-edit build` must be run and the regenerated `apps/mac/Sources/Orion/Resources/PreviewEdit/*` committed (CI checks this).
 - Edits are refused while the build is running or waiting on approval (existing `lockReason`).
 - Every write is undoable through `PreviewEditHistory` (record `changes`).
-- Checkpoints: ref namespace `refs/orion/checkpoints/<starId lowercased>`; keep at most 100 (older ones become unreachable on the next write); never run `git checkout`, `reset`, `stash`, or `commit` on the user's branch.
+- Checkpoints: ref namespace `refs/orion/checkpoints/<starId lowercased>`; the History tab lists the newest 100. Each checkpoint's parent is the one before it, so older ones stay reachable through the chain. That's accepted: git stores each file version once, so the chain only grows by what actually changed. Never run `git checkout`, `reset`, `stash`, or `commit` on the user's branch.
 - Panel copy exactly as written.
 
 ## File map
@@ -73,6 +73,7 @@ apps/mac/Sources/Orion/Project/PreviewEditor.swift   3.5–3.7  new requests
 **Files:**
 - Create: `packages/preview-edit/src/structure.ts`, `structure.test.ts`, `snippets.ts`, `snippets.test.ts`
 - Modify: `packages/preview-edit/src/cli.ts` (three new ops)
+- Modify: `packages/preview-edit/src/edit-session.ts` (export `resolveInRoot`, which is module-private today, so the new cli wrappers reuse its checks instead of copying them)
 
 **Read first:** `edit-session.ts` (how `apply` finds a file with `resolveInRoot`, reads it, checks size, locates the element with `locateElementAt`, writes, and builds `changes`), `locate-element.ts`.
 
@@ -114,7 +115,7 @@ Rules:
 
 **Files:**
 - Create: `packages/preview-edit/src/project-styles.ts` (+ test), `pages.ts` (+ test)
-- Modify: `packages/preview-edit/src/cli.ts`
+- Modify: `packages/preview-edit/src/cli.ts`, `packages/preview-edit/package.json` (add `postcss`)
 
 **Interfaces (cli ops):**
 
@@ -169,12 +170,13 @@ public enum CheckpointPlan {
 - Produces (`CheckpointStore`, `@MainActor @Observable final class`): `init(git: any GitRunning = SystemGit())`, `func list(starID:worktree:) async -> [Checkpoint]`, `func save(_ label: String, starID:worktree:) async -> Checkpoint?`, `func restore(_ checkpoint: Checkpoint, starID:worktree:) async -> Bool`, and `protocol GitRunning: Sendable { func run(_ arguments: [String], in directory: URL, environment: [String: String]) async -> (status: Int32, output: String) }`. `SystemGit` runs `/usr/bin/git` with a 20 s timeout, in the same style as `PreviewEditHelper`.
 
 Rules:
+- `commit-tree` needs an author and committer, and fails ("Please tell me who you are") on a Mac or test machine with no git identity configured. Always pass `GIT_AUTHOR_NAME=Orion`, `GIT_AUTHOR_EMAIL=orion@localhost`, `GIT_COMMITTER_NAME=Orion`, `GIT_COMMITTER_EMAIL=orion@localhost` in its environment. These commits never land on the user's branch.
 - `save`: temp index at `FileManager.default.temporaryDirectory/orion-checkpoint-<uuid>.index`, deleted afterwards. Reads the current ref (`git rev-parse --verify -q <ref>`) as the parent, runs `snapshot`, substitutes `<TREE>` with the `write-tree` output, then `git update-ref <ref> <commit>`. If the new tree equals the parent's tree (`git rev-parse <parent>^{tree}`), it doesn't make a new checkpoint and returns the parent.
-- `restore`: first `save("Before going back", …)` (so restoring is undoable), then deletes the files added since the target (`git diff --name-status <target> <justSaved>` → `addedFiles`), then `git restore --source=<target> --worktree -- .`. Never touches HEAD or the index.
+- `restore`: first `save("Before going back", …)` (so restoring is undoable; if nothing changed since the newest checkpoint, `save` returns that one, which already holds the current state, and no "Before going back" row is added), then deletes the files added since the target (`git diff --name-status <target> <justSaved>` → `addedFiles`), then `git restore --source=<target> --worktree -- .`. Never touches HEAD or the index.
 - On a worktree with no commits (`read-tree HEAD` fails), use `["read-tree", "--empty"]` instead.
 
 - [ ] **Step 1: Failing pure tests** for every `CheckpointPlan` function.
-- [ ] **Step 2: Failing integration test** in `CheckpointStoreTests` using a real temp git repo (`git init`, commit one file, `SystemGit()`): save → edit file + add a new file → save → restore the first → the edit is undone, the new file is gone, `git status --porcelain` shows only the original state, `git log` on the branch still has one commit, and `list` now has three checkpoints (the newest is "Before going back").
+- [ ] **Step 2: Failing integration test** in `CheckpointStoreTests` using a real temp git repo (`git init`, commit one file, `SystemGit()`): save → edit file + add a new file → save → edit the file again (not saved) → restore the first → the edit is undone, the new file is gone, `git status --porcelain` shows only the original state, `git log` on the branch still has one commit, and `list` now has three checkpoints (the newest is "Before going back"). Add a second case: restoring right after a save (no unsaved change) adds no checkpoint. Run git in the test with `HOME` pointed at an empty temp dir, so a missing global identity is covered.
 - [ ] **Step 3: Implement.** **Step 4: Run** both. **Step 5: Commit** — `git commit -m "Native Canvas: checkpoints for build worktrees"`.
 
 ---

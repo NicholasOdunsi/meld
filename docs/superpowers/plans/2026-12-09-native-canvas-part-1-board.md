@@ -587,6 +587,14 @@ struct BoardDocumentTests {
         #expect(throws: BoardDocumentError.tooLarge) { try BoardDocument(elements: heavy).encoded() }
     }
 
+    @Test func measuresTheLimitTheWayTheWebDoes() throws {
+        // 2.1M "é" is 4.2 MB of UTF-8 but 2.1M JavaScript characters, which the web accepts.
+        let accented = BoardElement(id: "t", type: "text", fields: ["text": .string(String(repeating: "é", count: 2_100_000))])
+        let data = try BoardDocument(elements: [accented]).encoded()
+        #expect(data.count > BoardDocument.maxBytes)
+        #expect(try BoardDocument.decode(data).elements.count == 1)
+    }
+
     @Test func parsesReadResults() throws {
         let ok = BoardReadResult.parse(#"{"status":"ok","revision":7,"elements":[{"id":"a","type":"rectangle"}],"screens":[]}"#)
         #expect(ok == .ok(revision: 7, document: BoardDocument(elements: [BoardElement(id: "a", type: "rectangle", fields: [:])])))
@@ -653,8 +661,13 @@ public struct BoardDocument: Equatable, Sendable {
         id.range(of: #"^[a-z][a-z0-9_-]{0,63}$"#, options: .regularExpression) != nil
     }
 
+    /// The web measures the 4 MB limit with JavaScript's `string.length` (UTF-16 units), not UTF-8
+    /// bytes. Count the same way, or a board with accented or non-Latin text that the web saves
+    /// happily would be "full" on the Mac.
+    static func webLength(_ data: Data) -> Int { String(decoding: data, as: UTF8.self).utf16.count }
+
     public static func decode(_ data: Data) throws(BoardDocumentError) -> BoardDocument {
-        guard data.count <= maxBytes, let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.version == 1 else {
+        guard webLength(data) <= maxBytes, let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.version == 1 else {
             throw .malformed
         }
         return try validated(elements: wire.elements, screens: wire.screens)
@@ -677,7 +690,7 @@ public struct BoardDocument: Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(Wire(version: 1, elements: live, screens: screens)) else { throw .malformed }
-        guard data.count <= Self.maxBytes else { throw .tooLarge }
+        guard Self.webLength(data) <= Self.maxBytes else { throw .tooLarge }
         return data
     }
 
@@ -738,7 +751,7 @@ public enum BoardSaveResult: Equatable, Sendable {
 - [ ] **Step 6: Run the tests**
 
 Run: `cd apps/mac && swift test --filter BoardDocumentTests 2>&1 | tail -5`
-Expected: 7 tests pass. If `roundTripKeepsEveryKey` fails on a number such as `127.5` vs `127.5`, check that `BoardValue` decodes `Int` before `Double` (Task 1.1). Don't loosen the test.
+Expected: 8 tests pass. If `roundTripKeepsEveryKey` fails on a number such as `127.5` vs `127.5`, check that `BoardValue` decodes `Int` before `Double` (Task 1.1). Don't loosen the test.
 
 - [ ] **Step 7: Commit**
 
@@ -1582,6 +1595,7 @@ public enum BoardFactory {
 
 ```swift
 import CoreGraphics
+import Foundation
 import Testing
 @testable import OrionAppCore
 
@@ -1901,7 +1915,7 @@ public enum BoardEditing {
 }
 ```
 
-- [ ] **Step 4: Run** — `swift test --filter BoardEditingTests` → 7 pass. The test helpers use `Data`; add `import Foundation` at the top of the test file if the compiler asks.
+- [ ] **Step 4: Run** — `swift test --filter BoardEditingTests` → 7 pass.
 - [ ] **Step 5: Commit** — `git commit -m "Native Canvas: board editing operations"`.
 
 ---
@@ -2478,6 +2492,11 @@ final class FakeBoardSource: BoardSource {
 
 @MainActor
 struct BoardStoreTests {
+    /// BoardStore holds its source weakly (FrameModel owns the stores), so a test must keep its
+    /// fake alive. `store(FakeBoardSource())` would free it at once: the board then "fails to load"
+    /// and every edit is silently ignored.
+    private let source = FakeBoardSource()
+
     private func rect(_ id: String) -> BoardElement {
         BoardElement(id: id, type: "rectangle", fields: ["x": .int(0), "y": .int(0), "width": .int(10), "height": .int(10)])
     }
@@ -2524,8 +2543,9 @@ struct BoardStoreTests {
     }
 
     @Test func aGestureIsOneUndoStep() async {
-        let store = store(FakeBoardSource())
+        let store = store(source)
         await store.open()
+        #expect(store.load == .ready)
         store.beginChange()
         store.applyLive { $0.append(rect("a")) }
         store.applyLive { $0[0].x = 50 }
@@ -2552,8 +2572,9 @@ struct BoardStoreTests {
     }
 
     @Test func boardOverTheLimitUndoesTheEdit() async {
-        let store = store(FakeBoardSource())
+        let store = store(source)
         await store.open()
+        #expect(store.load == .ready)
         store.edit { elements in
             for index in 0..<30 {
                 elements.append(BoardElement(id: "h\(index)", type: "text", fields: ["text": .string(String(repeating: "x", count: 150_000))]))
@@ -2565,8 +2586,9 @@ struct BoardStoreTests {
     }
 
     @Test func selectionDropsWhatUndoRemoves() async {
-        let store = store(FakeBoardSource())
+        let store = store(source)
         await store.open()
+        #expect(store.load == .ready)
         store.edit { $0.append(rect("a")) }
         store.select(["a"])
         store.undo()
@@ -2609,6 +2631,8 @@ final class BoardStore {
     private(set) var needsInitialFit = false
 
     @ObservationIgnored let ids: BoardIDs
+    /// Weak because FrameModel is the source and also owns its stores (Task 1.15). Callers keep
+    /// the source alive; tests hold their fake in a stored property.
     @ObservationIgnored private weak var source: (any BoardSource)?
     @ObservationIgnored private let clock: () -> Double
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -2819,6 +2843,10 @@ struct BoardColorTests {
         #expect(BoardColor.adapted(ink, dark: false) == ink)
         let red = BoardRGBA(r: 1, g: 0, b: 0, a: 1)
         #expect(BoardColor.adapted(red, dark: true) == red)
+        let blue = BoardRGBA(r: 0, g: 0, b: 1, a: 1)
+        #expect(BoardColor.adapted(blue, dark: true) == blue)
+        let navy = BoardRGBA(r: 0.05, g: 0.05, b: 0.25, a: 1)
+        #expect(BoardColor.adapted(navy, dark: true) == navy)
     }
 }
 ```
@@ -2832,9 +2860,13 @@ import Testing
 
 @MainActor
 struct BoardInteractionNavigationTests {
+    /// Kept here: BoardStore holds its source weakly.
+    private let source = FakeBoardSource()
+
     private func ready() async -> (BoardStore, BoardInteraction) {
-        let store = BoardStore(roomID: "main", source: FakeBoardSource(), ids: .counting(now: 1), clock: { 0 })
+        let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
+        #expect(store.load == .ready)
         store.viewSize = CGSize(width: 800, height: 600)
         return (store, BoardInteraction(store: store))
     }
@@ -2893,11 +2925,14 @@ public enum BoardColor {
         return BoardRGBA(r: r, g: g, b: b, a: a)
     }
 
-    /// In dark mode, near-black ink is drawn off-white so it stays readable. Other colours are unchanged.
+    /// In dark mode, near-black ink (dark and nearly grey) is drawn off-white so it stays readable.
+    /// Saturated colours are unchanged, even dark ones: pure red and pure blue have a luminance
+    /// under 0.25, so a luminance-only rule would turn them white.
     public static func adapted(_ colour: BoardRGBA, dark: Bool) -> BoardRGBA {
         guard dark else { return colour }
-        let luminance = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b
-        return luminance < 0.25 ? BoardRGBA(r: 0.976, g: 0.976, b: 0.976, a: colour.a) : colour
+        let brightest = max(colour.r, colour.g, colour.b)
+        let spread = brightest - min(colour.r, colour.g, colour.b)
+        return brightest < 0.3 && spread < 0.1 ? BoardRGBA(r: 0.976, g: 0.976, b: 0.976, a: colour.a) : colour
     }
 }
 ```
@@ -3109,7 +3144,7 @@ struct BoardRenderer {
     private func drawGrid(in context: inout GraphicsContext, size: CGSize) {
         let step = (camera.zoom >= 0.4 ? 24.0 : 120.0) * camera.zoom
         guard step >= 6 else { return }
-        let origin = camera.toView(.zero)
+        let origin = camera.toView(CGPoint.zero) // bare `.zero` is ambiguous between the CGPoint and CGRect overloads
         var y = origin.y.truncatingRemainder(dividingBy: step)
         while y < size.height {
             var x = origin.x.truncatingRemainder(dividingBy: step)
@@ -3919,9 +3954,13 @@ import Testing
 
 @MainActor
 struct BoardInteractionCreateTests {
+    /// Kept here: BoardStore holds its source weakly.
+    private let source = FakeBoardSource()
+
     private func ready() async -> (BoardStore, BoardInteraction) {
-        let store = BoardStore(roomID: "main", source: FakeBoardSource(), ids: .counting(now: 1), clock: { 0 })
+        let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
+        #expect(store.load == .ready)
         store.viewSize = CGSize(width: 800, height: 600)
         return (store, BoardInteraction(store: store))
     }
@@ -4450,6 +4489,9 @@ import Testing
 
 @MainActor
 struct BoardImagesTests {
+    /// Kept here: BoardStore holds its source weakly.
+    private let source = FakeBoardSource()
+
     private func pngData() throws -> Data {
         let image = NSImage(size: NSSize(width: 960, height: 480))
         image.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 960, height: 480).fill(); image.unlockFocus()
@@ -4458,8 +4500,9 @@ struct BoardImagesTests {
     }
 
     @Test func placesAnUploadedPictureScaledDown() async throws {
-        let store = BoardStore(roomID: "main", source: FakeBoardSource(), ids: .counting(now: 1), clock: { 0 })
+        let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
+        #expect(store.load == .ready)
         let item = UUID()
         let images = BoardImages(upload: { _, _ in item }, fetch: { _ in nil })
         let placed = await images.place(try pngData(), mimeType: "image/png", at: CGPoint(x: 0, y: 0), in: store)
@@ -4473,8 +4516,9 @@ struct BoardImagesTests {
     }
 
     @Test func failedUploadAddsNothing() async throws {
-        let store = BoardStore(roomID: "main", source: FakeBoardSource(), ids: .counting(now: 1), clock: { 0 })
+        let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
+        #expect(store.load == .ready)
         let images = BoardImages(upload: { _, _ in nil }, fetch: { _ in nil })
         #expect(await images.place(try pngData(), mimeType: "image/png", at: .zero, in: store) == false)
         #expect(store.elements.isEmpty)
@@ -4482,8 +4526,9 @@ struct BoardImagesTests {
     }
 
     @Test func refusesHugeOrNonImageData() async throws {
-        let store = BoardStore(roomID: "main", source: FakeBoardSource(), ids: .counting(now: 1), clock: { 0 })
+        let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
+        #expect(store.load == .ready)
         let images = BoardImages(upload: { _, _ in UUID() }, fetch: { _ in nil })
         #expect(await images.place(Data("not an image".utf8), mimeType: "image/png", at: .zero, in: store) == false)
         #expect(store.elements.isEmpty)
@@ -4516,7 +4561,8 @@ struct BoardImagesTests {
   - `FrameModel.boardStore(for roomID: String) -> BoardStore` (cached per room id, source = `self`)
   - `FrameModel.canvasTab(visible: Bool) -> String` returns `"user-flows"` only when visible **and** native is off, otherwise `"conversation"`. Use it at the three places that currently write `"user-flows"` (lines ~276, ~368, ~397).
   - `FrameModel.boardImages: BoardImages` (one for the app, built from the existing Inspiration upload path)
-  - `struct NativeCanvasHost: View { init(frame: FrameModel) }` resolves `frame.visibleStream?.roomID`, shows `NativeCanvasView`, and maps `screenImage` ids: `ds-<uuid>` → the `StreamScreen` with that id in `frame.visibleStream?.screens` → `ScreenCardStore.shared.image(for:)`; other ids → `nil` for now (Part 2 renders board-only screens).
+  - `struct NativeCanvasHost: View { init(frame: FrameModel) }` resolves `frame.visibleStream?.roomID`, shows `NativeCanvasView(...).id(roomID)`, and maps `screenImage` ids: a board id `ds-<uuid>` → strip the `ds-` prefix and find the `StreamScreen` in `frame.visibleStream?.screens` whose `id` matches it case-insensitively (stream ids are the bare design-screen uuid; the web makes board ids with `boardScreenId()` in `board-screen-id.ts`) → `ScreenCardStore.shared.image(for:)`; other ids → `nil` for now (Part 2 renders board-only screens).
+  - **The `.id(roomID)` is required.** `NativeCanvasView` keeps its `BoardInteraction` in `@State`, created once from the first store. Without a new identity per room, switching rooms would draw the new room's board while clicks and keys still edit the old one.
   - Star focus: `FrameModel` already exposes `canvasStarID`/`workspaceScreenFocus`. In `NativeCanvasHost`, `.onChange(of: frame.canvasStarID)` finds the element with id `"star-section-" + id.lowercased()`, creating a 960×640 frame named after the Star (via `store.edit`) at the right of the content if it's missing, then fits the camera to it with `BoardCamera.fitting(…, maxZoom: 1)`. `workspaceScreenFocus` finds the embeddable whose link is `orion-screen://ds-<screenId lowercased>` and fits to it.
 
 Why the tab change matters: if the web Canvas is mounted in the hidden page while the native board is open, both would save the same board and keep producing conflicts. With native on, the page stays on the conversation tab.
@@ -4551,10 +4597,10 @@ struct NativeCanvasWiringTests {
 }
 ```
 
-- [ ] **Step 2: Implement** per the interface list. `NativeCanvas.isOn` reads `UserDefaults.standard.bool(forKey: defaultsKey)`. `NativeCanvasToggle` uses `@AppStorage(NativeCanvas.defaultsKey)`. In `WorkspaceScreen` and `ProjectScreen`, replace `CanvasBoard(...)` with:
+- [ ] **Step 2: Implement** per the interface list. `NativeCanvas.isOn` reads `UserDefaults.standard.bool(forKey: defaultsKey)` (for non-view code such as `canvasTab`). `NativeCanvasToggle` uses `@AppStorage(NativeCanvas.defaultsKey)`. Views must also read the switch through `@AppStorage(NativeCanvas.defaultsKey) private var nativeCanvas = false`, not `NativeCanvas.isOn`: a plain `UserDefaults` read isn't observed, so flipping the switch wouldn't swap the Canvas until something else redrew. When the switch changes while a Canvas is open, call the same `FrameModel` method that sets the page's tab, so the web Canvas is unmounted (native on) or mounted again (native off). In `WorkspaceScreen` and `ProjectScreen`, replace `CanvasBoard(...)` with:
 
 ```swift
-if NativeCanvas.isOn {
+if nativeCanvas {
     NativeCanvasHost(frame: frame)
 } else {
     CanvasBoard(frame: frame, webView: webView /* existing arguments unchanged */)
@@ -4593,3 +4639,4 @@ Turn on Settings → "Use the new Canvas". Open a project with an existing web b
 - Spec coverage: board format and compatibility (1.1, 1.2, 1.15 step 7), tools and shortcuts (1.5, 1.11, 1.12, 1.13), pan/zoom (1.3, 1.10), undo (1.7, 1.9), saving and conflicts (1.7, 1.8, 1.9, 1.10 banner), images (1.14), switch and wiring (1.15), Star/screen focus (1.15), errors table (1.9 full board, 1.10 banners, 1.14 picture failure), performance (1.15 step 4).
 - Not in Part 1 by design: live screens, Tweak/Code panels, build previews (Part 2). Board-only `screens[]` render as placeholders until Part 2 Task 2.2.
 - Known simplifications (accepted in the spec): rotated elements can't be resized (only moved); frames don't clip their children; arrows are drawn straight even when Excalidraw stored them as curved.
+- **Gaps while the switch is on, before later parts land.** With native on, the hidden page stays on the conversation tab, so `window.__orionBoard` never mounts. Two things that go through the web board stop working until their part ships: Waly's "draw on Canvas" (`FrameModel.applyWalyDrawing` keeps answering `pending` and times out after 150 s; fixed by Part 4 Task 4.1) and Build previews inside Star areas (`CanvasBoard` asks `__orionBoard.previewFrame`; fixed by Part 2 Task 2.6). The switch starts off, so only someone who opts in sees this. Add both lines to the Part 1 runbook checklist as known gaps, so they aren't reported as bugs.
