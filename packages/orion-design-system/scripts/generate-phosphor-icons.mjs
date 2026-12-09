@@ -80,6 +80,7 @@ export const ICONS = {
   arrowUpRight: "arrow-up-right",
   textT: "text-t",
   image: "image",
+  code: "code",
   eraser: "eraser",
   shapes: "shapes",
   minus: "minus",

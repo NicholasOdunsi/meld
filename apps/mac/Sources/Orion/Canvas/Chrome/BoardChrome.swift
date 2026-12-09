@@ -2,7 +2,7 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// Everything drawn over the board: status, the tool dock, zoom, and the shape or tweak panel.
+/// Everything drawn over the board: status, the tool dock, zoom, the shape or tweak panel, and paste code.
 struct BoardChrome: View {
     let store: BoardStore
     let interaction: BoardInteraction
@@ -10,14 +10,15 @@ struct BoardChrome: View {
     var onImage: () -> Void = {}
     /// Set while a screen is awake. The tweak panel replaces the shape panel for that time.
     var liveSession: LiveScreenSession? = nil
-    /// Used to send "Tell Orion" through the existing design route. Nil in tests that only draw chrome.
+    /// Used to send "Tell Orion" through the existing design route, and to paste code. Nil in tests that only draw chrome.
     var frame: FrameModel? = nil
     @Environment(\.colorScheme) private var scheme
+    @State private var pasteOpen = false
 
     var body: some View {
         ZStack {
             statusStack
-            HStack { CanvasDock(store: store, onImage: onImage); Spacer() }
+            HStack { CanvasDock(store: store, onImage: onImage, onCode: openPaste); Spacer() }
                 .padding(.leading, OrionSpacing.md)
             VStack { Spacer(); HStack { Spacer(); ZoomControl(store: store) } }
                 .padding(OrionSpacing.md)
@@ -35,7 +36,26 @@ struct BoardChrome: View {
                 Spacer()
             }
             .padding(OrionSpacing.md)
+            if pasteOpen, let engine = frame {
+                ZStack {
+                    Color.black.opacity(0.25)
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                    PasteCodeSheet(
+                        engine: engine,
+                        store: store,
+                        onOpen: { interaction.onOpenScreen?($0) },
+                        onDismiss: { pasteOpen = false }
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+    }
+
+    private func openPaste() {
+        guard frame != nil else { return }
+        pasteOpen = true
     }
 
     private var statusStack: some View {

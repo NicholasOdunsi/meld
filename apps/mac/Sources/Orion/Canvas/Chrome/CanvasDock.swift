@@ -7,6 +7,8 @@ struct CanvasDock: View {
     let store: BoardStore
     /// Task 1.14 opens the picture picker. The image button also selects the image tool.
     let onImage: () -> Void
+    /// Opens the paste-code sheet. This button is not a drawing tool.
+    var onCode: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
     @State private var shapesOpen = false
@@ -43,6 +45,9 @@ struct CanvasDock: View {
             }
             DockButton(icon: CanvasIcons.icon(for: .image), label: CanvasIcons.tooltip(.image), active: store.tool == .image) {
                 choose(.image)
+            }
+            DockButton(icon: .code, label: "Paste code", active: false) {
+                onCode()
             }
             DockButton(icon: CanvasIcons.icon(for: .eraser), label: CanvasIcons.tooltip(.eraser), active: store.tool == .eraser) {
                 choose(.eraser)
