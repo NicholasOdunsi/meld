@@ -194,7 +194,7 @@ struct BoardRenderer {
         }
         guard selected.count == 1, let only = selected.first, only.angle == 0 else { return }
         let box = camera.toView(BoardGeometry.box(of: only)).insetBy(dx: -4, dy: -4)
-        for handle in BoardHandleDrawing.points(of: box) {
+        for handle in BoardHandle.allCases.map({ BoardHandles.position($0, of: box) }) {
             let square = CGRect(x: handle.x - 4, y: handle.y - 4, width: 8, height: 8)
             context.fill(Path(square), with: .color(.white))
             context.stroke(Path(square), with: .color(selectionColor), lineWidth: 1)
@@ -216,14 +216,5 @@ struct BoardRenderer {
         case "dotted": StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: [1.5, 6 + width])
         default: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
         }
-    }
-}
-
-/// The eight handle positions of a box (Task 1.11 adds hit-testing in OrionAppCore's BoardHandles).
-enum BoardHandleDrawing {
-    static func points(of box: CGRect) -> [CGPoint] {
-        [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.midX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
-         CGPoint(x: box.maxX, y: box.midY), CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.midX, y: box.maxY),
-         CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.minX, y: box.midY)]
     }
 }
