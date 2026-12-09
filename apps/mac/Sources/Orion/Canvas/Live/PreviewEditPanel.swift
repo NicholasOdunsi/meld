@@ -5,39 +5,56 @@ import SwiftUI
 /// Native replacement for the web preview-edit panel. Every control goes through `PreviewEditor.handle`.
 struct PreviewEditPanel: View {
     let editor: PreviewEditor
+    private let seed: [LayerNode]
+    @State private var tab: PreviewEditTab
     @State private var instruction = ""
     @State private var contentHeight: CGFloat = 0
     @FocusState private var instructionFocused: Bool
+    @FocusState private var panelFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
-    init(editor: PreviewEditor) {
+    init(editor: PreviewEditor, tab: PreviewEditTab = .edit, seed: [LayerNode] = []) {
         self.editor = editor
+        self.seed = seed
+        _tab = State(initialValue: tab)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: OrionSpacing.md) {
-                Text("Edit preview")
-                    .font(OrionFont.ui(size: 13, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
+                PreviewEditTabBar(
+                    tab: tab,
+                    structureEnabled: structureEnabled,
+                    choose: { tab = $0; panelFocused = true },
+                    insert: { snippet, position in insertSnippet(snippet, position) },
+                    remove: {
+                        panelFocused = true
+                        removeSelection()
+                    }
+                )
                 if let bannerText {
                     PreviewEditBanner(text: bannerText)
                 }
-                if showsFields {
-                    PreviewEditFields(rows: model.rows, enabled: controlsEnabled, detail: readOnlyDetail, onCommit: commit)
+                switch tab {
+                case .edit:
+                    if showsFields {
+                        PreviewEditFields(rows: model.rows, enabled: controlsEnabled, detail: readOnlyDetail, onCommit: commit)
+                    }
+                    PreviewEditFooter(
+                        canUndo: canUndo,
+                        canRedo: canRedo,
+                        canType: controlsEnabled,
+                        canSend: canSend,
+                        instruction: $instruction,
+                        instructionFocused: $instructionFocused,
+                        onUndo: { send(.undo) },
+                        onRedo: { send(.redo) },
+                        onSend: describe,
+                        onClose: { send(.close) }
+                    )
+                case .layers:
+                    LayersTab(editor: editor, seed: seed) { panelFocused = true }
                 }
-                PreviewEditFooter(
-                    canUndo: canUndo,
-                    canRedo: canRedo,
-                    canType: controlsEnabled,
-                    canSend: canSend,
-                    instruction: $instruction,
-                    instructionFocused: $instructionFocused,
-                    onUndo: { send(.undo) },
-                    onRedo: { send(.redo) },
-                    onSend: describe,
-                    onClose: { send(.close) }
-                )
             }
             .padding(OrionSpacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -55,6 +72,10 @@ struct PreviewEditPanel: View {
             RoundedRectangle(cornerRadius: OrionRadius.medium)
                 .strokeBorder(OrionColorRole.border.resolve(in: scheme), lineWidth: OrionSize.border)
         }
+        .focusable()
+        .focused($panelFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.delete, phases: .down) { _ in deletePressed() }
     }
 
     private var model: TweakPanelModel {
@@ -78,6 +99,8 @@ struct PreviewEditPanel: View {
     private var canSend: Bool {
         controlsEnabled && !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    private var structureEnabled: Bool { controlsEnabled && editor.hasSource }
 
     private var readOnlyDetail: [String: String] {
         guard let fields = editor.selection?.fields else { return [:] }
@@ -127,6 +150,22 @@ struct PreviewEditPanel: View {
         guard canSend else { return }
         instruction = ""
         send(.describe(String(text.prefix(8_000))))
+    }
+
+    private func insertSnippet(_ snippet: String, _ position: String) {
+        guard structureEnabled else { return }
+        send(.insert(snippet: snippet, position: position))
+    }
+
+    private func removeSelection() {
+        guard structureEnabled else { return }
+        send(.remove)
+    }
+
+    private func deletePressed() -> KeyPress.Result {
+        guard !instructionFocused, structureEnabled else { return .ignored }
+        send(.remove)
+        return .handled
     }
 
     private func send(_ request: PreviewRequest) {
