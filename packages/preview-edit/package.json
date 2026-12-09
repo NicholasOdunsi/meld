@@ -18,6 +18,7 @@
     "@babel/standalone": "7.29.14",
     "@jridgewell/trace-mapping": "0.3.31",
     "@meld/screen-runtime": "workspace:*",
+    "postcss": "8.5.23",
     "zod": "4.4.3"
   },
   "devDependencies": {

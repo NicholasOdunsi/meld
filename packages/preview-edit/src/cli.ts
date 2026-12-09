@@ -5,6 +5,8 @@ import { FIELDS } from "@meld/screen-runtime/edit/types";
 import { z } from "zod";
 import { apply, inspect, restore, type Change, type Failure, type Source as SourcePoint } from "./edit-session";
 import { locateElementAt, type ElementRange } from "./locate-element";
+import { listPages } from "./pages";
+import { parseTokens, readClasses, replaceToken, TOKEN_FILES, writeClasses } from "./project-styles";
 import { snippet } from "./snippets";
 import { insertElement, moveElement, removeElement, type InsertPosition, type MovePosition } from "./structure";
 
@@ -34,12 +36,25 @@ const Request = z.discriminatedUnion("op", [
     op: z.literal("insert"), root: z.string().min(1), src: Source,
     snippet: z.enum(["text", "box", "image", "button"]), position: z.enum(["after", "inside-end"]),
   }).strict(),
+  z.object({ op: z.literal("classes"), root: z.string().min(1), src: Source }).strict(),
+  z.object({
+    op: z.literal("setClasses"), root: z.string().min(1), src: Source,
+    classes: z.array(z.string().regex(/^[^\s"'`{}<>]{1,80}$/)).max(60),
+  }).strict(),
+  z.object({ op: z.literal("tokens"), root: z.string().min(1) }).strict(),
+  z.object({
+    op: z.literal("setToken"), root: z.string().min(1),
+    name: z.string().regex(/^--[a-zA-Z0-9-_]{1,60}$/),
+    value: z.string().max(200).refine((value) => !/[;{}]/.test(value)),
+  }).strict(),
+  z.object({ op: z.literal("pages"), root: z.string().min(1) }).strict(),
 ]);
 
 const REJECTED = { ok: false, reason: "not-found" } as const;
 
 const MAX_FILE_CHARS = 200_000;
 const JSX_FILE = /\.(tsx|jsx|js)$/;
+const CSS_FILE = /\.css$/;
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 
 type Resolved = { absolute: string; relative: string };
@@ -59,6 +74,23 @@ async function resolveInRoot(root: string, file: string): Promise<Resolved | nul
   if (!real || !real.startsWith(realRoot + path.sep)) return null;
   const relative = path.relative(realRoot, real);
   if (relative.split(path.sep).includes("node_modules") || !JSX_FILE.test(relative)) return null;
+  return { absolute: real, relative };
+}
+
+// Same containment rules as resolveInRoot, for stylesheets. Only setToken writes one.
+async function resolveCssInRoot(root: string, file: string): Promise<Resolved | null> {
+  const realRoot = await fs.realpath(root).catch(() => null);
+  if (!realRoot) return null;
+  const lexical = (base: string) => path.relative(base, file);
+  const escapes = (rel: string) => !rel || rel.startsWith("..") || path.isAbsolute(rel);
+  let candidate = path.isAbsolute(file) ? lexical(realRoot) : path.normalize(file);
+  if (path.isAbsolute(file) && escapes(candidate)) candidate = lexical(path.resolve(root));
+  if (!candidate || candidate.startsWith("..") || path.isAbsolute(candidate)) return null;
+  if (candidate.split(path.sep).includes("node_modules") || !CSS_FILE.test(candidate)) return null;
+  const real = await fs.realpath(path.join(realRoot, candidate)).catch(() => null);
+  if (!real || !real.startsWith(realRoot + path.sep)) return null;
+  const relative = path.relative(realRoot, real);
+  if (relative.split(path.sep).includes("node_modules") || !CSS_FILE.test(relative)) return null;
   return { absolute: real, relative };
 }
 
@@ -152,6 +184,54 @@ async function insert(root: string, src: SourcePoint, kind: "text" | "box" | "im
   return commit(found.resolved, found.text, after);
 }
 
+async function classList(root: string, src: SourcePoint) {
+  const found = await readEditable(root, src);
+  if (typeof found === "string") return { ok: false as const, reason: found };
+  return readClasses(found.text, found.range);
+}
+
+async function applyClasses(root: string, src: SourcePoint, classes: string[]) {
+  const found = await readEditable(root, src);
+  if (typeof found === "string") return { ok: false as const, reason: found };
+  const after = writeClasses(found.text, found.range, classes);
+  const rejection = refused(after);
+  if (rejection) return rejection;
+  return commit(found.resolved, found.text, after);
+}
+
+async function readStylesheet(root: string, file: string): Promise<{ resolved: Resolved; text: string } | "too-large" | null> {
+  const resolved = await resolveCssInRoot(root, file);
+  if (!resolved) return null;
+  const text = await fs.readFile(resolved.absolute, "utf8").catch(() => null);
+  if (text === null) return null;
+  if (text.length > MAX_FILE_CHARS) return "too-large";
+  return { resolved, text };
+}
+
+async function tokenList(root: string) {
+  const tokens: { name: string; value: string; kind: "colour" | "font" | "other"; file: string }[] = [];
+  for (const file of TOKEN_FILES) {
+    const found = await readStylesheet(root, file);
+    if (found === "too-large") return { ok: false as const, reason: "too-large" as const };
+    if (!found) continue;
+    tokens.push(...parseTokens(found.text, found.resolved.relative));
+  }
+  if (tokens.length === 0) return { ok: false as const, reason: "no-tokens" as const };
+  return { ok: true as const, tokens };
+}
+
+async function applyToken(root: string, name: string, value: string) {
+  for (const file of TOKEN_FILES) {
+    const found = await readStylesheet(root, file);
+    if (found === "too-large") return { ok: false as const, reason: "too-large" as const };
+    if (!found) continue;
+    const after = replaceToken(found.text, name, value);
+    if (after === null) continue;
+    return commit(found.resolved, found.text, after);
+  }
+  return { ok: false as const, reason: "no-tokens" as const };
+}
+
 export async function handle(request: unknown): Promise<unknown> {
   const parsed = Request.safeParse(request);
   if (!parsed.success) return REJECTED;
@@ -162,6 +242,11 @@ export async function handle(request: unknown): Promise<unknown> {
     if (data.op === "remove") return await remove(data.root, data.src);
     if (data.op === "move") return await move(data.root, data.src, data.target, data.position);
     if (data.op === "insert") return await insert(data.root, data.src, data.snippet, data.position);
+    if (data.op === "classes") return await classList(data.root, data.src);
+    if (data.op === "setClasses") return await applyClasses(data.root, data.src, data.classes);
+    if (data.op === "tokens") return await tokenList(data.root);
+    if (data.op === "setToken") return await applyToken(data.root, data.name, data.value);
+    if (data.op === "pages") return { ok: true, pages: await listPages(data.root) };
     return await restore(data.root, data.files);
   } catch {
     return REJECTED;
