@@ -14,6 +14,11 @@ extension BoardInteraction {
         let scene = store.camera.toScene(point)
         if let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: tolerance),
            let element = store.document.element(id: hit), !element.isLocked {
+            if clickCount == 2, element.kind == .text {
+                store.select([hit])
+                store.editingTextID = hit
+                return
+            }
             let group = groupOf(hit)
             if modifiers.contains(.shift) {
                 store.select(store.selection.isSuperset(of: group) ? store.selection.subtracting(group) : store.selection.union(group))
