@@ -25,6 +25,7 @@ import { createCompilerLease } from "@/features/canvas-excalidraw/live/compiler-
 import { loadRuntimeBundle } from "@/features/canvas-excalidraw/live/runtime-bundle";
 import { createScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createCanvasScreen, readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { nameCanvasScreen } from "@/features/design/canvas-screen-name";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
 import { previewChromeCss, previewTheme } from "@/features/canvas-next/preview-theme";
 import {
@@ -253,6 +254,7 @@ export function NativeStreamBridge({
             : null;
         },
         paste: { create: createCanvasScreen },
+        nameScreen: nameCanvasScreen,
         compiler,
         runtimeBundle: loadRuntimeBundle,
         now: Date.now,
@@ -261,7 +263,7 @@ export function NativeStreamBridge({
   }, [roomId]);
   useEffect(() => {
     live.lease.retain();
-    return () => live.lease.release(Promise.resolve());
+    return () => live.lease.release(live.engine.settle());
   }, [live]);
 
   useEffect(() => {

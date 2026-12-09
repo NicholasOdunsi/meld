@@ -151,6 +151,8 @@ describe("createLiveEngine: tweak, inspect and history", () => {
     expect(tweaked.status).toBe("ok");
     expect(tweaked.document).toContain("Hello");
     expect(tweaked).toMatchObject({ canUndo: true, canRedo: false });
+    const edited = CODE.replace("Welcome", '{"Hello"}');
+    expect(tweaked.src).toBe(`App.tsx:${edited.indexOf("<h1>")}:${edited.indexOf("</h1>") + "</h1>".length}`);
   });
 
   it("blocks a tweak on a computed value as not-literal", async () => {
@@ -171,8 +173,10 @@ describe("createLiveEngine: tweak, inspect and history", () => {
     const { engine } = setup();
     const session = await openScreen(engine);
     await engine.tweak({ session, src: HEADING, tweak: { field: "text", value: "Hello" } });
-    const undone = await parse(engine.history({ session, direction: "undo" }));
-    expect(undone).toMatchObject({ status: "ok", canUndo: false, canRedo: true });
+    const edited = CODE.replace("Welcome", '{"Hello"}');
+    const moved = `App.tsx:${edited.indexOf("<h1>")}:${edited.indexOf("</h1>") + "</h1>".length}`;
+    const undone = await parse(engine.history({ session, direction: "undo", src: moved }));
+    expect(undone).toMatchObject({ status: "ok", canUndo: false, canRedo: true, src: HEADING });
     expect(undone.document).toContain("Welcome");
     expect(undone.document).not.toContain("Hello");
     const redone = await parse(engine.history({ session, direction: "redo" }));
@@ -256,6 +260,18 @@ describe("createLiveEngine: saving", () => {
     expect(await parse(engine.close({ session }))).toEqual({ status: "error", message: GONE });
   });
 
+  it("settle saves a waiting tweak before the compiler can be released", async () => {
+    vi.useFakeTimers();
+    const { engine, save } = setup();
+    const session = await openScreen(engine);
+    await engine.tweak({ session, src: HEADING, tweak: { field: "text", value: "Hello" } });
+    expect(save).not.toHaveBeenCalled();
+    await engine.settle();
+    expect(save).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("close with nothing changed says unchanged and saves nothing", async () => {
     const { engine, save } = setup();
     const session = await openScreen(engine);
@@ -328,6 +344,17 @@ describe("createLiveEngine: paste", () => {
       roomId: ROOM, name: "Pasted", formFactor: "mobile",
       source: expect.objectContaining({ kind: "react", entry: "App.tsx" }),
     }));
+  });
+
+  it("asks for a real name and still succeeds when that ask fails", async () => {
+    const nameScreen = vi.fn(async () => { throw new Error("no key"); });
+    const { engine } = setup({ nameScreen });
+    const reply = await parse(engine.paste({
+      roomId: ROOM, name: "Pasted", code: "export default function App() { return <main>Hi</main>; }", formFactor: "phone",
+    }));
+    expect(reply).toMatchObject({ status: "created", boardScreenId: BOARD_ID });
+    expect(nameScreen).toHaveBeenCalledWith(expect.objectContaining({ screenId: SCREEN, placeholder: "Pasted" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   it("refuses another room, text that isn't code, and a failed save", async () => {

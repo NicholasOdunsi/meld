@@ -55,9 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A Canvas picture from the Inspiration library, through the wall's own thumbnail cache.
     private static func boardPicture(_ id: UUID, library: LibraryStore, thumbnails: ThumbnailCache) async -> NSImage? {
         if !library.items.contains(where: { $0.id == id }) { await library.reload() }
-        // Older pictures sit on later pages (100 per page).
-        for _ in 0..<10 where library.hasMore && !library.items.contains(where: { $0.id == id }) {
+        // Older pictures sit on later pages. Keep going until this one shows up or the library ends.
+        var pages = 0
+        while library.hasMore, !library.items.contains(where: { $0.id == id }), pages < 200 {
+            let before = library.items.count
             await library.loadMore()
+            pages += 1
+            if library.items.count == before { break }
         }
         guard let item = library.items.first(where: { $0.id == id }),
               let picture = await thumbnails.thumbnail(for: item, maxPixels: 1600) else { return nil }

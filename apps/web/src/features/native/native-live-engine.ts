@@ -5,6 +5,8 @@ import { FIELDS, MAX_TEXT_RUNS } from "@meld/screen-runtime/edit/types";
 import { MAX_SCREEN_SOURCE_BYTES, ScreenFilesSchema, ScreenSourceSchema, type ScreenSource } from "@meld/screen-runtime/source";
 import { MAX_SCREEN_HTML_CHARS } from "@/features/canvas-excalidraw/board-persistence";
 import { FRAME_CSP } from "@/features/canvas-excalidraw/frame-document";
+import { parseElementTag, remapTag } from "@/features/canvas-excalidraw/live/element-tag";
+import { shiftTag } from "@/features/canvas-excalidraw/live/element-session";
 import { resolveLiveSource } from "@/features/canvas-excalidraw/live/live-source";
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createPastedScreen, type PasteDeps } from "@/features/canvas-excalidraw/paste/create-pasted-screen";
@@ -47,6 +49,8 @@ export type LiveEngineDeps = {
   readConversion?: typeof readBoardConversion;
   loadLegacy: (screenId: string, versionId: string) => Promise<string | null>;
   paste: Pick<PasteDeps, "create">;
+  // Best-effort name, as the web paste dialog does. Absent in tests.
+  nameScreen?: (input: { screenId: string; placeholder: string; source: ScreenSource }) => Promise<unknown>;
   compiler: ScreenCompiler;
   // The vendored runtime that goes inside every live document.
   runtimeBundle: () => Promise<string>;
@@ -78,7 +82,7 @@ const Schemas = {
       index: z.number().int().min(0).max(MAX_TEXT_RUNS - 1).optional(),
     }).strict(),
   }).strict(),
-  history: z.object({ session: Session, direction: z.enum(["undo", "redo"]) }).strict(),
+  history: z.object({ session: Session, direction: z.enum(["undo", "redo"]), src: z.string().min(1).max(200).optional() }).strict(),
   setCode: z.object({ session: Session, files: ScreenFilesSchema }).strict(),
   close: z.object({ session: Session }).strict(),
   paste: z.object({
@@ -97,7 +101,12 @@ type Rendered = { ok: true; document: string } | { ok: false; errors: string[] }
 type SaveOutcome =
   | { status: "saved"; versionId: string } | { status: "unchanged" } | { status: "conflict" } | { status: "error"; message: string };
 
-export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngineHandlers {
+export type LiveEngine = LiveEngineHandlers & {
+  // Saves anything still waiting. The page awaits this before it lets the compiler go.
+  settle(): Promise<void>;
+};
+
+export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngine {
   const sessions = new Map<string, LiveSession>();
 
   // Validates the input, then answers with JSON. Nothing escapes as an exception.
@@ -169,6 +178,10 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   }
 
   // The oldest session is saved (if it has unsaved changes) and dropped.
+  function settle(): Promise<void> {
+    return Promise.all([...sessions.values()].map((session) => save(session))).then(() => undefined);
+  }
+
   function admit(session: LiveSession): void {
     sessions.set(session.id, session);
     if (sessions.size <= MAX_SESSIONS) return;
@@ -221,19 +234,27 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
       const source: ScreenSource = { kind: session.kind, entry: session.entry, files: edit.files };
       const rendered = ScreenSourceSchema.safeParse(source).success ? await render(source) : null;
       if (!rendered?.ok) return { status: "blocked", reason: "not-literal" };
+      // The tag is a byte range. A text edit grows or shrinks that element, so the Mac
+      // needs the new range or its next tweak lands on the wrong place.
+      const file = parseElementTag(input.src)?.file;
+      const before = file && Object.hasOwn(session.files, file) ? session.files[file].length : null;
+      const after = file && Object.hasOwn(edit.files, file) ? edit.files[file].length : null;
+      const src = before !== null && after !== null ? shiftTag(input.src, after - before) : input.src;
       recordChange(session, edit.files, rendered.document);
       scheduleSave(session);
-      return { status: "ok", document: rendered.document, ...historyFlags(session) };
+      return { status: "ok", document: rendered.document, src, ...historyFlags(session) };
     }))),
 
     history: handler(Schemas.history, (input) => withSession(input.session, (session) => session.ops(async () => {
+      const before = session.files;
       const files = historyTarget(session, input.direction);
-      if (!files) return { status: "ok", document: session.document, ...historyFlags(session) };
+      const moved = (next: Files) => (input.src ? remapTag(before, next, input.src) : undefined);
+      if (!files) return { status: "ok", document: session.document, src: moved(before), ...historyFlags(session) };
       const rendered = await render({ kind: session.kind, entry: session.entry, files });
       if (!rendered.ok) return failure(rendered.errors[0]);
       stepHistory(session, input.direction, rendered.document);
       scheduleSave(session);
-      return { status: "ok", document: rendered.document, ...historyFlags(session) };
+      return { status: "ok", document: rendered.document, src: moved(session.files), ...historyFlags(session) };
     }))),
 
     setCode: handler(Schemas.setCode, (input) => withSession(input.session, (session) => session.ops(async () => {
@@ -269,8 +290,12 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
         store: { set: () => true }, addFrame: () => {}, wake: () => {},
       }, { name: input.name, source: built.source, formFactor });
       if (created.status !== "created") return failure(PASTE_FAILED);
+      // The website names the screen a moment later. A failure leaves the placeholder.
+      void deps.nameScreen?.({ screenId: created.screenId, placeholder: input.name, source: built.source })
+        .catch(() => undefined);
       const size = frameSizeForFormFactor(formFactor);
       return { status: "created", boardScreenId: created.boardScreenId, width: size.w, height: size.h };
     }),
+    settle,
   };
 }

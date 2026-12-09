@@ -764,11 +764,20 @@ final class FrameModel {
         // A project address is a server redirect to its first chat (creating
         // Main if needed). WKWebView can leave a client-side navigation to a
         // redirect blank, so load those as a full page.
+        let leavingRoom = snapshot?.currentRoomID
+        let destinationRoom = Self.roomID(in: path)
+        let flushFirst = leavingRoom != nil && leavingRoom != destinationRoom
         if FrameDestination.pathComponents(path).dropFirst().first == "projects" {
-            commander?.load(path: path)
+            Task {
+                if flushFirst { await flushBoard(of: leavingRoom) }
+                commander?.load(path: path)
+            }
             return
         }
         Task {
+            // The save is debounced. Moving the page first makes that save look at the
+            // new chat and the edit is refused, so write it while this chat is still open.
+            if flushFirst { await flushBoard(of: leavingRoom) }
             let result = await commander?.callFrame(
                 "const f = window.__orionFrame; return f ? f.navigate(path) : null;",
                 arguments: ["path": path]
@@ -776,6 +785,18 @@ final class FrameModel {
             // No page to ask (it's mid-load or failed): load the address itself.
             if result == nil || result == .unavailable { commander?.load(path: path) }
         }
+    }
+
+    /// The chat id in a `/workspace/rooms/<id>` address, if this path is one.
+    private static func roomID(in path: String) -> String? {
+        let parts = FrameDestination.pathComponents(path)
+        guard parts.count > 2, parts[1] == "rooms" else { return nil }
+        return parts[2]
+    }
+
+    private func flushBoard(of roomID: String?) async {
+        guard let roomID, let store = boardStores[roomID] else { return }
+        await store.flushSave()
     }
 
     @discardableResult
