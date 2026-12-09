@@ -1,13 +1,35 @@
 import OrionDesignSystem
 import SwiftUI
 
-/// Everything drawn over the board. This task adds the status banner; Task 1.13 adds the dock,
-/// zoom control and shape panel.
+/// Everything drawn over the board: status, the tool dock, zoom, and the shape panel.
 struct BoardChrome: View {
     let store: BoardStore
+    let interaction: BoardInteraction
+    /// Task 1.14 passes the picture picker. Until then the image tool only selects itself.
+    var onImage: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        ZStack {
+            statusStack
+            HStack { CanvasDock(store: store, onImage: onImage); Spacer() }
+                .padding(.leading, OrionSpacing.md)
+            VStack { Spacer(); HStack { Spacer(); ZoomControl(store: store) } }
+                .padding(OrionSpacing.md)
+            VStack {
+                HStack {
+                    Spacer()
+                    if ShapePanelModel(selected: store.selectedElements).controls.panel {
+                        ShapePanel(store: store, interaction: interaction)
+                    }
+                }
+                Spacer()
+            }
+            .padding(OrionSpacing.md)
+        }
+    }
+
+    private var statusStack: some View {
         VStack(spacing: OrionSpacing.xs) {
             if let banner {
                 HStack(spacing: OrionSpacing.sm) {
