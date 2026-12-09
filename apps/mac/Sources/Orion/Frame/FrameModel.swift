@@ -376,6 +376,13 @@ final class FrameModel {
         visible && !NativeCanvas.isOn ? "user-flows" : "conversation"
     }
 
+    /// The switch flipped while the classic Canvas panel is open: keep the panel, its
+    /// Star and its screen, and move the page to the tab that board needs.
+    func rerouteProjectCanvas() {
+        guard projectPanel == .canvas, let snapshot, let room = snapshot.currentRoomID else { return }
+        navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(canvasTab(visible: true))")
+    }
+
     /// Board pictures go to the Inspiration library. The app hands in its uploader at
     /// launch; until then (and in tests) nothing uploads or loads.
     @ObservationIgnored var boardImages = BoardImages(upload: { _, _ in nil }, fetch: { _ in nil })

@@ -73,11 +73,8 @@ struct ProjectScreen: View {
             if panel != .artifacts { openArtifactID = nil; previewArtifact = nil }
         }
         .task(id: canvasFocusKey) { await syncCanvasFocus() }
-        // The page's tab follows the switch; closing the Canvas puts it back on the
-        // conversation, and opening it again picks the right board.
-        .onChange(of: usesNativeCanvas) {
-            if frame.projectPanel == .canvas { frame.togglePanel(.canvas) }
-        }
+        // The page's tab follows the switch; the open Canvas stays open and swaps boards.
+        .onChange(of: usesNativeCanvas) { frame.rerouteProjectCanvas() }
         .quickLookPreview($previewFileURL)
         .overlay {
             if let kind = starDialog {
