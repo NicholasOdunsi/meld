@@ -1,0 +1,97 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import OrionAppCore
+
+struct BoardEditingTests {
+    private let ids = BoardIDs.counting(now: 9)
+
+    private func board() throws -> [BoardElement] {
+        try BoardDocument.decode(Data(BoardFixtures.webBoard.utf8)).elements
+    }
+
+    private func find(_ id: String, _ elements: [BoardElement]) throws -> BoardElement {
+        try #require(elements.first { $0.id == id })
+    }
+
+    @Test func expandingTakesGroupsFrameChildrenAndLabels() throws {
+        let elements = try board()
+        #expect(BoardEditing.expanded(["arrow-1"], in: elements) == ["arrow-1", "pen-1"])
+        #expect(BoardEditing.expanded(["star-section-0b9a6c1e-2f43-4c1d-9a51-0f1e2d3c4b5a"], in: elements)
+                == ["star-section-0b9a6c1e-2f43-4c1d-9a51-0f1e2d3c4b5a", "pen-1"])
+        #expect(BoardEditing.expanded(["rect-1"], in: elements) == ["rect-1", "text-1"])
+    }
+
+    @Test func movingCarriesLabelAndBendsBoundArrow() throws {
+        var elements = try board()
+        BoardEditing.move(["rect-1"], by: CGSize(width: 10, height: 5), in: &elements, ids: ids)
+        let rect = try find("rect-1", elements)
+        #expect(rect.x == 110 && rect.y == 85 && rect.version == 13)
+        #expect(try find("text-1", elements).x == 160)
+        let arrow = try find("arrow-1", elements)
+        #expect(arrow.x == 350 && arrow.y == 145)
+        #expect(arrow.points == [BoardPoint(x: 0, y: 0), BoardPoint(x: 150, y: 35.5)])
+        #expect(arrow.width == 150 && arrow.height == 35.5)
+        #expect(try find("magic-1", elements).version == 1)
+    }
+
+    @Test func resizeScalesLinesAndText() throws {
+        var elements = try board()
+        BoardEditing.resize("rect-1", to: CGRect(x: 0, y: 0, width: 100, height: 50), in: &elements, ids: ids)
+        let rect = try find("rect-1", elements)
+        #expect(rect.x == 0 && rect.width == 100 && rect.height == 50)
+        BoardEditing.resize("tri-1", to: CGRect(x: 0, y: 400, width: 240, height: 60), in: &elements, ids: ids)
+        let tri = try find("tri-1", elements)
+        #expect(tri.x == 0 && tri.y == 460)
+        #expect(tri.points == [BoardPoint(x: 0, y: 0), BoardPoint(x: 120, y: -60), BoardPoint(x: 240, y: 0), BoardPoint(x: 0, y: 0)])
+        BoardEditing.resize("text-1", to: CGRect(x: 150, y: 127.5, width: 280, height: 50), in: &elements, ids: ids)
+        #expect(try find("text-1", elements).fontSize == 40)
+    }
+
+    @Test func deleteTakesLabelsAndClearsReferences() throws {
+        var elements = try board()
+        BoardEditing.delete(["rect-1", "star-section-0b9a6c1e-2f43-4c1d-9a51-0f1e2d3c4b5a"], in: &elements, ids: ids)
+        #expect(!elements.contains { $0.id == "rect-1" || $0.id == "text-1" })
+        #expect(try find("arrow-1", elements).startBinding == nil)
+        #expect(try find("pen-1", elements).frameID == nil)
+    }
+
+    @Test func duplicateRemapsEverything() throws {
+        var elements = try board()
+        let copies = BoardEditing.duplicate(["rect-1"], in: &elements, ids: ids)
+        #expect(copies.count == 1)
+        let copyID = try #require(copies.first)
+        let copy = try find(copyID, elements)
+        #expect(copy.x == 116 && copy.y == 96)
+        let label = try #require(elements.first { $0.containerID == copyID })
+        #expect(label.text == "Sign in")
+        #expect(copy.boundElements == [BoardBoundRef(id: label.id, type: "text")])
+        #expect(elements.count == 10)
+    }
+
+    @Test func orderAndStyle() throws {
+        var elements = try board()
+        BoardEditing.bringToFront(["rect-1"], in: &elements)
+        #expect(elements.last?.id == "rect-1")
+        BoardEditing.sendToBack(["rect-1"], in: &elements)
+        #expect(elements.first?.id == "rect-1")
+        BoardEditing.apply(.fill("#ff0000"), to: ["rect-1", "arrow-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).backgroundColor == "#ff0000")
+        #expect(try find("arrow-1", elements).backgroundColor == "transparent")
+        BoardEditing.apply(.strokeWidth(40), to: ["rect-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).strokeWidth == 8)
+        BoardEditing.apply(.rounded(false), to: ["rect-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).roundness == nil)
+        BoardEditing.apply(.fontSize(4), to: ["text-1"], in: &elements, ids: ids)
+        #expect(try find("text-1", elements).fontSize == 8)
+    }
+
+    @Test func framesAdoptWhatLandsInside() throws {
+        var elements = try board()
+        BoardEditing.assignFrames(["rect-1", "pen-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).frameID == nil)
+        BoardEditing.move(["rect-1"], by: CGSize(width: 700, height: 300), in: &elements, ids: ids)
+        BoardEditing.assignFrames(["rect-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).frameID == "star-section-0b9a6c1e-2f43-4c1d-9a51-0f1e2d3c4b5a")
+    }
+}
