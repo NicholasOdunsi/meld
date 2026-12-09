@@ -19,6 +19,8 @@ struct NativeCanvasView: View {
     let store: BoardStore
     let images: BoardImages
     let screenImage: (String) -> NSImage?
+    /// The frame that owns this board, when the live engine is the app frame. Send uses its design route.
+    private let designFrame: FrameModel?
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
@@ -27,6 +29,7 @@ struct NativeCanvasView: View {
         self.store = store
         self.images = images
         self.screenImage = screenImage
+        self.designFrame = engine as? FrameModel
         let live = LiveScreenHost(store: store, engine: engine)
         let interaction = BoardInteraction(store: store)
         interaction.onOpenScreen = { [weak live] id in live?.open(id) }
@@ -51,7 +54,9 @@ struct NativeCanvasView: View {
                     focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session)
             }
             BoardTextEditor(store: store, interaction: interaction)
-            BoardChrome(store: store, interaction: interaction, onImage: pickImage)
+            BoardChrome(
+                store: store, interaction: interaction, onImage: pickImage,
+                liveSession: live.session, frame: designFrame)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
         .clipped()
