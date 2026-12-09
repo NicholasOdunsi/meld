@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BuildTaskContextSchema, type BuildEvent, type BuildTaskContext, type BuildTaskResult } from "@meld/contracts";
+import { BuildTaskContextSchema, isBuildProvider, type BuildEvent, type BuildProvider, type BuildTaskContext, type BuildTaskResult } from "@meld/contracts";
 import { z } from "zod";
 import type { ManagedFileSystem } from "../config/connector-config";
 import type { ConnectorPaths } from "../config/paths";
 import { approvalId, BuildProjection } from "../engine/build-projection";
-import type { EngineClient } from "../engine/engine-client";
+import type { BuildModel, EngineClient } from "../engine/engine-client";
 import type { CommandRunner } from "../launchd/command-runner";
 import { RELEASES } from "../providers/release-manifest";
 import type { TaskEmit, TaskPayload } from "../transport/gateway-client";
@@ -22,6 +22,11 @@ type TurnContext = Extract<BuildTaskContext, { kind: "build_turn" }>;
 type RunningTurn = { threadId: string; runId?: string; dispatching?: Promise<unknown> };
 type Engine = Pick<EngineClient, "linkFolder" | "cloneRepo" | "createRepo" | "startBuild" | "continueBuild"
   | "subscribeThread" | "getThreadProjection" | "subscribeClones" | "answerApproval" | "interruptBuild">;
+
+/** The engine provider instance that runs each build provider. */
+export function buildInstanceId(provider: BuildProvider): BuildModel["instanceId"] {
+  return provider === "claude" ? "claudeAgent" : provider;
+}
 
 function commandId(key: string): string {
   const id = createHash("sha256").update(key).digest("hex");
@@ -41,7 +46,7 @@ export class BuildTaskRunner {
 
   async execute(payload: TaskPayload, signal: AbortSignal | undefined, emit: TaskEmit): Promise<BuildTaskResult> {
     const context = BuildTaskContextSchema.parse(payload.context);
-    if (payload.provider !== "claude" && payload.provider !== "codex") throw new Error("Select Claude or Codex for this build.");
+    if (!isBuildProvider(payload.provider)) throw new Error("Select a connected coding AI for this build.");
     signal?.throwIfAborted();
     const engine = await this.deps.getEngine();
     signal?.throwIfAborted();
@@ -62,7 +67,7 @@ export class BuildTaskRunner {
     }
     const provider = payload.provider;
     const status = await this.turn(engine, context, payload.taskId,
-      { instanceId: provider === "claude" ? "claudeAgent" : "codex", model: payload.model ?? RELEASES.providers[provider].defaultModel },
+      { instanceId: buildInstanceId(provider), model: payload.model ?? RELEASES.providers[provider].defaultModel },
       signal, (event) => emit({ type: "build", event }));
     return { kind: "build_turn", partial: false, payload: { status } };
   }

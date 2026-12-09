@@ -81,6 +81,63 @@ struct URLSessionOrionClientTests {
         }
     }
 
+    @Test func aiConnectionsSendsTheBearerTokenAndDecodesTheBody() async throws {
+        StubURLProtocol.register(host: host) { request in
+            #expect(request.url?.path() == "/api/shelf/ai-connections")
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer orion_cap_t")
+            let json = #"{"device":null,"preferred":null,"providers":[],"devicesUrl":"/w/settings/devices"}"#
+            return (200, Data(json.utf8))
+        }
+        let connections = try await client().aiConnections(token: "orion_cap_t")
+        #expect(connections == AIConnections(device: nil, preferred: nil, providers: [], devicesUrl: "/w/settings/devices"))
+    }
+
+    @Test func setBuildPreferencePatchesJSONAndSucceedsOn204() async throws {
+        StubURLProtocol.register(host: host) { request in
+            #expect(request.url?.path() == "/api/shelf/ai-connections")
+            #expect(request.httpMethod == "PATCH")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer orion_cap_t")
+            let body = try JSONDecoder().decode([String: String].self, from: StubURLProtocol.body(of: request))
+            #expect(body == ["provider": "grok", "model": "grok-build"])
+            return (204, Data())
+        }
+        try await client().setBuildPreference(provider: "grok", model: "grok-build", token: "orion_cap_t")
+    }
+
+    @Test func setBuildPreferenceMapsAFlatErrorBodyOnConflict() async {
+        StubURLProtocol.register(host: host) { _ in
+            (409, Data(#"{"error":"Connect your Mac first."}"#.utf8))
+        }
+        await #expect(throws: ShelfAPIError(code: .conflict, message: "Connect your Mac first.")) {
+            try await client().setBuildPreference(provider: nil, model: nil, token: "orion_cap_t")
+        }
+    }
+
+    @Test func setBuildPreferenceEncodesNilProviderAndModelAsExplicitJSONNulls() async throws {
+        StubURLProtocol.register(host: host) { request in
+            let body = try JSONDecoder().decode([String: String?].self, from: StubURLProtocol.body(of: request))
+            // Both keys must be *present*, each explicitly null — not omitted — so the
+            // server can tell "clear to Automatic" apart from "leave unchanged".
+            #expect(body.keys.sorted() == ["model", "provider"])
+            #expect(body["provider"] == .some(nil))
+            #expect(body["model"] == .some(nil))
+            return (204, Data())
+        }
+        try await client().setBuildPreference(provider: nil, model: nil, token: "orion_cap_t")
+    }
+
+    @Test func setBuildPreferenceEncodesAProviderWithoutAModelAsAnExplicitModelNull() async throws {
+        StubURLProtocol.register(host: host) { request in
+            let body = try JSONDecoder().decode([String: String?].self, from: StubURLProtocol.body(of: request))
+            #expect(body.keys.sorted() == ["model", "provider"])
+            #expect(body["provider"] == .some("grok"))
+            #expect(body["model"] == .some(nil))
+            return (204, Data())
+        }
+        try await client().setBuildPreference(provider: "grok", model: nil, token: "orion_cap_t")
+    }
+
     @Test func unreachableServerIsANetworkError() async {
         let unreachable = URLSessionOrionClient(baseURL: URL(string: "http://nobody-registered.test")!, session: StubURLProtocol.session())
         await #expect(throws: ShelfAPIError.network) {

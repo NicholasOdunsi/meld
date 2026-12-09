@@ -286,6 +286,8 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   codex: "Codex",
   claude: "Claude",
   deepseek: "DeepSeek",
+  grok: "Grok",
+  opencode: "Open-source models",
 };
 
 // A message renders as the Product Agent purely from its provenance

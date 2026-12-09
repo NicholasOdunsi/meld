@@ -8,6 +8,7 @@ export interface ConnectorPaths {
   root: string;
   bundleDir: string;
   agentEntry: string;
+  cliEntry: string;
   configFile: string;
   logFile: string;
   plistFile: string;
@@ -64,6 +65,7 @@ export function connectorPaths(home: string): ConnectorPaths {
     root,
     bundleDir,
     agentEntry: path.join(bundleDir, "agent.mjs"),
+    cliEntry: path.join(bundleDir, "cli.mjs"),
     configFile: path.join(root, "config.json"),
     logFile: path.join(root, "logs", "agent.log"),
     plistFile: path.join(

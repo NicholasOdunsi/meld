@@ -7,7 +7,10 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import type { AIConnectionDevice } from "./ai-connection-setup";
+import { BUILD_PROVIDERS, type BuildProvider } from "@meld/contracts";
+import Image from "next/image";
+import { useEffect, useRef } from "react";
+import { PROVIDER_MARK, type AIConnectionDevice } from "./ai-connection-setup";
 import { SetupProgress } from "./provider-setup-progress";
 import {
   PAIRING_COMMAND,
@@ -16,17 +19,53 @@ import {
 } from "./use-pairing-code";
 import { useProviderSetup } from "./use-provider-setup";
 
+const OPEN_SOURCE_KEY_HINT =
+  "Add your OpenRouter key in the Orion Mac app → Settings → AI connections, then press Connect.";
+
+// Never offers deepseek: it answers content tasks but cannot build.
+function ProviderConnectRow({
+  provider,
+  isDisabled,
+  isLoading,
+  onConnect,
+}: {
+  provider: BuildProvider;
+  isDisabled?: boolean;
+  isLoading: boolean;
+  onConnect: () => void;
+}) {
+  return (
+    <VStack gap={1}>
+      <HStack gap={2} align="center">
+        <Image src={PROVIDER_MARK[provider]} alt="" width={20} height={20} />
+        <Button
+          label={`Connect ${providerLabel(provider)}`}
+          variant="secondary"
+          isDisabled={isDisabled}
+          isLoading={isLoading}
+          onClick={onConnect}
+        />
+      </HStack>
+      {provider === "opencode" ? (
+        <Text type="supporting">{OPEN_SOURCE_KEY_HINT}</Text>
+      ) : null}
+    </VStack>
+  );
+}
+
 export function ConnectDevice({
   devices = [],
   fakePairingCode,
+  autoConnect = null,
 }: {
   devices?: AIConnectionDevice[];
   fakePairingCode?: string;
+  autoConnect?: BuildProvider | null;
 }) {
   const activeDevice = devices.at(0) ?? null;
 
   if (activeDevice) {
-    return <AddProviderToDevice device={activeDevice} />;
+    return <AddProviderToDevice device={activeDevice} autoConnect={autoConnect} />;
   }
 
   return <PairNewDevice fakePairingCode={fakePairingCode} />;
@@ -36,9 +75,24 @@ export function ConnectDevice({
 // device via create_provider_setup_request — never a fresh pairing code, which
 // the single-Mac redeem RPC treats as a device replacement and would revoke the
 // already-connected provider's device.
-function AddProviderToDevice({ device }: { device: AIConnectionDevice }) {
+function AddProviderToDevice({
+  device,
+  autoConnect,
+}: {
+  device: AIConnectionDevice;
+  autoConnect: BuildProvider | null;
+}) {
   const { setup, creatingProvider, createError, createSetup } =
     useProviderSetup();
+
+  // ?connect=<provider> starts that setup once. The ref survives React strict
+  // mode's double effect run so the Mac is never asked twice.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoConnect || autoStarted.current) return;
+    autoStarted.current = true;
+    void createSetup(device.id, autoConnect);
+  }, [autoConnect, createSetup, device.id]);
 
   const showProgress = setup !== null && setup.status !== "cancelled";
 
@@ -47,22 +101,21 @@ function AddProviderToDevice({ device }: { device: AIConnectionDevice }) {
       <VStack gap={2}>
         <Heading level={2}>Connect a provider</Heading>
         <Text type="supporting">
-          Add Codex or Claude to {device.name}. Provider login opens in that
-          provider&apos;s own tool on your Mac. Both can stay connected at
-          once — pick which answers a mention when you post.
+          Add a coding AI to {device.name}. Provider login opens in that
+          provider&apos;s own tool on your Mac. They can all stay connected
+          at once — pick which one builds when you post.
         </Text>
-        <HStack gap={2} wrap="wrap">
-          {(["codex", "claude"] as const).map((provider) => (
-            <Button
+        <VStack gap={3}>
+          {BUILD_PROVIDERS.map((provider) => (
+            <ProviderConnectRow
               key={provider}
-              label={`Connect ${providerLabel(provider)}`}
-              variant="secondary"
+              provider={provider}
               isDisabled={creatingProvider !== null}
               isLoading={creatingProvider === provider}
-              onClick={() => void createSetup(device.id, provider)}
+              onConnect={() => void createSetup(device.id, provider)}
             />
           ))}
-        </HStack>
+        </VStack>
       </VStack>
 
       {createError ? (
@@ -106,17 +159,16 @@ function PairNewDevice({ fakePairingCode }: { fakePairingCode?: string }) {
           Provider login happens separately in that provider&apos;s own
           tool.
         </Text>
-        <HStack gap={2} wrap="wrap">
-          {(["codex", "claude"] as const).map((provider) => (
-            <Button
+        <VStack gap={3}>
+          {BUILD_PROVIDERS.map((provider) => (
+            <ProviderConnectRow
               key={provider}
-              label={`Connect ${providerLabel(provider)}`}
-              variant="secondary"
+              provider={provider}
               isLoading={isLoading && selectedProvider === provider}
-              onClick={() => generatePairingCode(provider)}
+              onConnect={() => generatePairingCode(provider)}
             />
           ))}
-        </HStack>
+        </VStack>
       </VStack>
 
       {error ? (

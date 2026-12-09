@@ -8,7 +8,10 @@ import { z } from "zod";
 import type { ManagedFileSystem } from "../config/connector-config";
 import type { ConnectorPaths } from "../config/paths";
 import type { CommandRunner } from "../launchd/command-runner";
-import { redactDiagnostic } from "../providers/provider-installer";
+import {
+  providerInstanceEnvironment,
+  redactDiagnostic,
+} from "../providers/provider-installer";
 import { RELEASES } from "../providers/release-manifest";
 import { engineLauncherEnvironment } from "./engine-installer";
 
@@ -46,7 +49,7 @@ export interface EngineSpawner {
   spawn(executable: string, args: string[], env: Record<string, string>): EngineChild;
 }
 
-export function engineEnvironment(paths: ConnectorPaths, port: number): Record<string, string> {
+export function engineEnvironment(paths: ConnectorPaths, port: number, openRouterKey?: string): Record<string, string> {
   return {
     ...engineLauncherEnvironment(paths),
     // The engine stores its state under T3CODE_HOME. Git and the managed
@@ -55,6 +58,8 @@ export function engineEnvironment(paths: ConnectorPaths, port: number): Record<s
     PATH: `${path.dirname(paths.runtimeNode)}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin`,
     T3CODE_PORT: String(port),
     GH_CONFIG_DIR: paths.githubConfigDir,
+    // Reaches OpenCode through the engine's inherited environment. Never written to settings.json.
+    ...(openRouterKey ? { OPENROUTER_API_KEY: openRouterKey } : {}),
   };
 }
 
@@ -69,20 +74,35 @@ export async function writeEngineProviderSettings(paths: ConnectorPaths, fileSys
     ? SettingsSchema.parse(JSON.parse(await fileSystem.readText(file)))
     : {};
   const providerInstances = { ...settings.providerInstances };
-  for (const { provider, driver, binary } of [
+  for (const { provider, driver, binary, ...rest } of [
     { provider: "claude", driver: "claudeAgent", binary: "claude" },
     { provider: "codex", driver: "codex", binary: "codex" },
+    { provider: "grok", driver: "grok", binary: "grok", enabled: true },
+    { provider: "opencode", driver: "opencode", binary: "opencode", enabled: true },
   ] as const) {
-    const instance = z.object({ config: z.record(z.string(), z.unknown()).optional() })
-      .passthrough().parse(providerInstances[driver] ?? {});
+    const instance = z.object({
+      config: z.record(z.string(), z.unknown()).optional(),
+      environment: z.array(z.object({ name: z.string() }).passthrough()).optional(),
+    }).passthrough().parse(providerInstances[driver] ?? {});
+    const overrides = providerInstanceEnvironment(paths, provider);
+    const environment = overrides
+      ? [
+          ...(instance.environment ?? []).filter(
+            (entry) => !overrides.some((override) => override.name === entry.name),
+          ),
+          ...overrides,
+        ]
+      : instance.environment;
     providerInstances[driver] = {
       ...instance,
       driver,
+      ...rest,
       config: {
         ...instance.config,
         binaryPath: path.join(paths.providerCurrent(provider), "node_modules", ".bin", binary),
         homePath: paths.providerHome(provider),
       },
+      ...(environment ? { environment } : {}),
     };
   }
   await fileSystem.makeDirectory(directory);
@@ -103,6 +123,8 @@ interface EngineProcessDependencies {
   pickPort(): Promise<number>;
   fetch: typeof fetch;
   sleep(ms: number): Promise<void>;
+  /** Source of the OpenRouter key handed to the engine child. */
+  keyStore?: { read(): Promise<string | undefined> };
 }
 
 export class EngineProcess {
@@ -173,9 +195,13 @@ export class EngineProcess {
     await writeEngineProviderSettings(paths, fileSystem);
     signal.throwIfAborted();
     const env = engineEnvironment(paths, port);
+    // An unreadable Keychain must not take down Claude and Codex builds: start
+    // without the key, so OpenCode reports "signed out" instead.
+    const openRouterKey = await this.deps.keyStore?.read().catch(() => undefined);
+    signal.throwIfAborted();
     const child = spawner.spawn(paths.runtimeNode, [
       paths.engineExecutable, "serve", "--host", HOST, "--port", String(port), "--no-browser",
-    ], env);
+    ], engineEnvironment(paths, port, openRouterKey));
     this.child = child;
 
     const startup = new AbortController();

@@ -32,7 +32,19 @@ const SEMVER = /\b(\d+\.\d+\.\d+)\b/;
 const STATUS_COMMAND: Record<ManagedCliProvider, readonly string[]> = {
   codex: ["login", "status"],
   claude: ["auth", "status"],
+  grok: ["models"],
+  // OpenCode has no sign-in command; its credential is an OpenRouter key, so
+  // authentication() asks the injected key check instead of running this.
+  opencode: [],
 };
+
+/**
+ * What `grok models` prints when the person is signed in. Exit 0 is not
+ * sufficient on its own: the real CLI also exits 0 and prints
+ * "You are not authenticated." when signed out, so authentication requires
+ * this affirmative text rather than the absence of a login prompt.
+ */
+const GROK_SIGNED_IN = /you are logged in/i;
 
 const ClaudeStatusSchema = z.object({ loggedIn: z.boolean() });
 
@@ -40,6 +52,11 @@ export interface ProviderDetectorDependencies {
   paths: ConnectorPaths;
   fileSystem: ManagedFileSystem;
   processRunner: ProcessRunner;
+  /**
+   * Whether an OpenRouter key is stored. OpenCode is "signed in" exactly when
+   * one is; the key itself is never handed to the detector.
+   */
+  hasOpenRouterKey?: () => Promise<boolean>;
 }
 
 function notInstalled(provider: Provider): ProviderStatus {
@@ -66,11 +83,13 @@ export class ProviderDetector {
   private readonly paths: ConnectorPaths;
   private readonly fileSystem: ManagedFileSystem;
   private readonly processRunner: ProcessRunner;
+  private readonly hasOpenRouterKey: () => Promise<boolean>;
 
   constructor(dependencies: ProviderDetectorDependencies) {
     this.paths = dependencies.paths;
     this.fileSystem = dependencies.fileSystem;
     this.processRunner = dependencies.processRunner;
+    this.hasOpenRouterKey = dependencies.hasOpenRouterKey ?? (async () => false);
   }
 
   /** The status of both providers, in contract order, for one status frame. */
@@ -172,7 +191,16 @@ export class ProviderDetector {
     executable: string,
     provider: ManagedCliProvider,
   ): Promise<ProviderStatus["authentication"]> {
+    if (provider === "opencode") {
+      try {
+        return (await this.hasOpenRouterKey()) ? "authenticated" : "signed_out";
+      } catch {
+        return "unknown";
+      }
+    }
+
     let stdout: string;
+    let stderr: string;
     let code: number | null;
 
     try {
@@ -182,6 +210,7 @@ export class ProviderDetector {
         STATUS_COMMAND[provider],
       );
       stdout = result.stdout;
+      stderr = result.stderr;
       code = result.code;
     } catch {
       return "unknown";
@@ -192,6 +221,11 @@ export class ProviderDetector {
     }
     if (provider === "codex") {
       return "authenticated";
+    }
+    if (provider === "grok") {
+      return GROK_SIGNED_IN.test(`${stdout}\n${stderr}`)
+        ? "authenticated"
+        : "signed_out";
     }
 
     // Claude exits 0 either way and prints its verdict as JSON, so the verdict

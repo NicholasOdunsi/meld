@@ -55,6 +55,27 @@ const validManifest = {
       ],
       defaultModel: "claude-opus-4-8",
     },
+    grok: {
+      package: "@xai-official/grok",
+      version: "1.0.77",
+      integrity:
+        "sha512-zNGi+PGXR/cxL3URtxEIHX91Lm06jOb28ra98FWEO9keIJOO83Pr67rpmLtwufp7A51NvMM4Nm0Kh77/9l9rQg==",
+      models: ["grok-build"],
+      defaultModel: "grok-build",
+    },
+    opencode: {
+      package: "opencode-ai",
+      version: "1.15.13",
+      integrity:
+        "sha512-9LvgcILITiYPsKrBYSHQYR4ur/WBQYMHN5jEnboa/NVboPyl+WBGgvDHQ2SJasPpBmCAd2YTTorz2uMbcF7Hhw==",
+      models: [
+        "openrouter/qwen/qwen3-coder-next",
+        "openrouter/moonshotai/kimi-k2.7-code",
+        "openrouter/z-ai/glm-5.3",
+        "openrouter/deepseek/deepseek-v3.2",
+      ],
+      defaultModel: "openrouter/qwen/qwen3-coder-next",
+    },
   },
 };
 
@@ -310,5 +331,42 @@ describe("release manifest", () => {
         }),
       ).success,
     ).toBe(false);
+  });
+
+  it("pins Grok and OpenCode to the reviewed npm packages", () => {
+    expect(providerRelease("grok")).toMatchObject({
+      package: "@xai-official/grok",
+      version: "1.0.77",
+      integrity:
+        "sha512-zNGi+PGXR/cxL3URtxEIHX91Lm06jOb28ra98FWEO9keIJOO83Pr67rpmLtwufp7A51NvMM4Nm0Kh77/9l9rQg==",
+      defaultModel: "grok-build",
+    });
+    const opencode = providerRelease("opencode");
+    expect(opencode.package).toBe("opencode-ai");
+    expect(opencode.version).toBe("1.15.13");
+    expect(opencode.integrity).toBe(
+      "sha512-9LvgcILITiYPsKrBYSHQYR4ur/WBQYMHN5jEnboa/NVboPyl+WBGgvDHQ2SJasPpBmCAd2YTTorz2uMbcF7Hhw==",
+    );
+    expect(opencode.defaultModel).toBe("openrouter/qwen/qwen3-coder-next");
+    expect(opencode.models).toEqual([
+      "openrouter/qwen/qwen3-coder-next",
+      "openrouter/moonshotai/kimi-k2.7-code",
+      "openrouter/z-ai/glm-5.3",
+      "openrouter/deepseek/deepseek-v3.2",
+    ]);
+  });
+
+  it("accepts unscoped npm names but still rejects a non-npm package name", () => {
+    expect(ReleaseManifestSchema.safeParse(validManifest).success).toBe(true);
+    for (const name of ["../evil", "/abs/path", "git+https://x/y", "Evil", "a b"]) {
+      expect(
+        ReleaseManifestSchema.safeParse(
+          manifestWith((draft) => {
+            draft.providers.opencode.package = name;
+          }),
+        ).success,
+        name,
+      ).toBe(false);
+    }
   });
 });

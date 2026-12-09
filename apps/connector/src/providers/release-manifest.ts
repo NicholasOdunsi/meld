@@ -77,8 +77,8 @@ const ProviderReleaseSchema = z
     package: z
       .string()
       .regex(
-        /^@[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9.-]*$/,
-        "package must be a scoped npm package name",
+        /^(?:@[a-z0-9][a-z0-9-]*\/)?[a-z0-9][a-z0-9.-]*$/,
+        "package must be an npm package name",
       ),
     version: ExactVersionSchema,
     integrity: IntegritySchema,
@@ -109,7 +109,12 @@ export const ReleaseManifestSchema = z
     node: NodeReleaseSchema,
     engine: EngineReleaseSchema,
     providers: z
-      .object({ codex: ProviderReleaseSchema, claude: ClaudeReleaseSchema })
+      .object({
+        codex: ProviderReleaseSchema,
+        claude: ClaudeReleaseSchema,
+        grok: ProviderReleaseSchema,
+        opencode: ProviderReleaseSchema,
+      })
       .strict(),
   })
   .strict();
@@ -169,6 +174,29 @@ export const RELEASES = ReleaseManifestSchema.parse({
         "claude-haiku-4-5",
       ],
       defaultModel: "claude-opus-4-8",
+    },
+    grok: {
+      package: "@xai-official/grok",
+      version: "1.0.77",
+      integrity:
+        "sha512-zNGi+PGXR/cxL3URtxEIHX91Lm06jOb28ra98FWEO9keIJOO83Pr67rpmLtwufp7A51NvMM4Nm0Kh77/9l9rQg==",
+      models: ["grok-build"],
+      defaultModel: "grok-build",
+    },
+    // Open-source models are reached through OpenRouter, so the model ids carry
+    // the `openrouter/` provider prefix OpenCode expects.
+    opencode: {
+      package: "opencode-ai",
+      version: "1.15.13",
+      integrity:
+        "sha512-9LvgcILITiYPsKrBYSHQYR4ur/WBQYMHN5jEnboa/NVboPyl+WBGgvDHQ2SJasPpBmCAd2YTTorz2uMbcF7Hhw==",
+      models: [
+        "openrouter/qwen/qwen3-coder-next",
+        "openrouter/moonshotai/kimi-k2.7-code",
+        "openrouter/z-ai/glm-5.3",
+        "openrouter/deepseek/deepseek-v3.2",
+      ],
+      defaultModel: "openrouter/qwen/qwen3-coder-next",
     },
   },
 });

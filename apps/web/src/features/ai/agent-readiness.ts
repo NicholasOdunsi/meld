@@ -1,7 +1,11 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Provider, ProviderStatus } from "@meld/contracts";
+import {
+  isContentProvider,
+  type Provider,
+  type ProviderStatus,
+} from "@meld/contracts";
 import { listDevices, type DeviceSummary } from "./device-service";
 
 // A provider connection the Product Agent can actually run against right now.
@@ -28,8 +32,11 @@ export type AgentReadiness =
       reason: "no_device" | "offline" | "signed_out" | "unsupported";
     };
 
+// Grok and OpenCode are build-only: they never answer content tasks, so they
+// never count toward readiness or the picker.
 function isReadyConnection(connection: ProviderStatus): boolean {
   return (
+    isContentProvider(connection.provider) &&
     connection.installation === "installed" &&
     connection.authentication === "authenticated" &&
     connection.compatibility === "supported"
@@ -53,8 +60,11 @@ function isReadyConnection(connection: ProviderStatus): boolean {
 // alongside a ready one -- that case is `ready: true`; and a default that is
 // specifically signed out or unsupported returns those reasons, not `offline`.
 function blockingReason(
-  connections: ProviderStatus[],
+  allConnections: ProviderStatus[],
 ): "offline" | "signed_out" | "unsupported" {
+  const connections = allConnections.filter((connection) =>
+    isContentProvider(connection.provider),
+  );
   if (
     connections.some(
       (connection) =>
@@ -171,7 +181,7 @@ type DefaultPreference = {
 // AI preferences"). ai_user_preferences forbids "half a default" at the DB
 // level, so device and provider are both present or both absent; a partial row
 // therefore reads as no default.
-async function readDefaultPreference(
+export async function readDefaultPreference(
   supabase: SupabaseClient,
 ): Promise<DefaultPreference | null> {
   const { data, error } = await supabase

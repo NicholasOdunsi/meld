@@ -74,6 +74,29 @@ describe("BuildTaskRunner", () => {
     expect(engine.startBuild).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["grok", undefined, { instanceId: "grok", model: "grok-build" }],
+    ["opencode", undefined, { instanceId: "opencode", model: "openrouter/qwen/qwen3-coder-next" }],
+    ["codex", undefined, { instanceId: "codex", model: expect.any(String) }],
+    ["claude", "claude-haiku-4-5", { instanceId: "claudeAgent", model: "claude-haiku-4-5" }],
+  ] as const)("maps provider %s to its engine instance", async (provider, model, expected) => {
+    const { build, engine } = harness();
+    await build.execute({ ...base, provider, model, context: {
+      kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
+    } }, undefined, vi.fn());
+    await build.execute({ ...base, provider, model, context: {
+      kind: "build_turn", projectId, engineProjectId: projectId, starTaskId: taskId, sourceMessageId, text: "Add a line",
+    } }, undefined, vi.fn());
+    expect(engine.startBuild).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: expected }));
+  });
+
+  it("rejects a content-only provider for a build", async () => {
+    const { build } = harness();
+    await expect(build.execute({ ...base, provider: "deepseek", context: {
+      kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
+    } }, undefined, vi.fn())).rejects.toThrow("Select a connected coding AI for this build.");
+  });
+
   it("records the prepared worktree even when the build's events never mention it", async () => {
     const { build, engine, files } = harness();
     const worktree = path.join(paths.engineRoot, "home", "worktrees", "project", "orion-add-a-line");

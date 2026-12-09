@@ -192,8 +192,38 @@ describe("listDevices", () => {
             lastSeenAt: "2026-07-28T12:04:00.000Z",
           },
         ],
+        preferredBuildProvider: null,
+        preferredBuildModel: null,
       },
     ]);
     expect(rpc).toHaveBeenCalledWith("list_execution_devices");
+  });
+
+  it("exposes the saved build preference from the device row", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: [{
+        id: DEVICE_ID, name: "Studio Mac", platform: "darwin", status: "active",
+        connector_version: null, last_seen_at: null,
+        created_at: "2026-07-28T12:00:00+00:00", providers: [],
+      }],
+      error: null,
+    });
+    const select = vi.fn().mockResolvedValue({
+      data: [{
+        id: DEVICE_ID, preferred_build_provider: "opencode",
+        preferred_build_model: "openrouter/z-ai/glm-5.3",
+      }],
+      error: null,
+    });
+    const from = vi.fn().mockReturnValue({ select });
+    const supabase = { rpc, from } as unknown as SupabaseClient;
+
+    const [device] = await listDevices(supabase);
+
+    expect(from).toHaveBeenCalledWith("execution_devices");
+    expect(device).toMatchObject({
+      preferredBuildProvider: "opencode",
+      preferredBuildModel: "openrouter/z-ai/glm-5.3",
+    });
   });
 });

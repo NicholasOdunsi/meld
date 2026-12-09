@@ -31,6 +31,19 @@ const FALLBACK_MODELS: Record<Provider, ProviderModelInfo> = {
     models: ["deepseek-flash", "deepseek-v4-pro"],
     defaultModel: "deepseek-flash",
   },
+  grok: {
+    models: ["grok-build"],
+    defaultModel: "grok-build",
+  },
+  opencode: {
+    models: [
+      "openrouter/qwen/qwen3-coder-next",
+      "openrouter/moonshotai/kimi-k2.7-code",
+      "openrouter/z-ai/glm-5.3",
+      "openrouter/deepseek/deepseek-v3.2",
+    ],
+    defaultModel: "openrouter/qwen/qwen3-coder-next",
+  },
 };
 
 export function providerModelInfo(

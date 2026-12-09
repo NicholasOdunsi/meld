@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectDevice } from "./connect-device";
 import { PAIRING_COMMAND } from "./use-pairing-code";
@@ -27,7 +28,7 @@ function providerSetupResponse(
     status: string;
     stage: string | null;
     progressMessage: string | null;
-    provider: "codex" | "claude";
+    provider: "codex" | "claude" | "grok" | "opencode";
   }> = {},
 ) {
   return {
@@ -473,6 +474,59 @@ describe("ConnectDevice", () => {
         "We could not create a pairing code. Please try again.",
       ),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("ConnectDevice build providers", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("offers a Connect button for each of the four build providers and never DeepSeek", () => {
+    render(<ConnectDevice />);
+    for (const name of ["Claude", "Codex", "Grok", "Open-source models"]) {
+      expect(screen.getByRole("button", { name: `Connect ${name}` })).toBeEnabled();
+    }
+    expect(screen.queryByRole("button", { name: /deepseek/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Add your OpenRouter key in the Orion Mac app → Settings → AI connections, then press Connect.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("starts the matching setup exactly once for ?connect=grok on a paired Mac", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(providerSetupResponse({ provider: "grok" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(
+      <StrictMode>
+        <ConnectDevice devices={[ACTIVE_DEVICE]} autoConnect="grok" />
+      </StrictMode>,
+    );
+    await act(async () => {});
+    rerender(
+      <StrictMode>
+        <ConnectDevice devices={[ACTIVE_DEVICE]} autoConnect="grok" />
+      </StrictMode>,
+    );
+    await act(async () => {});
+
+    const creates = fetchMock.mock.calls.filter(([url]) => url === "/api/devices/provider-setups" );
+    const posts = creates.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]![1]!.body).toBe(
+      JSON.stringify({ deviceId: ACTIVE_DEVICE.id, provider: "grok" }),
+    );
+  });
+
+  it("does not auto-start without a paired Mac", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ConnectDevice devices={[]} autoConnect="grok" />);
+    await act(async () => {});
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

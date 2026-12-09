@@ -5,6 +5,16 @@ import { describe, expect, it } from "vitest";
 import { nodeCommandRunner } from "./command-runner";
 
 describe("node command runner", () => {
+  it("writes supplied stdin and closes the pipe", async () => {
+    await expect(
+      nodeCommandRunner.run(
+        process.execPath,
+        ["-e", "process.stdin.pipe(process.stdout)"],
+        { stdin: "test input\n" },
+      ),
+    ).resolves.toEqual({ stdout: "test input\n", stderr: "", code: 0 });
+  });
+
   it("returns stdout and the zero exit code", async () => {
     await expect(
       nodeCommandRunner.run(process.execPath, [

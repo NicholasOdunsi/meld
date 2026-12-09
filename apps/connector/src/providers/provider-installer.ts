@@ -116,7 +116,7 @@ function suffix(result: CommandResult): string {
 type LockVerdict = "matches" | "unreadable" | "mismatched";
 
 /** Providers that ship as a managed npm CLI (not HTTP API providers). */
-export const MANAGED_CLI_PROVIDERS = ["codex", "claude"] as const;
+export const MANAGED_CLI_PROVIDERS = ["codex", "claude", "grok", "opencode"] as const;
 export type ManagedCliProvider = (typeof MANAGED_CLI_PROVIDERS)[number];
 
 export function isManagedCliProvider(
@@ -129,6 +129,8 @@ export function isManagedCliProvider(
 export const PROVIDER_BINARY: Record<ManagedCliProvider, string> = {
   codex: "codex",
   claude: "claude",
+  grok: "grok",
+  opencode: "opencode",
 };
 
 /**
@@ -139,6 +141,10 @@ export const PROVIDER_BINARY: Record<ManagedCliProvider, string> = {
 export const PROVIDER_CONFIG_VARIABLE: Record<ManagedCliProvider, string> = {
   codex: "CODEX_HOME",
   claude: "CLAUDE_CONFIG_DIR",
+  grok: "GROK_HOME",
+  // OpenCode has no single home variable; it follows the XDG base directories,
+  // which managedProviderEnvironment points at subdirectories of its home.
+  opencode: "XDG_CONFIG_HOME",
 };
 
 /**
@@ -269,6 +275,12 @@ export function managedProviderEnvironment(
     HOME: home,
     [PROVIDER_CONFIG_VARIABLE[provider]]: home,
   };
+  if (provider === "opencode") {
+    environment.XDG_CONFIG_HOME = path.join(home, "config");
+    environment.XDG_DATA_HOME = path.join(home, "data");
+    environment.XDG_CACHE_HOME = path.join(home, "cache");
+    environment.XDG_STATE_HOME = path.join(home, "state");
+  }
   if (provider === "claude") {
     // On a complex reply Claude runs adaptive extended thinking and then cannot
     // fit a schema-valid StructuredOutput within its default five retries,
@@ -281,6 +293,44 @@ export function managedProviderEnvironment(
       MANAGED_CLAUDE_MAX_STRUCTURED_OUTPUT_RETRIES;
   }
   return environment;
+}
+
+/** One entry of the T3 engine's persisted provider-instance environment array. */
+export interface ProviderInstanceEnvironmentVariable {
+  name: string;
+  value: string;
+  sensitive: boolean;
+}
+
+/**
+ * The subset of `managedProviderEnvironment` that the T3 engine's own driver
+ * process must also see, via the provider instance's `environment` array.
+ * The pinned grok and opencode drivers do not read `config.homePath`; without
+ * these overrides a managed login and an engine build session resolve
+ * different home directories for the same provider. These values are literal
+ * paths, never secrets, so `sensitive` is always `false`.
+ */
+export function providerInstanceEnvironment(
+  paths: ConnectorPaths,
+  provider: ManagedCliProvider,
+): ProviderInstanceEnvironmentVariable[] | undefined {
+  if (provider === "grok") {
+    return [
+      { name: "GROK_HOME", value: paths.providerHome("grok"), sensitive: false },
+    ];
+  }
+  if (provider === "opencode") {
+    const home = paths.providerHome("opencode");
+    return (
+      [
+        ["XDG_CONFIG_HOME", path.join(home, "config")],
+        ["XDG_DATA_HOME", path.join(home, "data")],
+        ["XDG_CACHE_HOME", path.join(home, "cache")],
+        ["XDG_STATE_HOME", path.join(home, "state")],
+      ] as const
+    ).map(([name, value]) => ({ name, value, sensitive: false }));
+  }
+  return undefined;
 }
 
 /** Bounds Claude's extended thinking so it does not spiral on complex replies. */

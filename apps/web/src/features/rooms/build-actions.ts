@@ -1,14 +1,16 @@
 "use server";
 
 import {
-  ApprovalRequestSchema, BuildStatusSchema, ChangedFileSchema, CodeLinkTargetSchema,
+  ApprovalRequestSchema, BuildProviderSchema, BuildStatusSchema, ChangedFileSchema, CodeLinkTargetSchema,
+  type BuildProvider,
 } from "@meld/contracts";
 import { z } from "zod";
-import { resolveAgentReadiness } from "@/features/ai/agent-readiness";
+import { readDefaultPreference } from "@/features/ai/agent-readiness";
 import { listDevices } from "@/features/ai/device-service";
 import { createClient } from "@/lib/supabase/server";
+import { pickBuildProvider, readyBuildProviders } from "./build-provider";
 
-const Target = z.object({ roomId: z.uuid(), provider: z.enum(["claude", "codex"]).nullish(), model: z.string().trim().min(1).max(100).nullish() });
+const Target = z.object({ roomId: z.uuid(), provider: BuildProviderSchema.nullish(), model: z.string().trim().min(1).max(100).nullish() });
 const CodeLinkInput = z.preprocess((value) => {
   if (typeof value !== "object" || value === null || !("kind" in value) || value.kind !== "github"
     || !("repository" in value) || typeof value.repository !== "string") {
@@ -40,13 +42,13 @@ async function codeLink(supabase: Client, roomId: string) {
   return link.data ? CodeLinkRow.parse(link.data) : null;
 }
 
-async function managedProvider(supabase: Client, deviceId: string, requested?: "claude" | "codex" | null) {
+async function managedProvider(supabase: Client, deviceId: string, requested?: BuildProvider | null, requestedModel?: string | null) {
   const device = (await listDevices(supabase)).find((candidate) => candidate.id === deviceId && candidate.status === "active");
-  const usable = device?.providers.filter((provider) => (provider.provider === "claude" || provider.provider === "codex")
-    && provider.installation === "installed" && provider.authentication === "authenticated" && provider.compatibility === "supported") ?? [];
-  const ready = requested ? usable.find((provider) => provider.provider === requested) : usable[0];
-  if (!ready) throw new Error("Set up Claude or Codex on the linked Mac to build.");
-  return ready.provider;
+  const preferred = device?.preferredBuildProvider ?? null;
+  const provider = pickBuildProvider(device?.providers ?? [], requested, preferred);
+  // A saved model only applies when the build runs on the provider it was saved for.
+  const model = requestedModel ?? (provider === preferred ? device?.preferredBuildModel ?? null : null);
+  return { provider, model };
 }
 
 export async function readRoomBuilds(room: unknown) {
@@ -75,13 +77,26 @@ export async function readRoomBuilds(room: unknown) {
 export async function enqueueCodeLink(value: unknown) {
   const input = Target.extend({ deviceId: z.uuid().optional(), target: CodeLinkInput }).parse(value);
   const supabase = await createClient(new Headers());
-  const readiness = await resolveAgentReadiness(supabase);
-  const deviceId = input.deviceId ?? (readiness.ready ? readiness.defaultDeviceId : null);
-  if (!deviceId) throw new Error("Connect a Mac with Claude or Codex before linking code.");
-  const provider = await managedProvider(supabase, deviceId, input.provider);
+  const [devices, preference] = await Promise.all([
+    listDevices(supabase),
+    input.deviceId ? null : readDefaultPreference(supabase),
+  ]);
+  const activeDevices = devices.filter((device) => device.status === "active");
+  const compatibleDevices = activeDevices.filter(({ providers }) =>
+    readyBuildProviders(providers).some((provider) => !input.provider || input.provider === provider),
+  );
+  const device = input.deviceId
+    ? activeDevices.find(({ id }) => id === input.deviceId)
+    : compatibleDevices.find(({ id }) => id === preference?.defaultDeviceId)
+      ?? compatibleDevices.sort((a, b) =>
+        (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "")
+          || b.createdAt.localeCompare(a.createdAt),
+      )[0];
+  if (!device) throw new Error("Connect a coding AI on the Mac in Settings → AI connections before linking code.");
+  const provider = pickBuildProvider(device.providers, input.provider, device.preferredBuildProvider ?? null);
   const result = await supabase.rpc("queue_build_task", {
     target_room_id: input.roomId, target_kind: "code_link", target_provider: provider,
-    target_device_id: deviceId, target_link: input.target,
+    target_device_id: device.id, target_link: input.target,
   });
   if (result.error) throw new Error("Could not queue the code link. Check the repository and the paired Mac.");
   return z.uuid().parse(result.data);
@@ -96,10 +111,10 @@ export async function sendBuildMessage(value: unknown) {
   const supabase = await createClient(new Headers());
   const link = await codeLink(supabase, input.roomId);
   if (!link) return { status: "link_required" as const };
-  const provider = await managedProvider(supabase, link.device_id, input.provider);
+  const { provider, model } = await managedProvider(supabase, link.device_id, input.provider, input.model);
   const result = await supabase.rpc("post_build_message", {
     target_room_id: input.roomId, target_client_id: input.clientId, target_body: input.body,
-    target_provider: provider, target_model: input.model ?? null, target_star_task_id: input.starTaskId ?? null,
+    target_provider: provider, target_model: model, target_star_task_id: input.starTaskId ?? null,
   });
   if (result.error) {
     throw new Error(result.error.message === "build_star_busy"
@@ -117,7 +132,7 @@ export async function respondToBuildApproval(value: unknown) {
   const supabase = await createClient(new Headers());
   const link = await codeLink(supabase, input.roomId);
   if (!link) throw new Error("The project’s linked Mac is unavailable.");
-  const provider = await managedProvider(supabase, link.device_id, input.provider);
+  const { provider } = await managedProvider(supabase, link.device_id, input.provider);
   const result = await supabase.rpc("queue_build_task", {
     target_room_id: input.roomId, target_kind: "build_approval", target_provider: provider,
     target_star_task_id: input.starTaskId, target_approval_id: input.requestId, target_approval_decision: input.decision,

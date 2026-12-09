@@ -23,6 +23,9 @@ struct SettingsView: View {
                 Button("Check for Updates…") { appModel.checkForUpdates?() }
                     .pointerStyle(.link)
             }
+            Section("AI connections") {
+                AIConnectionsSection()
+            }
             Section("Waly") {
                 WalyReadAloudToggle()
             }

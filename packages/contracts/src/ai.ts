@@ -28,8 +28,42 @@ const jsonBytes = (value: unknown) => {
     : new TextEncoder().encode(serialized).byteLength;
 };
 
-export const ProviderSchema = z.enum(["codex", "claude", "deepseek"]);
+export const ProviderSchema = z.enum([
+  "codex",
+  "claude",
+  "deepseek",
+  "grok",
+  "opencode",
+]);
 export type Provider = z.infer<typeof ProviderSchema>;
+
+// Providers that can drive a build. DeepSeek is content-only.
+export const BUILD_PROVIDERS = ["claude", "codex", "grok", "opencode"] as const;
+export type BuildProvider = (typeof BUILD_PROVIDERS)[number];
+export const BuildProviderSchema = z.enum(BUILD_PROVIDERS);
+
+// Providers that may answer content tasks (PRD, research, design, room
+// replies). Grok and OpenCode are build-only and must never appear here.
+export const CONTENT_PROVIDERS = ["claude", "codex", "deepseek"] as const;
+export type ContentProvider = (typeof CONTENT_PROVIDERS)[number];
+
+export function isBuildProvider(provider: Provider): provider is BuildProvider {
+  return (BUILD_PROVIDERS as readonly string[]).includes(provider);
+}
+
+export function isContentProvider(
+  provider: Provider,
+): provider is ContentProvider {
+  return (CONTENT_PROVIDERS as readonly string[]).includes(provider);
+}
+
+export const PROVIDER_DISPLAY_NAME: Record<Provider, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  deepseek: "DeepSeek",
+  grok: "Grok",
+  opencode: "Open-source models",
+};
 
 export const ModelNameSchema = z.string().trim().min(1).max(100);
 export type ModelName = z.infer<typeof ModelNameSchema>;

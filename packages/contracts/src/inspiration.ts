@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BuildProviderSchema } from "./ai";
 
 // Single source of truth for every inspiration limit. The Swift shelf keeps a
 // hand-copied mirror in apps/mac/Sources/ShelfCore/Limits.swift -- change
@@ -150,3 +151,45 @@ export const SHELF_ERROR_MESSAGES: Record<ShelfErrorCode, string> = {
   not_found: "That image is no longer in Inspiration.",
   unavailable: "Orion couldn't save that right now. It will try again.",
 };
+
+// Shelf (Mac app) view of AI build connections, shown by the Mac app's own
+// settings UI rather than the web app's.
+export const AIConnectionStateSchema = z.enum([
+  "connected",
+  "not_connected",
+  "needs_attention",
+]);
+export type AIConnectionState = z.infer<typeof AIConnectionStateSchema>;
+
+export const AIConnectionViewSchema = z
+  .object({
+    provider: BuildProviderSchema,
+    label: z.string(),
+    state: AIConnectionStateSchema,
+    detail: z.string().nullable(),
+    models: z.array(z.string()),
+    defaultModel: z.string().nullable(),
+  })
+  .strict();
+export type AIConnectionView = z.infer<typeof AIConnectionViewSchema>;
+
+export const AIConnectionsResponseSchema = z
+  .object({
+    device: z.object({ id: z.string().uuid(), name: z.string() }).strict().nullable(),
+    preferred: z
+      .object({ provider: BuildProviderSchema, model: z.string().nullable() })
+      .strict()
+      .nullable(),
+    providers: z.array(AIConnectionViewSchema),
+    devicesUrl: z.string(),
+  })
+  .strict();
+export type AIConnectionsResponse = z.infer<typeof AIConnectionsResponseSchema>;
+
+export const BuildPreferenceRequestSchema = z
+  .object({
+    provider: BuildProviderSchema.nullable(),
+    model: z.string().trim().min(1).max(200).nullable(),
+  })
+  .strict();
+export type BuildPreferenceRequest = z.infer<typeof BuildPreferenceRequestSchema>;

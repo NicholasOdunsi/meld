@@ -153,4 +153,12 @@ private actor EnqueueingClient: OrionClient {
     func composeTaste(_ request: TasteComposeRequest, token: String) async throws(ShelfAPIError) -> TasteComposeResponse {
         throw .network
     }
+
+    func aiConnections(token: String) async throws(ShelfAPIError) -> AIConnections {
+        throw .network
+    }
+
+    func setBuildPreference(provider: String?, model: String?, token: String) async throws(ShelfAPIError) {
+        throw .network
+    }
 }
