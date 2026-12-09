@@ -8,7 +8,6 @@ struct PreviewEditPanel: View {
     private let seed: [LayerNode]
     @State private var tab: PreviewEditTab
     @State private var instruction = ""
-    @State private var contentHeight: CGFloat = 0
     @FocusState private var instructionFocused: Bool
     @FocusState private var panelFocused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -20,8 +19,27 @@ struct PreviewEditPanel: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: OrionSpacing.md) {
+        HuggingHeight {
+            ScrollView {
+                panelContent
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: 240)
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
+        .overlay {
+            RoundedRectangle(cornerRadius: OrionRadius.medium)
+                .strokeBorder(OrionColorRole.border.resolve(in: scheme), lineWidth: OrionSize.border)
+        }
+        .focusable()
+        .focused($panelFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.delete, phases: .down) { _ in deletePressed() }
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.md) {
                 PreviewEditTabBar(
                     tab: tab,
                     structureEnabled: structureEnabled,
@@ -54,28 +72,16 @@ struct PreviewEditPanel: View {
                     )
                 case .layers:
                     LayersTab(editor: editor, seed: seed) { panelFocused = true }
+                case .styles:
+                    StylesTab(editor: editor)
+                case .brand:
+                    BrandTab(editor: editor)
+                case .pages:
+                    PagesTab(editor: editor)
                 }
-            }
-            .padding(OrionSpacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                guard height > 0, abs(height - contentHeight) > 0.5 else { return }
-                contentHeight = height
-            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 240)
-        .frame(maxHeight: contentHeight > 0 ? contentHeight : nil)
-        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: OrionRadius.medium)
-                .strokeBorder(OrionColorRole.border.resolve(in: scheme), lineWidth: OrionSize.border)
-        }
-        .focusable()
-        .focused($panelFocused)
-        .focusEffectDisabled()
-        .onKeyPress(.delete, phases: .down) { _ in deletePressed() }
+        .padding(OrionSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var model: TweakPanelModel {
@@ -170,6 +176,24 @@ struct PreviewEditPanel: View {
 
     private func send(_ request: PreviewRequest) {
         Task { await editor.handle(request) }
+    }
+}
+
+/// Uses the content's ideal height, and shrinks to the parent's offer when that is shorter so the scroll view can scroll.
+private struct HuggingHeight: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = proposal.width ?? child.sizeThatFits(.unspecified).width
+        let ideal = child.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let limit = proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? ideal.height
+        return CGSize(width: width, height: min(ideal.height, max(limit, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        subviews.first?.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
 

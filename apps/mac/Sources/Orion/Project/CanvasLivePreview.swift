@@ -112,6 +112,15 @@ struct CanvasLivePreview: NSViewRepresentable {
             _ = await evaluate("window.__orionPreviewEdit?.reselect()")
         }
 
+        /// Loads `route` in this web view. `:param` and `*` segments are replaced first.
+        func open(route: String, values: [String: String]) {
+            let filled = PageRoute.fill(route, values)
+            guard let destination = PageRoute.url(base: origin, route: filled), let webView,
+                  destination.scheme == origin.scheme, destination.host == origin.host,
+                  destination.port == origin.port else { return }
+            webView.load(URLRequest(url: destination))
+        }
+
         func syncOverlay(in webView: WKWebView) {
             webView.evaluateJavaScript("""
                 window.__orionPreviewEdit?.setEnabled(\(editing));
@@ -172,13 +181,14 @@ struct CanvasLivePreview: NSViewRepresentable {
     }
 }
 
-/// What Layers and `PreviewEditor` call on the preview page.
+/// What Layers, Pages and `PreviewEditor` call on the preview page.
 @MainActor
 protocol PreviewPageControlling: AnyObject {
     func tree() async -> [LayerNode]
     func selectPath(_ path: [Int]) async -> Bool
     func highlightPath(_ path: [Int]?) async
     func reselect() async
+    func open(route: String, values: [String: String])
 }
 
 /// The preview the owner is editing. A pick from that page replaces whichever view registered first.

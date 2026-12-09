@@ -422,9 +422,11 @@ struct PreviewEditorTests {
         var selections: [[Int]] = []
         var fail = false
         init(_ editor: PreviewEditor) { self.editor = editor }
+        var opened: [(route: String, values: [String: String])] = []
         func tree() async -> [LayerNode] { [] }
         func highlightPath(_ path: [Int]?) async {}
         func reselect() async {}
+        func open(route: String, values: [String: String]) { opened.append((route, values)) }
         func selectPath(_ path: [Int]) async -> Bool {
             selections.append(path)
             if fail { return false }
@@ -473,5 +475,122 @@ struct PreviewEditorTests {
         editor.toggle("star-1")
         PreviewPageRegistry.current = nil
         #expect(await editor.source(forPath: [0]) == nil)
+    }
+
+    @Test func classesTokensAndPagesSendTheMatchingHelperOp() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        await picked(editor, helper: helper)
+        helper.replies = [
+            reply("{\"ok\":true,\"classes\":[\"flex\",\"p-4\"]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"A\",\"after\":\"B\"}]}"),
+            reply("{\"ok\":true,\"tokens\":[{\"name\":\"--primary\",\"value\":\"#ffffff\",\"kind\":\"colour\",\"file\":\"app/globals.css\"},{\"name\":\"--font-sans\",\"value\":\"Georgia, serif\",\"kind\":\"font\",\"file\":\"app/globals.css\"}]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/globals.css\",\"before\":\"C\",\"after\":\"D\"}]}"),
+            reply("{\"ok\":true,\"pages\":[{\"route\":\"/users/:id\",\"file\":\"app/users/[id]/page.tsx\"}]}"),
+            reply("{\"ok\":true}"),
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+        ]
+        await editor.handle(.classes)
+        await editor.handle(.setClasses(["flex", "p-4"]))
+        await editor.handle(.tokens)
+        await editor.handle(.setToken(name: "--primary", value: "#112233"))
+        await editor.handle(.pages)
+        #expect(helper.requests.map { $0["op"] as? String } == ["inspect", "classes", "setClasses", "tokens", "setToken", "pages"])
+        let classes = helper.requests[1]
+        let source = classes["src"] as? [String: Any]
+        #expect(classes["root"] as? String == "/tmp/worktree")
+        #expect(source?["file"] as? String == "app/page.tsx")
+        #expect(source?["line"] as? Int == 4)
+        #expect(source?["column"] as? Int == 7)
+        #expect(helper.requests[2]["classes"] as? [String] == ["flex", "p-4"])
+        #expect((helper.requests[2]["src"] as? [String: Any])?["file"] as? String == "app/page.tsx")
+        #expect(helper.requests[3]["root"] as? String == "/tmp/worktree")
+        #expect(helper.requests[3]["src"] == nil)
+        #expect(helper.requests[4]["name"] as? String == "--primary")
+        #expect(helper.requests[4]["value"] as? String == "#112233")
+        #expect(helper.requests[4]["src"] == nil)
+        #expect(helper.requests[5]["root"] as? String == "/tmp/worktree")
+        #expect(helper.requests[5]["src"] == nil)
+        #expect(editor.brandTokens.map(\.name) == ["--primary", "--font-sans"])
+        #expect(editor.brandTokens.map(\.kind) == ["colour", "font"])
+        #expect(editor.brandTokens.first?.value == "#112233")
+        #expect(editor.pageList == [ListedPage(route: "/users/:id", file: "app/users/[id]/page.tsx")])
+        #expect(editor.selection?.canUndo == true)
+        await editor.handle(.undo)
+        let restore = helper.requests.dropLast().last
+        #expect(restore?["op"] as? String == "restore")
+        let file = (restore?["files"] as? [[String: Any]])?.first
+        #expect(file?["path"] as? String == "app/globals.css")
+        #expect(file?["expect"] as? String == "D")
+        #expect(file?["contents"] as? String == "C")
+        #expect(editor.selection?.canUndo == true)
+        #expect(editor.selection?.canRedo == true)
+    }
+
+    @Test func styleWritesAreRefusedWhileTheBuildIsRunning() async {
+        let helper = FakeHelper()
+        let editor = editor(helper, lock: "This Star is still building.")
+        await picked(editor, helper: helper)
+        let before = helper.requests.count
+        await editor.handle(.setClasses(["flex"]))
+        await editor.handle(.setToken(name: "--primary", value: "#ffffff"))
+        #expect(helper.requests.count == before)
+    }
+
+    @Test func aTailwindProjectKeepsLiteralClassesAndExplainsComputedOnes() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "orion-styles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(#"{"devDependencies":{"tailwindcss":"4.1.0"}}"#.utf8).write(to: root.appending(path: "package.json"))
+        let helper = FakeHelper()
+        let editor = PreviewEditor(helper: helper, root: { _ in root }, lockReason: { _ in nil }, send: { _, _ in true })
+        helper.replies = [
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+            reply("{\"ok\":true,\"classes\":[\"flex\",\"p-4\"]}"),
+            reply("{\"ok\":false,\"reason\":\"not-literal\"}"),
+        ]
+        editor.toggle("star-1")
+        editor.receive(.picked(PreviewPick(
+            src: .init(file: "app/page.tsx", line: 4, column: 7), tag: "p", text: "Hi", html: "<p>Hi</p>", computed: [:])))
+        await editor.settle()
+        await editor.handle(.classes)
+        #expect(editor.classNames == ["flex", "p-4"])
+        #expect(editor.classReason == nil)
+        await editor.handle(.classes)
+        #expect(editor.classNames.isEmpty)
+        #expect(editor.classReason == "not-literal")
+        #expect(helper.requests.map { $0["op"] as? String } == ["inspect", "classes", "classes"])
+    }
+
+    @Test func withoutTailwindClassesStillAskTheHelperAndReportNoTailwind() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "orion-styles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = FakeHelper()
+        let editor = PreviewEditor(helper: helper, root: { _ in root }, lockReason: { _ in nil }, send: { _, _ in true })
+        helper.replies = [
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+            reply("{\"ok\":true,\"classes\":[\"flex\"]}"),
+        ]
+        editor.toggle("star-1")
+        editor.receive(.picked(PreviewPick(
+            src: .init(file: "app/page.tsx", line: 4, column: 7), tag: "p", text: "Hi", html: "<p>Hi</p>", computed: [:])))
+        await editor.settle()
+        await editor.handle(.classes)
+        #expect(helper.requests.last?["op"] as? String == "classes")
+        #expect(editor.classNames.isEmpty)
+        #expect(editor.classReason == "no-tailwind")
+    }
+
+    @Test func missingTokensUseTheNoTokensReason() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        editor.toggle("star-1")
+        helper.replies = [reply("{\"ok\":false,\"reason\":\"no-tokens\"}")]
+        await editor.handle(.tokens)
+        #expect(helper.requests.last?["op"] as? String == "tokens")
+        #expect(helper.requests.last?["src"] == nil)
+        #expect(editor.brandTokens.isEmpty)
+        #expect(editor.brandReason == "no-tokens")
     }
 }
