@@ -181,3 +181,15 @@ Turn on Settings → "Use the new Canvas". Open a project with an existing web b
 7. Wait 2 s, quit Orion, open the same project on the website: every change is there and the web can edit it.
 8. Edit on the website, then edit on the Mac without reloading: the Mac shows "This Canvas changed somewhere else." Reload fixes it.
 9. Turn the switch off: the old Canvas is back with the same content.
+
+## Native Canvas, Part 2 (live frames)
+
+1. Double-click a design screen: it goes live with a blue outline; clicking selects an element; "Use it" makes buttons work.
+2. Tweak text, colour, size, spacing and corners. The page updates each time; Undo and Redo work.
+3. Leave it for 2 s, reopen it on the website: the change is there as one new version.
+4. Code tab: edit, pause, and the page updates. Break the code: "Can't run this yet:" shows and the page keeps the last good version.
+5. Paste a React component (Phone): it lands to the right, opens live, and survives relaunch.
+6. A screen with an endless loop shows "This screen stopped responding" with Reload, and the board stays usable.
+7. Build Star with a running preview: the app shows inside its Star area and follows pan and zoom.
+8. Edit preview: pick a heading, change text and colour; the file changes on disk; Undo works.
+9. Sizes: phone, tablet and desktop show next to the Star area, each with the right layout; Sizes off removes them.
