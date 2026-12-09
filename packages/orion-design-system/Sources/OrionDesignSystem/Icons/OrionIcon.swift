@@ -13,6 +13,8 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     case receipt, storefront, plant
     case fileArrowUp, microphone, magnifyingGlass, arrowClockwise, caretLeft, caretRight, link
     case githubLogo, lock, arrowUp, speakerHigh, speakerSlash, question, check, warning
+    case cursor, hand, frameCorners, square, circle, triangle, diamond, lineSegment, arrowUpRight, textT, image, eraser, shapes
+    case minus, magnifyingGlassPlus, magnifyingGlassMinus, copy, arrowLineUp, arrowLineDown
 
     /// Phosphor weights Orion uses: regular for resting, fill for selected, bold for pixel icons.
     public enum Weight: Sendable { case regular, fill, bold }
