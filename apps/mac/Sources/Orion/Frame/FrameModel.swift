@@ -273,7 +273,7 @@ final class FrameModel {
                     isSidebarOpen = false
                 }
                 if let room = snapshot.currentRoomID {
-                    let tab = projectPanel == .canvas ? "user-flows" : "conversation"
+                    let tab = canvasTab(visible: projectPanel == .canvas)
                     navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)")
                 }
             } else {
@@ -365,8 +365,28 @@ final class FrameModel {
     /// The workspace pane shares the board's web route while Classic keeps its own panel state.
     func setWorkspaceCanvas(_ visible: Bool) {
         guard let workspaceID = snapshot?.workspaceID, let room = workspaceCanvasRoomID else { return }
-        let tab = visible ? "user-flows" : "conversation"
+        let tab = canvasTab(visible: visible)
         navigate(to: "/\(workspaceID)/rooms/\(room)?tab=\(tab)")
+    }
+
+    /// The page's tab while a Canvas is shown or hidden. "user-flows" mounts the web
+    /// Canvas, so with the native board on the page stays on the conversation and the
+    /// two never save the same board.
+    func canvasTab(visible: Bool) -> String {
+        visible && !NativeCanvas.isOn ? "user-flows" : "conversation"
+    }
+
+    /// Board pictures go to the Inspiration library. The app hands in its uploader at
+    /// launch; until then (and in tests) nothing uploads or loads.
+    @ObservationIgnored var boardImages = BoardImages(upload: { _, _ in nil }, fetch: { _ in nil })
+    @ObservationIgnored private var boardStores: [String: BoardStore] = [:]
+
+    /// One native board per chat, kept while the app runs so undo and the camera survive switching away.
+    func boardStore(for roomID: String) -> BoardStore {
+        if let store = boardStores[roomID] { return store }
+        let store = BoardStore(roomID: roomID, source: self)
+        boardStores[roomID] = store
+        return store
     }
 
     /// Opens `panel`, or closes it when it's already open. A Star lives inside
@@ -393,11 +413,7 @@ final class FrameModel {
             if next != .star { starByProject[projectID] = nil }
         }
         guard let snapshot else { return }
-        let tab = switch projectPanel {
-        case .canvas: "user-flows"
-        case .artifacts: "conversation"
-        default: "conversation"
-        }
+        let tab = canvasTab(visible: projectPanel == .canvas)
         if let room = snapshot.currentRoomID { navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)") }
     }
 
