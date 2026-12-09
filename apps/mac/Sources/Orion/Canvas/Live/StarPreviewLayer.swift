@@ -63,6 +63,7 @@ struct StarPreviewLayer: View {
                 ForEach(pages) { page in
                     PlacedStarPreview(page: page, store: store, frame: frame)
                 }
+                SizesLayer(store: store, frame: frame)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .environment(\.colorScheme, scheme)
@@ -112,6 +113,12 @@ struct StarPreviewLayer: View {
                 if area.width > 1, area.height > 1 { rects.append(area) }
             }
         }
+        if store.tool == .select {
+            for placement in visibleSizePreviews(elements: store.elements, camera: store.camera, frame: frame) {
+                let area = placement.view.intersection(bounds)
+                if area.width > 1, area.height > 1 { rects.append(area) }
+            }
+        }
         return rects
     }
 
@@ -148,6 +155,9 @@ private struct PlacedStarPreview: View {
             editing: editing,
             editEnabled: editing || lock == nil,
             editHelp: lock ?? "Edit preview",
+            sizesOn: sizesOn,
+            sizesEnabled: previewRunning,
+            onSizes: { toggleSizes() },
             onToggle: { editor.toggle(page.taskID) },
             onOpen: { NSWorkspace.shared.open(page.url) }
         ) {
@@ -185,6 +195,27 @@ private struct PlacedStarPreview: View {
         .offset(x: page.rect.minX, y: page.rect.minY - starPreviewHeaderHeight)
     }
 
+    private var starElement: BoardElement? {
+        store.elements.first { element in
+            guard element.kind == .frame, !element.isDeleted, let taskID = PreviewSizes.taskID(of: element.id) else { return false }
+            return taskID.lowercased() == page.taskID.lowercased()
+        }
+    }
+
+    private var sizesOn: Bool {
+        guard let taskID = starElement.flatMap({ PreviewSizes.taskID(of: $0.id) }) else { return false }
+        return !PreviewSizes.existing(for: taskID, in: store.elements).isEmpty
+    }
+
+    private var previewRunning: Bool {
+        frame.buildPreview.runningURL(for: page.taskID) != nil
+    }
+
+    private func toggleSizes() {
+        guard previewRunning, let starElement else { return }
+        togglePreviewSizes(of: starElement, in: store)
+    }
+
     @Environment(\.colorScheme) private var scheme
 }
 
@@ -194,6 +225,9 @@ struct StarAreaPreview<Page: View>: View {
     let editing: Bool
     let editEnabled: Bool
     let editHelp: String
+    let sizesOn: Bool
+    let sizesEnabled: Bool
+    let onSizes: () -> Void
     let onToggle: () -> Void
     let onOpen: () -> Void
     @ViewBuilder var pageContent: () -> Page
@@ -216,6 +250,7 @@ struct StarAreaPreview<Page: View>: View {
                     .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
             }
             Spacer(minLength: OrionSpacing.xs)
+            SizesToggleButton(on: sizesOn, enabled: sizesEnabled, action: onSizes)
             Button(action: onToggle) {
                 HStack(spacing: OrionSpacing.xxs) {
                     PixelIconView(.pencil)
