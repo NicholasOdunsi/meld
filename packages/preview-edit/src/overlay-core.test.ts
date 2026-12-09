@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { COMPUTED_KEYS, canEditText, changedSize, describeElement, elementAt, isPickable, pathTo, readComputed } from "./overlay-core";
+import { COMPUTED_KEYS, canEditText, changedSize, describeElement, elementAt, isPickable, pageTree, pathTo, readComputed } from "./overlay-core";
 
 function page(html: string): Element {
   document.body.innerHTML = html;
@@ -58,6 +58,68 @@ describe("canEditText", () => {
     page("<p id='a'>plain</p><p id='b'>some <b>bold</b> text</p>");
     expect(canEditText(document.getElementById("a")!)).toBe(true);
     expect(canEditText(document.getElementById("b")!)).toBe(false);
+  });
+});
+
+describe("pageTree", () => {
+  it("walks pickable elements depth-first", () => {
+    const root = page('<main><h1>Hi</h1><section aria-label="Plans"><div class="card">A</div><script></script></section></main>');
+    const nodes = pageTree(root, window);
+    expect(nodes).toHaveLength(4);
+    expect(nodes.map((node) => node.label)).toEqual(["", "Hi", "Plans", "A"]);
+    expect(nodes.map((node) => node.path)).toEqual([[0], [0, 0], [0, 1], [0, 1, 0]]);
+    expect(nodes.map((node) => node.tag)).toEqual(["main", "h1", "section", "div"]);
+    expect(nodes.map((node) => node.depth)).toEqual([0, 1, 1, 2]);
+    expect(nodes[0]?.children).toBe(2);
+    expect(nodes[2]?.children).toBe(1);
+    for (const node of nodes) expect(elementAt(root, node.path)?.tagName.toLowerCase()).toBe(node.tag);
+  });
+
+  it("respects the node limit in depth-first order", () => {
+    const root = page(`<main>${"<p>x</p>".repeat(801)}</main>`);
+    expect(pageTree(root, window, 3).map((node) => node.tag)).toEqual(["main", "p", "p"]);
+    expect(pageTree(root, window)).toHaveLength(800);
+    expect(pageTree(root, window, 0)).toEqual([]);
+  });
+
+  it("stops at depth 14", () => {
+    const root = page("<div></div>");
+    let parent = root.firstElementChild;
+    expect(parent).not.toBeNull();
+    for (let i = 0; i < 20 && parent; i += 1) {
+      const child = document.createElement("div");
+      parent.appendChild(child);
+      parent = child;
+    }
+    const nodes = pageTree(root, window);
+    expect(nodes).toHaveLength(15);
+    expect(nodes[0]?.depth).toBe(0);
+    expect(nodes.at(-1)?.depth).toBe(14);
+    expect(nodes.at(-1)?.path).toHaveLength(15);
+  });
+
+  it("labels from aria-label, own text, id, then the first class, and skips non-content nodes", () => {
+    const root = page([
+      "<div>",
+      '<p aria-label="  Named  ">inside</p>',
+      `<p>${"x".repeat(50)}</p>`,
+      '<p id="only"></p>',
+      '<p class="card extra"></p>',
+      "<p>   </p>",
+      '<div class="orion-card">Keep</div>',
+      "<link><meta>",
+      "<noscript><div>No</div></noscript>",
+      "<template><span>Hidden</span></template>",
+      '<div id="orion-hover"><span>Overlay</span></div>',
+      "<orion-badge>Badge</orion-badge>",
+      "<style></style><script></script>",
+      "</div>",
+    ].join(""));
+    const nodes = pageTree(root, window);
+    expect(nodes.map((node) => node.label)).toEqual(["", "Named", "x".repeat(40), "#only", "card", "", "Keep"]);
+    expect(nodes.map((node) => node.tag)).toEqual(["div", "p", "p", "p", "p", "p", "div"]);
+    expect(nodes.some((node) => node.tag === "script" || node.tag === "template" || node.tag === "span" || node.tag === "orion-badge")).toBe(false);
+    expect(nodes[0]?.children).toBe(6);
   });
 });
 

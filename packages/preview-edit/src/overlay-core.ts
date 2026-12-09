@@ -75,3 +75,74 @@ export function changedSize(kind: HandleKind, start: Size, end: Size): { width?:
   if (kind !== "right" && end.height !== start.height) out.height = end.height;
   return Object.keys(out).length ? out : null;
 }
+
+export type TreeNode = { path: number[]; depth: number; tag: string; label: string; children: number };
+
+// The first level under the root is depth 0. Deeper than this is left out of the list.
+const MAX_TREE_DEPTH = 14;
+
+function isOrionNode(el: Element): boolean {
+  return el.id.startsWith("orion-") || el.tagName.toLowerCase().startsWith("orion-");
+}
+
+// isPickable already rejects the document shell, script, style, link, meta and noscript.
+function isListed(el: Element): boolean {
+  return isPickable(el) && el.tagName.toLowerCase() !== "template" && !isOrionNode(el);
+}
+
+function ownText(el: Element): string {
+  let text = "";
+  const nodes = el.childNodes;
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (node?.nodeType === 3) text += node.textContent ?? "";
+  }
+  return text;
+}
+
+// First match wins: aria-label, the element's own text, #id, the first class, or empty.
+function labelOf(el: Element): string {
+  const aria = el.getAttribute("aria-label")?.trim() ?? "";
+  if (aria) return aria;
+  const text = ownText(el).trim().slice(0, 40);
+  if (text) return text;
+  if (el.id) return `#${el.id}`;
+  return el.classList.item(0) ?? "";
+}
+
+function listedChildCount(el: Element): number {
+  let count = 0;
+  const children = el.children;
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+    if (child && isListed(child)) count += 1;
+  }
+  return count;
+}
+
+// Depth-first over the root's descendants. `path` is the child-index path `elementAt` walks,
+// so the root itself is the origin and is not a row.
+export function pageTree(root: Element, win: Window, limit = 800): TreeNode[] {
+  if (limit <= 0 || root.ownerDocument !== win.document) return [];
+  const nodes: TreeNode[] = [];
+  const visit = (parent: Element, parentPath: number[], depth: number) => {
+    if (depth > MAX_TREE_DEPTH) return;
+    const children = parent.children;
+    for (let index = 0; index < children.length; index += 1) {
+      if (nodes.length >= limit) return;
+      const child = children[index];
+      if (!child || !isListed(child)) continue;
+      const path = parentPath.concat(index);
+      nodes.push({
+        path,
+        depth,
+        tag: child.tagName.toLowerCase(),
+        label: labelOf(child),
+        children: listedChildCount(child),
+      });
+      visit(child, path, depth + 1);
+    }
+  };
+  visit(root, [], 0);
+  return nodes;
+}
