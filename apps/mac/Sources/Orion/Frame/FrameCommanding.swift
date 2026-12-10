@@ -19,6 +19,7 @@ enum WalyActionChoice {
     case siteToCanvas, ask, fallback
     case prototype(title: String?, confirm: Bool)
     case editScreen(confirm: Bool)
+    case editElement(WalyElementEdit, confirm: Bool)
     case document(edit: Bool, confirm: Bool)
     case draw(confirm: Bool)
 
@@ -32,6 +33,9 @@ enum WalyActionChoice {
         switch fields["action"] as? String {
         case "prototype": return .prototype(title: fields["title"] as? String, confirm: confidence < 0.7)
         case "edit_screen": return .editScreen(confirm: confidence < 0.7)
+        case "edit_element":
+            guard let editFields = fields["edit"] as? [String: Any], let edit = WalyElementEdit.parse(editFields) else { return .fallback }
+            return .editElement(edit, confirm: confidence < 0.7)
         case "write_doc": return .document(edit: false, confirm: confidence < 0.7)
         case "edit_doc": return .document(edit: true, confirm: confidence < 0.7)
         case "draw": return .draw(confirm: confidence < 0.7)

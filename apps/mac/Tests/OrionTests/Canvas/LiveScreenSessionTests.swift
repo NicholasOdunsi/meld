@@ -39,6 +39,17 @@ struct LiveScreenSessionTests {
         #expect(session.picked?.src == "App.tsx:4:9")
     }
 
+    @Test func aBlockedTweakReturnsTheReasonWalyReads() async {
+        let engine = FakeLiveEngine()
+        engine.tweaked = .blocked("not-literal")
+        let session = session(engine)
+        await session.open()
+        session.receive(.picked(src: "App.tsx:0:2", label: "Heading", epoch: 1))
+        await session.settled()
+        let result = await session.tweak(field: "color", value: "#ef4444", index: nil)
+        #expect(result == .refused("This value comes from code, so Orion can't change it directly. Describe the change instead."))
+    }
+
     @Test func tweakDropsTheSelectionWhenTheElementIsGone() async {
         let engine = FakeLiveEngine()
         engine.tweaked = .ok(document: "<html>gone</html>", src: nil, canUndo: true, canRedo: false)

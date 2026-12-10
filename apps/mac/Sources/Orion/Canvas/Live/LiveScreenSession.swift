@@ -22,6 +22,13 @@ final class LiveScreenSession {
         case opening, live, stuck, failed(String)
     }
 
+    /// What one tweak did. `.refused` is the sentence Waly can read aloud.
+    enum TweakApply: Equatable {
+        case applied
+        case refused(String)
+        case skipped
+    }
+
     let elementID: String
     private(set) var session = ""
     private(set) var document = ""
@@ -133,12 +140,29 @@ final class LiveScreenSession {
         }
     }
 
-    func tweak(field: String, value: String, index: Int?) async {
-        guard let src = picked?.src, !session.isEmpty, !closed, editable else { return }
+    @discardableResult
+    func tweak(field: String, value: String, index: Int?) async -> TweakApply {
+        guard let src = picked?.src, !session.isEmpty, !closed, editable else { return .skipped }
         let result = await engine.liveTweak(session: session, src: src, field: field, value: value, index: index)
-        guard !closed, picked?.src == src else { return }
-        guard case .ok(let document, let next, let canUndo, let canRedo) = result else { return }
-        apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
+        guard !closed, picked?.src == src else { return .skipped }
+        switch result {
+        case .ok(let document, let next, let canUndo, let canRedo):
+            apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
+            return .applied
+        case .blocked(let reason):
+            return .refused(Self.refusal(reason))
+        case .error:
+            return .refused(Self.refusal("not-found"))
+        }
+    }
+
+    private static func refusal(_ reason: String) -> String {
+        switch reason {
+        case "not-literal":
+            "This value comes from code, so Orion can't change it directly. Describe the change instead."
+        default:
+            "Orion can't find this element's code. Describe the change instead."
+        }
     }
 
     func undo() async { await history(undo: true) }
@@ -260,6 +284,12 @@ final class LiveScreenSession {
         }
         pending = task
     }
+}
+
+/// The live screen Waly can tweak. The canvas view sets this while that screen is on the board.
+@MainActor
+enum LiveScreenRegistry {
+    static weak var current: LiveScreenSession?
 }
 
 /// Owns the single live screen for one board and puts it to sleep when the selection leaves it.

@@ -1,11 +1,32 @@
 import { z } from "zod";
 
-export const WalyActionSchema = z.enum(["site_to_canvas", "prototype", "edit_screen", "write_doc", "edit_doc", "draw", "answer"]);
+export const WalyActionSchema = z.enum([
+  "site_to_canvas", "prototype", "edit_screen", "write_doc", "edit_doc", "draw", "edit_element", "answer",
+]);
+
+const WalyElementEditSchema = z.object({
+  kind: z.enum(["remove", "insert", "move", "text", "color", "backgroundColor", "fontSize", "addClasses", "removeClasses"]),
+  value: z.string().max(200).nullish(),
+  snippet: z.enum(["text", "box", "image", "button"]).nullish(),
+  position: z.enum(["before", "after", "inside-start", "inside-end"]).nullish(),
+}).strict();
+
+const kindsNeedingValue = new Set(["text", "color", "backgroundColor", "fontSize", "addClasses", "removeClasses"]);
+
 export const WalyActionResultSchema = z.object({
   action: WalyActionSchema,
   title: z.string().trim().min(1).max(120).nullish(),
   confidence: z.number().min(0).max(1),
-}).strict();
+  edit: WalyElementEditSchema.nullish(),
+}).strict().refine((result) => {
+  const edit = result.edit;
+  if ((result.action === "edit_element") !== (edit != null)) return false;
+  if (!edit) return true;
+  if (edit.kind === "move") return edit.position != null;
+  if (edit.kind === "insert") return edit.snippet != null;
+  if (kindsNeedingValue.has(edit.kind)) return edit.value != null;
+  return true;
+}, "edit is present exactly when action is edit_element. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
 export type WalyActionResult = z.infer<typeof WalyActionResultSchema>;
 
 export const WalyDocResultSchema = z.object({
