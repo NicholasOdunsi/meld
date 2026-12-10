@@ -123,7 +123,7 @@ private struct DockButton: View {
             Label {
                 Text(label)
             } icon: {
-                PixelIconView(icon)
+                OrionIconView(icon)
             }
             .labelStyle(.iconOnly)
             .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
@@ -172,7 +172,7 @@ private struct ShapeChoice: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: OrionSpacing.xs) {
-                PixelIconView(CanvasIcons.icon(for: tool))
+                OrionIconView(CanvasIcons.icon(for: tool))
                 Text(CanvasIcons.tooltip(tool))
                     .font(OrionFont.ui(size: 13))
             }

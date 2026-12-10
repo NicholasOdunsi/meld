@@ -54,7 +54,7 @@ struct PreviewEditTabBar: View {
                 Spacer(minLength: 0)
                 AddMenu(enabled: structureEnabled, insert: insert)
                 Button(action: remove) {
-                    PixelIconView(.trash)
+                    OrionIconView(.trash)
                         .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
                         .contentShape(.rect)
                 }
@@ -76,7 +76,7 @@ private struct PreviewEditTabButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 0) {
-                PixelIconView(item.icon)
+                OrionIconView(item.icon)
                 Text(item.title)
                     .font(OrionFont.ui(size: 10, weight: .semibold))
                     .lineLimit(1)
@@ -120,7 +120,7 @@ struct AddMenu: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .disabled(!enabled)
-            PixelIconView(.plus)
+            OrionIconView(.plus)
                 .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
                 .opacity(enabled ? 1 : 0.35)
                 .allowsHitTesting(false)

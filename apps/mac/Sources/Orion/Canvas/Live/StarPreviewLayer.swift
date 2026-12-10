@@ -269,7 +269,7 @@ struct StarAreaPreview<Page: View>: View {
             SizesToggleButton(on: sizesOn, enabled: sizesEnabled, action: onSizes)
             Button(action: onToggle) {
                 HStack(spacing: OrionSpacing.xxs) {
-                    PixelIconView(.pencil)
+                    OrionIconView(.pencil)
                     Text("Edit preview")
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -284,7 +284,7 @@ struct StarAreaPreview<Page: View>: View {
             .accessibilityLabel("Edit preview")
             .accessibilityAddTraits(editing ? .isSelected : [])
             Button(action: onOpen) {
-                PixelIconView(.globe)
+                OrionIconView(.globe)
                     .frame(width: OrionSize.minimumHitTarget, height: starPreviewHeaderHeight)
                     .contentShape(.rect)
             }

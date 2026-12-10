@@ -2,6 +2,20 @@ import CoreGraphics
 
 public enum BoardHandle: String, CaseIterable, Sendable {
     case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
+
+    /// Which way the pointer should show this edge can be dragged.
+    public var resizeAxis: BoardResizeAxis {
+        switch self {
+        case .left, .right: .horizontal
+        case .top, .bottom: .vertical
+        case .topLeft, .bottomRight: .diagonalDown
+        case .topRight, .bottomLeft: .diagonalUp
+        }
+    }
+}
+
+public enum BoardResizeAxis: Sendable, Equatable {
+    case horizontal, vertical, diagonalDown, diagonalUp
 }
 
 public enum BoardHandles {

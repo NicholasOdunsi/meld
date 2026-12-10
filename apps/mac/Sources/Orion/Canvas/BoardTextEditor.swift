@@ -20,6 +20,7 @@ struct BoardTextEditor: View {
                     .frame(minWidth: 40 * store.camera.zoom, alignment: .topLeading)
                     .focused($focused)
                     .onAppear { draft = element.text; focused = true }
+                    .onChange(of: draft) { _, text in interaction.updateLiveText(text) }
                     .onSubmit { interaction.commitText(draft) }
                     .onExitCommand { interaction.commitText(draft) }
                     .onChange(of: focused) { _, isFocused in if !isFocused { interaction.commitText(draft) } }

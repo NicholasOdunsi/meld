@@ -82,6 +82,12 @@ struct BoardInteractionCreateTests {
         interaction.mouseDown(at: CGPoint(x: 40, y: 40), modifiers: [], clickCount: 1)
         interaction.mouseUp(at: CGPoint(x: 40, y: 40), modifiers: [])
         let id = try #require(store.editingTextID)
+        let before = try #require(store.document.element(id: id)).width
+        interaction.updateLiveText("Nicholas")
+        let whileTyping = try #require(store.document.element(id: id))
+        #expect(whileTyping.text == "Nicholas")
+        #expect(whileTyping.width > before)
+        #expect(store.editingTextID == id)
         interaction.commitText("Hello\nworld")
         let text = try #require(store.document.element(id: id))
         #expect(text.text == "Hello\nworld")

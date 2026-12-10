@@ -30,7 +30,7 @@ struct WorkspaceProjectHeader: View {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isSelected)
                 Button { frame.open(.home) } label: {
-                    PixelIconView(.x)
+                    OrionIconView(.x)
                         .padding(OrionSpacing.xxs)
                         .contentShape(.rect)
                 }
@@ -55,7 +55,7 @@ struct WorkspaceProjectHeader: View {
 
     private func navigationButton(_ icon: OrionIcon, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            PixelIconView(icon)
+            OrionIconView(icon)
                 .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
                 .contentShape(.rect)
         }

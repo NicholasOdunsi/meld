@@ -5,6 +5,13 @@ import Testing
 struct BoardHandlesTests {
     private let box = CGRect(x: 0, y: 0, width: 100, height: 50)
 
+    @Test func edgesSayWhichWayTheyDrag() {
+        #expect(BoardHandle.left.resizeAxis == .horizontal)
+        #expect(BoardHandle.top.resizeAxis == .vertical)
+        #expect(BoardHandle.topLeft.resizeAxis == .diagonalDown)
+        #expect(BoardHandle.topRight.resizeAxis == .diagonalUp)
+    }
+
     @Test func positionsAndHits() {
         #expect(BoardHandles.position(.bottomRight, of: box) == CGPoint(x: 100, y: 50))
         #expect(BoardHandles.position(.top, of: box) == CGPoint(x: 50, y: 0))

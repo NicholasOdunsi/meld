@@ -268,7 +268,7 @@ private struct LayerRow: View {
     private var disclosure: some View {
         if node.children > 0 {
             Button(action: onToggle) {
-                PixelIconView(collapsed ? .caretRight : .caretDown, weight: .regular)
+                OrionIconView(collapsed ? .caretRight : .caretDown, weight: .regular)
                     .frame(width: OrionSpacing.md, height: OrionSpacing.md)
                     .contentShape(.rect)
             }

@@ -26,8 +26,44 @@ final class BoardInteraction {
 
     var cursor: NSCursor {
         if case .panning = drag { return .closedHand }
+        if case .resizing(_, let handle, _) = drag { return Self.resizeCursor(handle) }
         if spaceHeld || store.tool == .hand { return .openHand }
         return store.tool == .select ? .arrow : .crosshair
+    }
+
+    /// Resize cursors for the handles of the single selected shape, in view points.
+    /// Empty while panning or using another tool, so the board cursor stays as it is.
+    func handleCursorRects() -> [(CGRect, BoardHandle)] {
+        guard store.tool == .select, !spaceHeld, store.selection.count == 1,
+              let id = store.selection.first,
+              let element = store.document.element(id: id), element.angle == 0, !element.isLocked
+        else { return [] }
+        let box = store.camera.toView(BoardGeometry.box(of: element)).insetBy(dx: -4, dy: -4)
+        return BoardHandle.allCases.map { handle in
+            let point = BoardHandles.position(handle, of: box)
+            return (CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12), handle)
+        }
+    }
+
+    static func resizeCursor(_ handle: BoardHandle) -> NSCursor {
+        if #available(macOS 15, *) {
+            let position: NSCursor.FrameResizePosition = switch handle {
+            case .top: .top
+            case .bottom: .bottom
+            case .left: .left
+            case .right: .right
+            case .topLeft: .topLeft
+            case .topRight: .topRight
+            case .bottomLeft: .bottomLeft
+            case .bottomRight: .bottomRight
+            }
+            return NSCursor.frameResize(position: position, directions: .all)
+        }
+        switch handle.resizeAxis {
+        case .horizontal: return .resizeLeftRight
+        case .vertical: return .resizeUpDown
+        case .diagonalDown, .diagonalUp: return .crosshair
+        }
     }
 
     func mouseDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clickCount: Int) {

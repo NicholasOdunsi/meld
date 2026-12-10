@@ -60,6 +60,10 @@ final class BoardEventView: NSView {
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: interaction?.cursor ?? .arrow)
+        // Added last, so a handle wins over the board cursor underneath it.
+        for (rect, handle) in interaction?.handleCursorRects() ?? [] {
+            addCursorRect(rect, cursor: BoardInteraction.resizeCursor(handle))
+        }
     }
 
     private func refreshCursor() { window?.invalidateCursorRects(for: self) }

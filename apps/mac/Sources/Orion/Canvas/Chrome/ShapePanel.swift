@@ -410,7 +410,7 @@ private struct PanelIconButton: View {
             Label {
                 Text(label)
             } icon: {
-                PixelIconView(icon)
+                OrionIconView(icon)
             }
             .labelStyle(.iconOnly)
             .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)

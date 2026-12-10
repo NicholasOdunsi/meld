@@ -56,7 +56,7 @@ struct DocsPane: View {
                 droppedFile = nil
                 droppedText = nil
             } label: {
-                HStack(spacing: OrionSpacing.xxs) { PixelIconView(.caretLeft); Text("Your doc") }
+                HStack(spacing: OrionSpacing.xxs) { OrionIconView(.caretLeft); Text("Your doc") }
             }
             .buttonStyle(.plain)
             Spacer()
@@ -107,7 +107,7 @@ struct DocsPane: View {
                 HStack(spacing: OrionSpacing.xs) {
                     Text("Start typing or")
                     Button(action: importFile) {
-                        HStack(spacing: OrionSpacing.xxs) { PixelIconView(.fileArrowUp); Text("import a file") }
+                        HStack(spacing: OrionSpacing.xxs) { OrionIconView(.fileArrowUp); Text("import a file") }
                             .padding(.horizontal, OrionSpacing.xs).padding(.vertical, OrionSpacing.xxs)
                             .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
                     }

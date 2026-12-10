@@ -16,7 +16,7 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     case cursor, hand, frameCorners, square, circle, triangle, diamond, lineSegment, arrowUpRight, textT, image, code, eraser, shapes
     case minus, magnifyingGlassPlus, magnifyingGlassMinus, copy, arrowLineUp, arrowLineDown
 
-    /// Phosphor weights Orion uses: regular for resting, fill for selected, bold for pixel icons.
+    /// Phosphor weights Orion uses: regular for resting, fill for selected, bold for emphasis.
     public enum Weight: Sendable { case regular, fill, bold }
 
     /// Shapes are parsed once and reused.

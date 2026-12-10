@@ -22,8 +22,8 @@ struct BrowserPane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: OrionSpacing.xs) {
-                Button { _ = page.reload() } label: { PixelIconView(.arrowClockwise) }.buttonStyle(.plain)
-                PixelIconView(page.url?.scheme == "https" ? .lock : .globe)
+                Button { _ = page.reload() } label: { OrionIconView(.arrowClockwise) }.buttonStyle(.plain)
+                OrionIconView(page.url?.scheme == "https" ? .lock : .globe)
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 TextField("Search or type a URL", text: $address)
                     .textFieldStyle(.plain)

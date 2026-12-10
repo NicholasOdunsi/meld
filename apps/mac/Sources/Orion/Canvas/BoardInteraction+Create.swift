@@ -99,6 +99,21 @@ extension BoardInteraction {
         store.tool = .select
     }
 
+    /// Grows the box with the letters while they are still being typed. One undo step, recorded on commit.
+    func updateLiveText(_ text: String) {
+        guard let id = store.editingTextID else { return }
+        store.beginChange()
+        store.applyLive { elements in
+            guard let index = elements.firstIndex(where: { $0.id == id }) else { return }
+            var element = elements[index]
+            element.text = text
+            let size = BoardTextLayout.size(of: text, fontSize: element.fontSize, family: element.fontFamily, lineHeight: element.lineHeight)
+            element.width = size.width
+            element.height = size.height
+            elements[index] = element
+        }
+    }
+
     /// Ends text editing. Empty text is removed.
     func commitText(_ text: String) {
         guard let id = store.editingTextID else { return }

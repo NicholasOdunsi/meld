@@ -99,7 +99,7 @@ struct WorkspaceToolPalette: View {
                 .frame(width: 1, height: Self.markerHeight)
                 .accessibilityHidden(true)
             toggle(title: "Hide workspace tools") {
-                PixelIconView(.x, weight: .regular)
+                OrionIconView(.x, weight: .regular)
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
         }
@@ -132,7 +132,7 @@ struct WorkspaceToolGlyph: View {
     let tool: WorkspaceTool
 
     var body: some View {
-        PixelIconView(icon, weight: .regular)
+        OrionIconView(icon, weight: .regular)
     }
 
     private var icon: OrionIcon {
