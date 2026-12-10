@@ -88,25 +88,18 @@ struct TweakTextInput: View {
     var expands: Bool = true
     var focused: FocusState<Bool>.Binding
     var onSubmit: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         TextField(title, text: $text)
             .textFieldStyle(.plain)
-            .font(OrionFont.ui(size: 13))
+            .font(Inspector.valueFont)
             .multilineTextAlignment(alignment)
             .autocorrectionDisabled()
-            .padding(.horizontal, OrionSpacing.xs)
-            .padding(.vertical, OrionSpacing.xxs)
-            .frame(minWidth: expands ? 0 : OrionSpacing.xxl,
-                   maxWidth: expands ? .infinity : OrionSpacing.xxl + OrionSpacing.lg,
+            // The box adds its own side padding, so the outer width matches the old 48–72pt.
+            .frame(minWidth: expands ? 0 : OrionSpacing.xl,
+                   maxWidth: expands ? .infinity : OrionSpacing.xxl + OrionSpacing.xs,
                    alignment: alignment == .trailing ? .trailing : .leading)
-            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
-            .overlay {
-                RoundedRectangle(cornerRadius: OrionRadius.small).strokeBorder(
-                    OrionColorRole.border.resolve(in: scheme),
-                    lineWidth: focused.wrappedValue ? OrionSize.focusBorder : OrionSize.border)
-            }
+            .inspectorFieldBox(focused: focused.wrappedValue)
             .focused(focused)
             .onSubmit(onSubmit)
             .accessibilityLabel(title)
@@ -125,6 +118,7 @@ private struct TweakValueRow: View {
     @State private var draft: String
     @State private var submitted: String
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
 
     init(title: String, incoming: String, enabled: Bool, alignment: TextAlignment = .leading, expands: Bool = true,
          accept: @escaping (String) -> String?, onCommit: @escaping (String) -> Void) {
@@ -141,7 +135,11 @@ private struct TweakValueRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
-            if expands { Text(title).font(OrionFont.ui(size: 13)) }
+            if expands {
+                Text(title)
+                    .font(Inspector.labelFont)
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            }
             TweakTextInput(title: title, text: $draft, alignment: alignment, expands: expands, focused: $focused, onSubmit: commit)
         }
         .disabled(!enabled)
@@ -183,17 +181,18 @@ private struct TweakNumberRow: View {
     private var shown: String { TweakNumber.shown(value) }
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xs) {
-            Text(title).font(OrionFont.ui(size: 13))
-            Spacer(minLength: OrionSpacing.xs)
+        InspectorRow(title: title) {
             TweakValueRow(title: title, incoming: shown, enabled: enabled, alignment: .trailing, expands: false,
                           accept: TweakNumber.canonical, onCommit: onCommit)
                 .monospacedDigit()
             if TweakNumber.canonical(shown) != nil || shown.isEmpty {
-                Text(unit).font(OrionFont.ui(size: 13)).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                Text(unit).font(Inspector.labelFont).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
             if stepped {
-                Stepper(title, onIncrement: { step(1) }, onDecrement: { step(-1) }).labelsHidden().accessibilityLabel(title)
+                Stepper(title, onIncrement: { step(1) }, onDecrement: { step(-1) })
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel(title)
             }
         }
         .disabled(!enabled)
@@ -229,14 +228,13 @@ private struct TweakChoiceRow: View {
     }
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xs) {
-            Text(title).font(OrionFont.ui(size: 13))
-            Spacer(minLength: OrionSpacing.xs)
+        InspectorRow(title: title) {
             Picker(title, selection: binding) {
                 ForEach(options, id: \.value) { option in Text(option.label).tag(Optional(option.value)) }
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            .controlSize(.small)
             .accessibilityLabel(title)
             .fixedSize()
         }
@@ -278,10 +276,21 @@ private struct TweakColourRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            HStack(spacing: OrionSpacing.xs) {
-                Text(title).font(OrionFont.ui(size: 13))
-                Spacer(minLength: OrionSpacing.xs)
-                ColorPicker(title, selection: pickerBinding, supportsOpacity: false).labelsHidden().accessibilityLabel(title)
+            InspectorRow(title: title) {
+                HStack(spacing: OrionSpacing.xs) {
+                    ColorPicker(title, selection: pickerBinding, supportsOpacity: false)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .accessibilityLabel(title)
+                    Text(committed?.uppercased() ?? " ")
+                        .font(Inspector.valueFont)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
+                .inspectorFieldBox()
             }
             HStack(spacing: OrionSpacing.xxs) {
                 ForEach(BoardPalette.swatches, id: \.self) { hex in
@@ -335,11 +344,9 @@ private struct TweakLabeledValue: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xs) {
-            Text(title).font(OrionFont.ui(size: 13))
-            Spacer(minLength: OrionSpacing.xs)
+        InspectorRow(title: title) {
             if let value, !value.isEmpty {
-                Text(value).font(OrionFont.ui(size: 13)).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme)).lineLimit(1)
+                Text(value).font(Inspector.valueFont).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme)).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)

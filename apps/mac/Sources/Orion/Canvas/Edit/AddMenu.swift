@@ -34,36 +34,50 @@ enum PreviewEditTab: Hashable, CaseIterable {
     }
 }
 
-/// The panel's tabs, plus Add and Remove. Each tab is an icon with its name as the tooltip.
+/// The panel's tabs, then a header with the open tab's name and Add and Remove on the right.
+/// Each tab is an icon with its name as the tooltip.
 struct PreviewEditTabBar: View {
     let tab: PreviewEditTab
     let structureEnabled: Bool
     let choose: (PreviewEditTab) -> Void
     let insert: (String, String) -> Void
     let remove: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: OrionSpacing.xxs) {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             HStack(spacing: OrionSpacing.xxs) {
                 ForEach(PreviewEditTab.allCases, id: \.self) { item in
                     PreviewEditTabButton(item: item, selected: tab == item) { choose(item) }
                         .frame(maxWidth: .infinity)
                 }
             }
+            .padding(OrionSpacing.xxs)
+            .background(OrionColorRole.surface.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
             HStack(spacing: OrionSpacing.xxs) {
+                Text(tab.title)
+                    .font(Inspector.titleFont)
+                    .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 AddMenu(enabled: structureEnabled, insert: insert)
                 Button(action: remove) {
                     OrionIconView(.trash)
-                        .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+                        .frame(width: Inspector.fieldHeight, height: Inspector.fieldHeight)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .disabled(!structureEnabled)
                 .help("Remove")
                 .accessibilityLabel("Remove")
             }
         }
+        .padding(.horizontal, OrionSpacing.sm)
+        .padding(.top, OrionSpacing.sm)
+        .padding(.bottom, OrionSpacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { InspectorHairline() }
     }
 }
 
@@ -75,20 +89,12 @@ private struct PreviewEditTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 0) {
-                OrionIconView(item.icon)
-                Text(item.title)
-                    .font(OrionFont.ui(size: 10, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, OrionSpacing.xxs)
-            .padding(.horizontal, 1)
-            .foregroundStyle((selected ? OrionColorRole.accent : OrionColorRole.textSecondary).resolve(in: scheme))
-            .background(selected ? OrionColorRole.surfaceStrong.resolve(in: scheme) : Color.clear,
-                        in: .rect(cornerRadius: OrionRadius.small))
-            .contentShape(.rect)
+            OrionIconView(item.icon)
+                .frame(maxWidth: .infinity, minHeight: Inspector.fieldHeight)
+                .foregroundStyle((selected ? OrionColorRole.textPrimary : OrionColorRole.textSecondary).resolve(in: scheme))
+                .background(selected ? OrionColorRole.surfaceStrong.resolve(in: scheme) : Color.clear,
+                            in: .rect(cornerRadius: OrionRadius.small))
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(item.title)
@@ -114,19 +120,19 @@ struct AddMenu: View {
                 Button("Button") { choose("button") }
             } label: {
                 Color.clear
-                    .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+                    .frame(width: Inspector.fieldHeight, height: Inspector.fieldHeight)
                     .contentShape(.rect)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .disabled(!enabled)
             OrionIconView(.plus)
-                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .opacity(enabled ? 1 : 0.35)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .frame(width: OrionSpacing.xl, height: OrionSpacing.xl)
+        .frame(width: Inspector.fieldHeight, height: Inspector.fieldHeight)
         .help(optionHeld ? "Add inside" : "Add")
         .accessibilityElement(children: .combine)
         .accessibilityLabel(optionHeld ? "Add inside" : "Add")

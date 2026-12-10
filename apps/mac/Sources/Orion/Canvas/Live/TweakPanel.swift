@@ -121,7 +121,7 @@ struct TweakPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: OrionSpacing.md) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
                 ZStack(alignment: .topLeading) {
                     tweakControls
@@ -132,6 +132,7 @@ struct TweakPanel: View {
                         .accessibilityHidden(tab != .tweak)
                     CodePanel(session: session)
                         .id(ObjectIdentifier(session))
+                        .padding(OrionSpacing.sm)
                         .frame(maxWidth: .infinity, maxHeight: tab == .code ? .none : 0, alignment: .topLeading)
                         .clipped()
                         .opacity(tab == .code ? 1 : 0)
@@ -139,7 +140,6 @@ struct TweakPanel: View {
                         .accessibilityHidden(tab != .code)
                 }
             }
-            .padding(OrionSpacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .background {
@@ -149,7 +149,7 @@ struct TweakPanel: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 240, alignment: .topLeading)
+        .frame(width: Inspector.width, alignment: .topLeading)
         .frame(maxHeight: contentHeight > 0 ? contentHeight : nil)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
         .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
@@ -165,28 +165,36 @@ struct TweakPanel: View {
         .onChange(of: pickedSrc) { _, src in notePick(src) }
     }
 
-    @ViewBuilder
+    /// The Tweak and Code switch, then the picked element's name.
     private var header: some View {
-        Picker("Panel", selection: $tab) {
-            Text("Tweak").tag(PanelTab.tweak)
-            Text("Code").tag(PanelTab.code)
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            Picker("Panel", selection: $tab) {
+                Text("Tweak").tag(PanelTab.tweak)
+                Text("Code").tag(PanelTab.code)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityLabel("Panel")
+            if tab == .tweak, !model.label.isEmpty {
+                Text(model.label)
+                    .font(OrionFont.ui(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .accessibilityLabel("Panel")
-        if tab == .tweak, !model.label.isEmpty {
-            Text(model.label)
-                .font(OrionFont.ui(size: 13, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        .padding(OrionSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { InspectorHairline() }
     }
 
     @ViewBuilder
     private var tweakControls: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.md) {
+        VStack(alignment: .leading, spacing: 0) {
             if fullyLocked {
                 lockedNote
+                    .padding(OrionSpacing.sm)
+                    .overlay(alignment: .bottom) { InspectorHairline() }
             } else {
                 section("Text", rows: rows(in: Self.textFields))
                 section("Colour", rows: rows(in: Self.colourFields))
@@ -195,13 +203,14 @@ struct TweakPanel: View {
                 section("Shape", rows: rows(in: Self.shapeFields))
             }
             footer
+                .padding(OrionSpacing.sm)
         }
     }
 
     private var lockedNote: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             Text("This one is built from code, so it can't be changed here.")
-                .font(OrionFont.ui(size: 13))
+                .font(Inspector.labelFont)
                 .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .fixedSize(horizontal: false, vertical: true)
             Button("Describe to Orion", action: describe)
@@ -221,10 +230,9 @@ struct TweakPanel: View {
             }
             .buttonStyle(.borderless)
             .controlSize(.small)
-            TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: $instructionFocused, onSubmit: send)
-                .disabled(sending)
-            HStack {
-                Spacer(minLength: 0)
+            HStack(spacing: OrionSpacing.xs) {
+                TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: $instructionFocused, onSubmit: send)
+                    .disabled(sending)
                 Button("Send", action: send)
                     .disabled(!canSend)
                     .buttonStyle(.bordered)
@@ -232,9 +240,9 @@ struct TweakPanel: View {
             }
             if showSent {
                 Text("Sent to Orion")
-                    .font(OrionFont.ui(size: 13))
-                    .padding(.horizontal, OrionSpacing.md)
-                    .padding(.vertical, OrionSpacing.xs)
+                    .font(Inspector.labelFont)
+                    .padding(.horizontal, OrionSpacing.sm)
+                    .padding(.vertical, OrionSpacing.xxs)
                     .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
             }
         }
@@ -243,7 +251,7 @@ struct TweakPanel: View {
     @ViewBuilder
     private func section(_ title: String, rows: [TweakPanelModel.Row]) -> some View {
         if !rows.isEmpty {
-            TweakSection(title: title) {
+            InspectorSection(title: title) {
                 ForEach(rows, id: \.id) { row in
                     TweakFieldRow(row: row, enabled: canTweak, detail: detail(for: row)) { value in
                         commit(row, value)
@@ -369,22 +377,6 @@ struct TweakPanel: View {
                 instruction = message
             }
         }
-    }
-}
-
-private struct TweakSection<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            Text(title)
-                .font(OrionFont.ui(size: 12, weight: .semibold))
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
