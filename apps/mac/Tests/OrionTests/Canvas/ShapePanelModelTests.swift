@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import OrionAppCore
 import Testing
 @testable import Orion
@@ -49,5 +50,27 @@ struct ShapePanelModelTests {
     @Test func framesHideThePanel() {
         let frame = BoardElement(id: "f", type: "frame", fields: [:])
         #expect(!ShapePanelModel(selected: [frame]).controls.panel)
+    }
+
+    private func rounded(_ id: String, roundness: String, width: Double = 240, height: Double = 120, opacity: Double = 100) -> BoardElement {
+        let json = #"{"id":"\#(id)","type":"rectangle","x":0,"y":0,"width":\#(width),"height":\#(height),"opacity":\#(opacity),"roundness":\#(roundness)}"#
+        return (try? JSONDecoder().decode(BoardElement.self, from: Data(json.utf8))) ?? BoardElement(id: id, type: "rectangle", fields: [:])
+    }
+
+    @Test func cornerRadiusReadsSquareDefaultAndCustom() {
+        #expect(ShapePanelModel(selected: [rounded("a", roundness: "null")]).cornerRadius == 0)
+        #expect(ShapePanelModel(selected: [rounded("a", roundness: #"{"type":3}"#)]).cornerRadius == 32)
+        #expect(ShapePanelModel(selected: [rounded("a", roundness: #"{"type":3,"value":12}"#)]).cornerRadius == 12)
+    }
+
+    @Test func cornerRadiusGoesBlankWhenRectanglesDisagree() {
+        let mixed = ShapePanelModel(selected: [rounded("a", roundness: "null"), rounded("b", roundness: #"{"type":3,"value":12}"#)])
+        #expect(mixed.cornerRadius == nil)
+        let same = ShapePanelModel(selected: [rounded("a", roundness: #"{"type":3,"value":12}"#), rounded("b", roundness: #"{"type":3,"value":12}"#)])
+        #expect(same.cornerRadius == 12)
+    }
+
+    @Test func opacityStaysOnTheZeroToHundredScale() {
+        #expect(ShapePanelModel(selected: [rounded("a", roundness: "null", opacity: 45)]).opacity == 45)
     }
 }

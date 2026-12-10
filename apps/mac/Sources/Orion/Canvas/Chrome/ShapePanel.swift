@@ -23,7 +23,8 @@ struct ShapePanelModel {
     let fill: String??
     let strokeWidth: Double?
     let strokeStyle: String?
-    let rounded: Bool?
+    /// 0 is square. See `BoardCorners`.
+    let cornerRadius: Double?
     let opacity: Double?
     let fontSize: Double?
 
@@ -43,7 +44,7 @@ struct ShapePanelModel {
         fill = fills.isEmpty ? nil : (fills.allSatisfy { $0 == fills[0] } ? .some(fills[0]) : nil)
         strokeWidth = agreed(applicable.map(\.strokeWidth))
         strokeStyle = agreed(applicable.map(\.strokeStyle))
-        rounded = agreed(applicable.filter { $0.kind == .rectangle }.map { $0.roundness != nil })
+        cornerRadius = agreed(applicable.filter { $0.kind == .rectangle }.map(BoardCorners.radius(of:)))
         opacity = agreed(applicable.map(\.opacity))
         fontSize = agreed(applicable.filter { $0.kind == .text }.map(\.fontSize))
         if selected.count == 1, let only = applicable.first {
@@ -65,14 +66,9 @@ struct ShapePanel: View {
     @Environment(\.colorScheme) private var scheme
     /// The colour a picker drag last sent, kept as the default for new shapes when the drag ends.
     @State private var draggedColour: BoardStyleChange?
-    @State private var thickness = 2.0
-    @State private var thicknessShown = false
-    @State private var fontSize = 20.0
-    @State private var fontSizeShown = false
+    /// The change a number-field drag last sent, kept as the default for new shapes when the drag ends.
+    @State private var scrubbedChange: BoardStyleChange?
     @State private var strokeStyle: String?
-    @State private var rounded: Bool?
-    @State private var opacityDraft = 100.0
-    @State private var opacityEditing = false
 
     private var model: ShapePanelModel {
         ShapePanelModel(selected: store.selectedElements)
@@ -86,14 +82,7 @@ struct ShapePanel: View {
         .frame(width: Inspector.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .onChange(of: model.strokeWidth, initial: true) { _, value in syncThickness(value) }
-        .onChange(of: model.fontSize, initial: true) { _, value in syncFontSize(value) }
         .onChange(of: model.strokeStyle, initial: true) { _, value in strokeStyle = value }
-        .onChange(of: model.rounded, initial: true) { _, value in rounded = value }
-        .onChange(of: model.opacity, initial: true) { _, value in
-            guard !opacityEditing, let value else { return }
-            opacityDraft = min(100, max(0, value))
-        }
     }
 
     private var sections: some View {
@@ -104,7 +93,8 @@ struct ShapePanel: View {
             }
             if model.controls.fontSize {
                 InspectorSection(title: "Text") {
-                    WholeStepper(title: "Size", range: 8...200, value: $fontSize, shown: fontSizeShown, commit: commitFontSize)
+                    InspectorNumberField(label: "Size", title: "Size", value: model.fontSize, rules: Self.fontSizeRules,
+                                         scrub: { scrubStyle($0) { .fontSize($0) } }, commit: { apply(.fontSize($0)) })
                 }
             }
             if model.controls.fill {
@@ -114,10 +104,10 @@ struct ShapePanel: View {
                 InspectorSection(title: "Stroke") { strokeSection }
             }
             if model.controls.corners {
-                InspectorSection(title: "Corners") { cornersPicker }
+                InspectorSection(title: "Corners") { cornersField }
             }
             if model.controls.opacity {
-                InspectorSection(title: "Appearance") { opacitySection }
+                InspectorSection(title: "Appearance") { opacityField }
             }
             footer
         }
@@ -135,24 +125,24 @@ struct ShapePanel: View {
 
     private func positionFields(_ geometry: ShapePanelGeometry) -> some View {
         HStack(spacing: OrionSpacing.xs) {
-            InspectorNumberField(label: "X", title: "X position", value: geometry.box.minX, enabled: geometry.movable) {
-                moveTo(geometry.id, x: $0)
-            }
-            InspectorNumberField(label: "Y", title: "Y position", value: geometry.box.minY, enabled: geometry.movable) {
-                moveTo(geometry.id, y: $0)
-            }
+            InspectorNumberField(label: "X", title: "X position", value: geometry.box.minX, enabled: geometry.movable,
+                                 scrub: { scrubGeometry($0) { moveTo(geometry.id, x: $0, live: true) } },
+                                 commit: { moveTo(geometry.id, x: $0) })
+            InspectorNumberField(label: "Y", title: "Y position", value: geometry.box.minY, enabled: geometry.movable,
+                                 scrub: { scrubGeometry($0) { moveTo(geometry.id, y: $0, live: true) } },
+                                 commit: { moveTo(geometry.id, y: $0) })
         }
         .id(geometry.id)
     }
 
     private func sizeFields(_ geometry: ShapePanelGeometry) -> some View {
         HStack(spacing: OrionSpacing.xs) {
-            InspectorNumberField(label: "W", title: "Width", value: geometry.box.width, enabled: geometry.resizable) {
-                resize(geometry.id, width: $0)
-            }
-            InspectorNumberField(label: "H", title: "Height", value: geometry.box.height, enabled: geometry.resizable) {
-                resize(geometry.id, height: $0)
-            }
+            InspectorNumberField(label: "W", title: "Width", value: geometry.box.width, enabled: geometry.resizable,
+                                 scrub: { scrubGeometry($0) { resize(geometry.id, width: $0, live: true) } },
+                                 commit: { resize(geometry.id, width: $0) })
+            InspectorNumberField(label: "H", title: "Height", value: geometry.box.height, enabled: geometry.resizable,
+                                 scrub: { scrubGeometry($0) { resize(geometry.id, height: $0, live: true) } },
+                                 commit: { resize(geometry.id, height: $0) })
         }
         .id(geometry.id)
     }
@@ -173,21 +163,18 @@ struct ShapePanel: View {
     }
 
     private var fillSection: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            InspectorColourField(title: "Fill", value: fillHex, emptyLabel: fillIsNone ? "None" : "Mixed",
-                                 isNone: fillIsNone, alpha: true) { event in colourEvent(event) { .fill($0) } }
-            SwatchRow(selected: fillHex, choose: chooseFill)
-        }
+        InspectorColourField(title: "Fill", value: fillHex, emptyLabel: fillIsNone ? "None" : "Mixed",
+                             isNone: fillIsNone, alpha: true) { event in colourEvent(event) { .fill($0) } }
     }
 
     private var strokeSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             if model.controls.stroke {
                 InspectorColourField(title: "Stroke", value: strokeHex, alpha: true) { event in colourEvent(event) { .stroke($0) } }
-                SwatchRow(selected: strokeHex, choose: chooseStroke)
             }
             if model.controls.thickness {
-                WholeStepper(title: "Thickness", range: 1...8, value: $thickness, shown: thicknessShown, commit: commitThickness)
+                InspectorNumberField(label: "Thickness", title: "Thickness", value: model.strokeWidth, rules: Self.thicknessRules,
+                                     scrub: { scrubStyle($0) { .strokeWidth($0) } }, commit: { apply(.strokeWidth($0)) })
             }
             if model.controls.style { stylePicker }
         }
@@ -205,36 +192,21 @@ struct ShapePanel: View {
         .accessibilityLabel("Style")
     }
 
-    private var cornersPicker: some View {
-        Picker("Corners", selection: cornerBinding) {
-            Text("Square").tag(Optional(false))
-            Text("Rounded").tag(Optional(true))
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .accessibilityLabel("Corners")
+    private var cornersField: some View {
+        InspectorNumberField(label: "Radius", title: "Corner radius", value: model.cornerRadius, rules: Self.cornerRules,
+                             scrub: { scrubStyle($0) { .cornerRadius($0) } }, commit: { apply(.cornerRadius($0)) })
     }
 
-    private var opacitySection: some View {
-        InspectorRow(title: "Opacity") {
-            Slider(value: $opacityDraft, in: 0...100, onEditingChanged: opacityEditingChanged)
-                .controlSize(.small)
-                .accessibilityLabel("Opacity")
-                .accessibilityValue(opacityText)
-            Text(opacityText)
-                .font(Inspector.valueFont)
-                .monospacedDigit()
-                .frame(minWidth: OrionSpacing.xl, alignment: .trailing)
-                .accessibilityHidden(true)
-        }
+    private var opacityField: some View {
+        InspectorNumberField(label: "Opacity", title: "Opacity", value: model.opacity, rules: Self.opacityRules,
+                             scrub: { scrubStyle($0) { .opacity($0) } }, commit: { apply(.opacity($0)) })
     }
 
-    private var opacityText: String {
-        let value = opacityEditing ? Optional(opacityDraft) : model.opacity
-        guard let value else { return "" }
-        return "\(Int(value.rounded()))%"
-    }
+    private static let fontSizeRules = InspectorNumberRules(range: 8...200)
+    /// Eight steps over about eighty points of drag.
+    private static let thicknessRules = InspectorNumberRules(range: 1...8, unitsPerPoint: 0.1)
+    private static let cornerRules = InspectorNumberRules(range: 0...BoardCorners.maxRadius)
+    private static let opacityRules = InspectorNumberRules(range: 0...100, suffix: "%")
 
     private var footer: some View {
         HStack(spacing: OrionSpacing.xxs) {
@@ -256,38 +228,45 @@ struct ShapePanel: View {
         })
     }
 
-    private var cornerBinding: Binding<Bool?> {
-        Binding(get: { rounded }, set: { newValue in
-            rounded = newValue
-            guard let newValue, newValue != model.rounded else { return }
-            apply(.rounded(newValue))
-        })
-    }
-
     private func clearFill() { apply(.fill(nil)) }
-    private func chooseFill(_ hex: String) { apply(.fill(hex)) }
-    private func chooseStroke(_ hex: String) { apply(.stroke(hex)) }
-
-    private func commitThickness(_ value: Double) {
-        thicknessShown = true
-        apply(.strokeWidth(value))
-    }
-
-    private func commitFontSize(_ value: Double) {
-        fontSizeShown = true
-        apply(.fontSize(value))
-    }
-
-    private func opacityEditingChanged(_ editing: Bool) {
-        opacityEditing = editing
-        if !editing { apply(.opacity(opacityDraft)) }
-    }
 
     private func apply(_ change: BoardStyleChange) {
         let selection = store.selection
         let ids = store.ids
         store.edit { BoardEditing.apply(change, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
         remember(change)
+    }
+
+    private func applyLive(_ change: BoardStyleChange) {
+        let selection = store.selection
+        let ids = store.ids
+        store.applyLive { BoardEditing.apply(change, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+    }
+
+    /// A drag on a number field's handle is one undo step, through the same board drag path as the colour picker.
+    private func scrubStyle(_ phase: InspectorScrub, change: (Double) -> BoardStyleChange) {
+        switch phase {
+        case .began:
+            scrubbedChange = nil
+            store.beginChange()
+        case .changed(let value):
+            let next = change(value)
+            scrubbedChange = next
+            applyLive(next)
+        case .ended:
+            store.endChange()
+            if let scrubbedChange { remember(scrubbedChange) }
+            scrubbedChange = nil
+        }
+    }
+
+    /// The same, for the position and size fields.
+    private func scrubGeometry(_ phase: InspectorScrub, change: (Double) -> Void) {
+        switch phase {
+        case .began: store.beginChange()
+        case .changed(let value): change(value)
+        case .ended: store.endChange()
+        }
     }
 
     /// A picker drag is one undo step through the board's drag path. Typed values and presets are one step each.
@@ -299,9 +278,7 @@ struct ShapePanel: View {
         case .changed(let hex):
             let next = change(hex)
             draggedColour = next
-            let selection = store.selection
-            let ids = store.ids
-            store.applyLive { BoardEditing.apply(next, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+            applyLive(next)
         case .ended:
             store.endChange()
             if let draggedColour { remember(draggedColour) }
@@ -321,26 +298,11 @@ struct ShapePanel: View {
         case .strokeWidth(let width): store.style.strokeWidth = min(8, max(1, width))
         case .strokeStyle(let style): store.style.strokeStyle = style
         case .rounded(let rounded): store.style.rounded = rounded
+        case .cornerRadius(let radius):
+            store.style.rounded = radius > 0
+            if radius > 0 { store.style.cornerRadius = BoardCorners.clamped(radius) }
         case .opacity(let opacity): store.style.opacity = min(100, max(0, opacity))
         case .fontSize(let size): store.style.fontSize = min(200, max(8, size))
-        }
-    }
-
-    private func syncThickness(_ value: Double?) {
-        if let value {
-            thickness = min(8, max(1, value))
-            thicknessShown = true
-        } else {
-            thicknessShown = false
-        }
-    }
-
-    private func syncFontSize(_ value: Double?) {
-        if let value {
-            fontSize = min(200, max(8, value))
-            fontSizeShown = true
-        } else {
-            fontSizeShown = false
         }
     }
 
@@ -368,82 +330,25 @@ struct ShapePanel: View {
     }
 
     /// One undo step, through the same move the arrow keys use. Ignored once another element is selected.
-    private func moveTo(_ id: String, x: Double? = nil, y: Double? = nil) {
+    /// While a drag is open (`live`), the move joins that change instead of making its own.
+    private func moveTo(_ id: String, x: Double? = nil, y: Double? = nil, live: Bool = false) {
         guard let geometry = model.geometry, geometry.id == id, geometry.movable else { return }
         let delta = CGSize(width: x.map { $0 - geometry.box.minX } ?? 0, height: y.map { $0 - geometry.box.minY } ?? 0)
         let selection = store.selection
         let ids = store.ids
-        store.edit { BoardEditing.move(selection, by: delta, in: &$0, ids: ids) }
+        let move: (inout [BoardElement]) -> Void = { BoardEditing.move(selection, by: delta, in: &$0, ids: ids) }
+        if live { store.applyLive(move) } else { store.edit(move) }
     }
 
     /// One undo step, through the same resize the handles use. Keeps the top-left corner.
-    private func resize(_ id: String, width: Double? = nil, height: Double? = nil) {
+    private func resize(_ id: String, width: Double? = nil, height: Double? = nil, live: Bool = false) {
         guard let geometry = model.geometry, geometry.id == id, geometry.resizable else { return }
         let box = geometry.box
         let target = CGRect(x: box.minX, y: box.minY, width: max(1, width ?? box.width), height: max(1, height ?? box.height))
         guard target.size != box.size else { return }
         let ids = store.ids
-        store.edit { BoardEditing.resize(geometry.id, to: target, in: &$0, ids: ids) }
-    }
-}
-
-private struct WholeStepper: View {
-    let title: String
-    let range: ClosedRange<Double>
-    @Binding var value: Double
-    let shown: Bool
-    let commit: (Double) -> Void
-
-    var body: some View {
-        InspectorRow(title: title) {
-            Text(shown ? String(Int(value.rounded())) : " ")
-                .font(Inspector.valueFont)
-                .monospacedDigit()
-                .frame(minWidth: OrionSpacing.lg, alignment: .trailing)
-                .inspectorFieldBox()
-            Stepper(title, value: Binding(
-                get: { value },
-                set: { newValue in
-                    value = newValue
-                    commit(newValue)
-                }
-            ), in: range, step: 1)
-            .labelsHidden()
-            .controlSize(.small)
-        }
-    }
-}
-
-private struct SwatchRow: View {
-    let selected: String?
-    let choose: (String) -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(spacing: OrionSpacing.xxs) {
-            ForEach(BoardPalette.swatches, id: \.self) { hex in
-                Button { choose(hex) } label: {
-                    RoundedRectangle(cornerRadius: OrionRadius.small)
-                        .fill(InspectorColour.color(hex) ?? Color.clear)
-                        .frame(width: OrionSpacing.md, height: OrionSpacing.md)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: OrionRadius.small)
-                                .strokeBorder(border(for: hex), lineWidth: selected == hex ? OrionSize.focusBorder : OrionSize.border)
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(hex)
-                .accessibilityAddTraits(selected == hex ? .isSelected : [])
-            }
-        }
-    }
-
-    private func border(for hex: String) -> Color {
-        if selected == hex {
-            OrionColorRole.textPrimary.resolve(in: scheme)
-        } else {
-            OrionColorRole.border.resolve(in: scheme)
-        }
+        let resize: (inout [BoardElement]) -> Void = { BoardEditing.resize(geometry.id, to: target, in: &$0, ids: ids) }
+        if live { store.applyLive(resize) } else { store.edit(resize) }
     }
 }
 

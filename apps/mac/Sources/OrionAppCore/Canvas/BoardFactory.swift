@@ -9,7 +9,7 @@ public enum BoardFactory {
     public static func shape(_ kind: BoardElementKind, rect: CGRect, style: BoardStyle, ids: BoardIDs) -> BoardElement {
         var fields = base(rect: rect, style: style, ids: ids)
         if style.rounded {
-            if kind == .rectangle { fields["roundness"] = .object(["type": .int(3)]) }
+            if kind == .rectangle, let roundness = BoardCorners.roundness(forRadius: style.cornerRadius) { fields["roundness"] = roundness }
             if kind == .diamond { fields["roundness"] = .object(["type": .int(2)]) }
         }
         return BoardElement(id: ids.makeID(), type: kind.rawValue, fields: fields)

@@ -47,7 +47,7 @@ struct BoardRenderer {
         let style = strokeStyle(for: element)
         switch element.kind {
         case .rectangle:
-            let radius = element.roundness == nil ? 0 : min(32, min(box.width, box.height) * 0.25)
+            let radius = BoardCorners.drawnRadius(of: element, in: box)
             let path = Path(roundedRect: box, cornerRadius: radius)
             if let fill { context.fill(path, with: .color(fill)) }
             if let stroke { context.stroke(path, with: .color(stroke), style: style) }

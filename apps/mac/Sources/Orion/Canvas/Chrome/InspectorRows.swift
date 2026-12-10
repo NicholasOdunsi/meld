@@ -1,3 +1,4 @@
+import AppKit
 import OrionDesignSystem
 import SwiftUI
 
@@ -101,33 +102,120 @@ extension View {
     }
 }
 
-/// A whole number with a short leading letter, such as X or W. Commits once, on Return or blur.
+/// The rules a number field follows: its limits, how far an arrow key or a drag moves it, and its suffix.
+/// Pure, so the value logic is tested without a view.
+struct InspectorNumberRules: Equatable {
+    /// Nil means no limits, as for a position.
+    var range: ClosedRange<Double>?
+    /// One arrow-key press.
+    var step = 1.0
+    /// One arrow-key press with Shift held, and the multiplier for a scrub with Shift held.
+    var bigStep = 10.0
+    /// How much the value changes for each point dragged on the handle.
+    var unitsPerPoint = 1.0
+    /// Shown after the number and accepted when typed, such as "%".
+    var suffix = ""
+
+    func clamp(_ value: Double) -> Double {
+        guard let range else { return value }
+        return min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    /// One arrow-key press from `value`: whole numbers, kept inside the range.
+    func stepped(_ value: Double, up: Bool, big: Bool) -> Double {
+        clamp(value.rounded() + (up ? 1 : -1) * (big ? bigStep : step))
+    }
+
+    /// A drag of `points` (right is positive) from `start`: whole numbers, kept inside the range.
+    /// Holding Shift multiplies the speed by `bigStep`.
+    func scrubbed(from start: Double, by points: Double, big: Bool) -> Double {
+        guard points.isFinite else { return clamp(start) }
+        return clamp((start + points * unitsPerPoint * (big ? bigStep : 1)).rounded())
+    }
+
+    /// What was typed, as a number. The suffix and spaces are ignored. Nil when it is not a finite number.
+    func parse(_ text: String) -> Double? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !suffix.isEmpty, trimmed.hasSuffix(suffix) {
+            trimmed = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let number = Double(trimmed), number.isFinite else { return nil }
+        return number
+    }
+
+    /// The number as shown in the field, without the suffix.
+    func display(_ value: Double) -> String {
+        let rounded = value.rounded()
+        guard rounded.isFinite, abs(rounded) < 1e15 else { return "" }
+        return String(Int(rounded))
+    }
+}
+
+/// What a drag on a number field's handle is doing. One drag is one undo step: the owner opens a change on
+/// `.began`, applies each `.changed` live, and closes the change on `.ended`.
+enum InspectorScrub: Equatable {
+    case began
+    case changed(Double)
+    case ended
+}
+
+/// A compact number field: a handle on the left, the number on the right. Dragging the handle left or right
+/// changes the number, Up and Down step it (Shift steps by 10), and typing commits once on Return or blur.
 struct InspectorNumberField: View {
+    /// The handle's text, such as X or Thickness. An icon replaces it when given.
     let label: String
+    var icon: OrionIcon?
     let title: String
-    let value: Double
+    /// Nil when a selection disagrees. The field is then blank until something is typed.
+    let value: Double?
+    var rules = InspectorNumberRules()
     var enabled = true
+    /// Without it the handle is a plain label and does not scrub.
+    var scrub: ((InspectorScrub) -> Void)?
     let commit: (Double) -> Void
     @State private var draft = ""
     /// The value the draft started from. A draft equal to it was not typed.
     @State private var base = ""
+    /// The value a drag started from. Set only while a drag is under way.
+    @State private var scrubStart: Double?
+    @State private var scrubSent: Double?
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
 
+    init(label: String, icon: OrionIcon? = nil, title: String, value: Double?, rules: InspectorNumberRules = InspectorNumberRules(),
+         enabled: Bool = true, scrub: ((InspectorScrub) -> Void)? = nil, commit: @escaping (Double) -> Void) {
+        self.label = label; self.icon = icon; self.title = title; self.value = value; self.rules = rules
+        self.enabled = enabled; self.scrub = scrub; self.commit = commit
+    }
+
     var body: some View {
         HStack(spacing: OrionSpacing.xxs) {
-            Text(label)
-                .font(Inspector.labelFont)
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                .accessibilityHidden(true)
-            TextField(title, text: $draft)
-                .textFieldStyle(.plain)
-                .font(Inspector.valueFont)
-                .monospacedDigit()
-                .autocorrectionDisabled()
-                .focused($focused)
-                .onSubmit(submit)
-                .accessibilityLabel(title)
+            handle
+            HStack(spacing: 0) {
+                TextField(title, text: $draft, prompt: Text("Mixed"))
+                    .textFieldStyle(.plain)
+                    .font(Inspector.valueFont)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .onKeyPress(.upArrow, phases: [.down, .repeat]) { press in
+                        step(up: true, big: press.modifiers.contains(.shift))
+                        return .handled
+                    }
+                    .onKeyPress(.downArrow, phases: [.down, .repeat]) { press in
+                        step(up: false, big: press.modifiers.contains(.shift))
+                        return .handled
+                    }
+                    .accessibilityLabel(title)
+                if !rules.suffix.isEmpty, !draft.isEmpty {
+                    Text(rules.suffix)
+                        .font(Inspector.valueFont)
+                        .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .inspectorFieldBox(focused: focused)
         .frame(maxWidth: .infinity)
@@ -138,15 +226,79 @@ struct InspectorNumberField: View {
             base = text
         }
         .onChange(of: focused) { _, isFocused in if !isFocused { submit() } }
+        .onDisappear { endScrub() }
     }
 
-    private var shown: String { String(Int(value.rounded())) }
+    @ViewBuilder
+    private var handle: some View {
+        let content = Group {
+            if let icon {
+                OrionIconView(icon)
+            } else {
+                Text(label)
+                    .font(Inspector.labelFont)
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+        .contentShape(.rect)
+        .accessibilityHidden(true)
+        if scrub != nil {
+            content
+                .pointerStyle(.columnResize)
+                .gesture(DragGesture(minimumDistance: 1).onChanged(scrubChanged).onEnded { _ in endScrub() })
+        } else {
+            content
+        }
+    }
+
+    private var shown: String { value.map(rules.display) ?? "" }
+
+    /// Where a step or a drag starts: what is typed, else the value, else the low end.
+    private var anchor: Double { rules.parse(draft) ?? value ?? rules.range?.lowerBound ?? 0 }
+
+    private func scrubChanged(_ drag: DragGesture.Value) {
+        guard let scrub, enabled else { return }
+        if scrubStart == nil {
+            scrubStart = anchor
+            scrubSent = nil
+            focused = false
+            scrub(.began)
+        }
+        guard let start = scrubStart else { return }
+        let next = rules.scrubbed(from: start, by: drag.translation.width, big: NSEvent.modifierFlags.contains(.shift))
+        guard next != scrubSent else { return }
+        scrubSent = next
+        scrub(.changed(next))
+    }
+
+    private func endScrub() {
+        guard scrubStart != nil else { return }
+        scrubStart = nil
+        scrubSent = nil
+        scrub?(.ended)
+    }
+
+    /// One arrow-key press is one change.
+    private func step(up: Bool, big: Bool) {
+        guard enabled, scrubStart == nil else { return }
+        let next = rules.stepped(anchor, up: up, big: big)
+        draft = rules.display(next)
+        base = draft
+        if value == nil || abs(next - (value ?? 0)) > 0.001 { commit(next) }
+    }
 
     /// Sends only what was typed and differs, so Return followed by a blur is still one step,
     /// and a field left alone never moves the element back after a drag.
     private func submit() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard enabled, text != base, let next = Double(text), next.isFinite, abs(next - value) > 0.001 else {
+        guard enabled, text != base, let typed = rules.parse(text) else {
+            draft = shown
+            base = shown
+            return
+        }
+        let next = rules.clamp(typed)
+        guard value == nil || abs(next - (value ?? 0)) > 0.001 else {
             draft = shown
             base = shown
             return

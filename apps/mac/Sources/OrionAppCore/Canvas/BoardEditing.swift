@@ -188,6 +188,9 @@ public enum BoardEditing {
             case .rounded(let rounded):
                 guard controls.corners else { continue }
                 element.roundness = rounded ? 3 : nil
+            case .cornerRadius(let radius):
+                guard controls.corners else { continue }
+                element.setCornerRadius(radius)
             case .opacity(let opacity):
                 guard controls.opacity else { continue }
                 element.opacity = min(100, max(0, opacity))

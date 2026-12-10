@@ -134,6 +134,11 @@ public struct BoardElement: Codable, Equatable, Sendable, Identifiable {
         set { raw["roundness"] = newValue.map { .object(["type": .int($0)]) } ?? .null }
     }
 
+    /// Sets the corner radius in Excalidraw's own `roundness.value`. 0 makes the corners square.
+    public mutating func setCornerRadius(_ radius: Double) {
+        raw["roundness"] = BoardCorners.roundness(forRadius: radius) ?? .null
+    }
+
     // MARK: Text
 
     public var text: String { get { string("text", "") } set { raw["text"] = .string(newValue); raw["originalText"] = .string(newValue) } }

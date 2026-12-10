@@ -6,6 +6,8 @@ public struct BoardStyle: Equatable, Sendable {
     public var strokeStyle = "solid"
     public var opacity = 100.0
     public var rounded = true
+    /// The radius new rectangles get when `rounded`.
+    public var cornerRadius = BoardCorners.defaultRadius
     public var fontSize = 20.0
     public init() {}
 }
@@ -19,6 +21,8 @@ public enum BoardStyleChange: Equatable, Sendable {
     /// "solid", "dashed" or "dotted".
     case strokeStyle(String)
     case rounded(Bool)
+    /// Clamped to 0...200. 0 is square. Rectangles only.
+    case cornerRadius(Double)
     /// Clamped to 0...100.
     case opacity(Double)
     /// Clamped to 8...200. Text only.
