@@ -5,14 +5,26 @@ import WebKit
 /// A separate, local browser surface. The hosted Canvas and its native bridge
 /// stay mounted behind it, with their own session and navigation.
 struct CanvasLivePreview: NSViewRepresentable {
+    struct CircleAnchor: Equatable {
+        var elementID: String
+        var taskID: String?
+        var closesStarPreview: Bool
+        var frame: CGRect
+        var cssZoom: Double
+        var snapshotScale: Double
+        var active: Bool
+    }
+
     let url: URL
     let editing: Bool
     let textEditable: Bool
     let resizable: Bool
+    var circle: CircleAnchor? = nil
     let onMessage: @MainActor (PreviewMessage) -> Void
 
     func makeCoordinator() -> Navigation {
-        Navigation(origin: url, editing: editing, textEditable: textEditable, resizable: resizable, onMessage: onMessage)
+        Navigation(origin: url, editing: editing, textEditable: textEditable, resizable: resizable,
+                   circle: circle, onMessage: onMessage)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -49,7 +61,9 @@ struct CanvasLivePreview: NSViewRepresentable {
         coordinator.editing = editing
         coordinator.textEditable = textEditable
         coordinator.resizable = resizable
+        coordinator.circle = circle
         coordinator.noteEditing()
+        coordinator.syncCircle(in: view)
         if changed { coordinator.syncOverlay(in: view) }
     }
 
@@ -65,21 +79,36 @@ struct CanvasLivePreview: NSViewRepresentable {
         var editing: Bool
         var textEditable: Bool
         var resizable: Bool
+        var circle: CircleAnchor?
         var onMessage: @MainActor (PreviewMessage) -> Void
         weak var webView: WKWebView?
 
-        init(origin: URL, editing: Bool, textEditable: Bool, resizable: Bool,
+        init(origin: URL, editing: Bool, textEditable: Bool, resizable: Bool, circle: CircleAnchor?,
              onMessage: @escaping @MainActor (PreviewMessage) -> Void) {
             self.origin = origin
             self.editing = editing
             self.textEditable = textEditable
             self.resizable = resizable
+            self.circle = circle
             self.onMessage = onMessage
         }
 
         func detach() {
+            if let webView { CanvasCirclePages.remove(webView) }
             resign()
             webView = nil
+        }
+
+        func syncCircle(in webView: WKWebView) {
+            guard let circle else {
+                CanvasCirclePages.remove(webView)
+                return
+            }
+            CanvasCirclePages.update(
+                webView, elementID: circle.elementID, taskID: circle.taskID,
+                closesStarPreview: circle.closesStarPreview, frame: circle.frame,
+                cssZoom: circle.cssZoom, snapshotScale: circle.snapshotScale, active: circle.active
+            )
         }
 
         /// Keeps the first editing page when several previews are on screen. A pick replaces it.
@@ -201,4 +230,75 @@ protocol PreviewPageControlling: AnyObject {
 @MainActor
 enum PreviewPageRegistry {
     static weak var current: (any PreviewPageControlling)?
+}
+
+/// Live screens and build previews on the native board, measured in canvas view points.
+@MainActor
+enum CanvasCirclePages {
+    final class Page {
+        weak var webView: WKWebView?
+        var elementID = ""
+        var taskID: String?
+        var closesStarPreview = false
+        var frame: CGRect = .zero
+        var cssZoom = 1.0
+        var snapshotScale = 1.0
+        var active = false
+    }
+
+    struct Hit {
+        let webView: WKWebView
+        let elementID: String
+        let taskID: String?
+        let closesStarPreview: Bool
+        let frame: CGRect
+        let cssZoom: Double
+        let snapshotScale: Double
+    }
+
+    private static var pages: [ObjectIdentifier: Page] = [:]
+
+    static func update(
+        _ webView: WKWebView, elementID: String, taskID: String?, closesStarPreview: Bool,
+        frame: CGRect, cssZoom: Double, snapshotScale: Double, active: Bool
+    ) {
+        let page = pages[ObjectIdentifier(webView)] ?? Page()
+        page.webView = webView
+        page.elementID = elementID
+        page.taskID = taskID
+        page.closesStarPreview = closesStarPreview
+        page.frame = frame
+        page.cssZoom = cssZoom
+        page.snapshotScale = snapshotScale
+        page.active = active
+        pages[ObjectIdentifier(webView)] = page
+    }
+
+    static func remove(_ webView: WKWebView) {
+        pages.removeValue(forKey: ObjectIdentifier(webView))
+    }
+
+    static func hit(at point: CGPoint) -> Hit? {
+        pages = pages.filter { $0.value.webView != nil }
+        var best: Page?
+        var bestArea = Double.greatestFiniteMagnitude
+        for page in pages.values {
+            let area = Double(page.frame.width) * Double(page.frame.height)
+            guard page.active, page.webView != nil, area > 1, area < bestArea,
+                  page.frame.width.isFinite, page.frame.height.isFinite,
+                  contains(point, page.frame) else { continue }
+            best = page
+            bestArea = area
+        }
+        guard let best, let webView = best.webView else { return nil }
+        return Hit(
+            webView: webView, elementID: best.elementID, taskID: best.taskID,
+            closesStarPreview: best.closesStarPreview, frame: best.frame,
+            cssZoom: best.cssZoom, snapshotScale: best.snapshotScale
+        )
+    }
+
+    private static func contains(_ point: CGPoint, _ rect: CGRect) -> Bool {
+        point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY
+    }
 }

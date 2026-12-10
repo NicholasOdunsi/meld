@@ -25,6 +25,10 @@ struct LiveScreenView: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         configuration.userContentController.addUserScript(script)
+        if let overlay = Self.overlaySource {
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: overlay, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         configuration.userContentController.add(context.coordinator, name: "orionLive")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
@@ -73,6 +77,11 @@ struct LiveScreenView: NSViewRepresentable {
         }
         view.stopped?.frame = box
         view.hotRects = hot
+        CanvasCirclePages.update(
+            view.webView, elementID: session.elementID, taskID: nil, closesStarPreview: false,
+            frame: box, cssZoom: Double(zoom), snapshotScale: 1,
+            active: !document.isEmpty && !view.webView.isHidden
+        )
 
         guard !loading else { return }
         for command in commands where command.id > coordinator.lastCommandID {
@@ -83,6 +92,7 @@ struct LiveScreenView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: LiveScreenContainer, coordinator: Coordinator) {
+        CanvasCirclePages.remove(view.webView)
         view.webView.configuration.userContentController.removeScriptMessageHandler(forName: "orionLive")
         view.webView.navigationDelegate = nil
         view.webView.uiDelegate = nil
@@ -112,6 +122,13 @@ struct LiveScreenView: NSViewRepresentable {
               let json = String(data: data, encoding: .utf8) else { return nil }
         return "window.postMessage(\(json), '*')"
     }
+
+    /// The build-preview overlay, with picking left off, so a circle can ask `elementsIn`.
+    static let overlaySource: String? = {
+        guard let script = PreviewEditResources.overlayScript else { return nil }
+        return "(() => {\nconst orionPostPreviewMessage = () => {};\n" + script
+            + ";\nwindow.__orionPreviewEdit?.setEnabled(false);\n})();\n"
+    }()
 
     /// Forwards `orion-frame` messages into the native session. Installed before the page's own scripts.
     static let bridgeSource = """

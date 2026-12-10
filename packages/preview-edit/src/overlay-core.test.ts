@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { COMPUTED_KEYS, canEditText, changedSize, describeElement, elementAt, isPickable, pageTree, pathTo, readComputed } from "./overlay-core";
+import { COMPUTED_KEYS, canEditText, changedSize, describeElement, elementAt, elementsIn, isPickable, pageTree, pathTo, readComputed } from "./overlay-core";
 
 function page(html: string): Element {
   document.body.innerHTML = html;
@@ -120,6 +120,57 @@ describe("pageTree", () => {
     expect(nodes.map((node) => node.tag)).toEqual(["div", "p", "p", "p", "p", "p", "div"]);
     expect(nodes.some((node) => node.tag === "script" || node.tag === "template" || node.tag === "span" || node.tag === "orion-badge")).toBe(false);
     expect(nodes[0]?.children).toBe(6);
+  });
+});
+
+function layout(id: string, x: number, y: number, width: number, height: number) {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(id);
+  el.getBoundingClientRect = () => new DOMRect(x, y, width, height);
+}
+
+describe("elementsIn", () => {
+  it("keeps elements that are at least half covered and puts the smallest first", () => {
+    const root = page('<main id="main"><section id="card"><button id="go">Go</button><em id="tiny">!</em></section><p id="side">Side</p><script id="code"></script></main>');
+    layout("main", 0, 0, 400, 300);
+    layout("card", 0, 0, 200, 150);
+    layout("go", 10, 10, 60, 24);
+    layout("tiny", 12, 12, 8, 8);
+    layout("side", 300, 10, 40, 20);
+    layout("code", 0, 0, 10, 10);
+    const hits = elementsIn(root, window, { x: 0, y: 0, width: 100, height: 80 });
+    expect(hits.map((hit) => elementAt(root, hit.path)?.id)).toEqual(["tiny", "go"]);
+    expect(hits.map((hit) => hit.tag)).toEqual(["em", "button"]);
+    expect(hits.map((hit) => hit.label)).toEqual(["!", "Go"]);
+    expect(hits[0]?.coverage).toBeCloseTo(64 / 8000, 5);
+    expect(hits[1]?.coverage).toBeCloseTo(1440 / 8000, 5);
+    expect(hits[0]?.path).toEqual(pathTo(document.getElementById("tiny")!, root));
+  });
+
+  it("drops an element the circle does not cover by half, even when the circle sits inside it", () => {
+    const root = page('<div id="page"></div>');
+    layout("page", 0, 0, 100, 100);
+    expect(elementsIn(root, window, { x: 0, y: 0, width: 40, height: 40 })).toEqual([]);
+  });
+
+  it("keeps an element that is exactly half covered", () => {
+    const root = page('<div id="half"></div>');
+    layout("half", 0, 0, 40, 20);
+    const hits = elementsIn(root, window, { x: 0, y: 0, width: 20, height: 20 });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.coverage).toBeCloseTo(1, 5);
+    expect(elementAt(root, hits[0]?.path ?? [])?.id).toBe("half");
+  });
+
+  it("returns at most five, and honours a smaller limit", () => {
+    const bits = Array.from({ length: 6 }, (_, index) => `<i id="n${index}"></i>`).join("");
+    const root = page(`<div id="row">${bits}</div>`);
+    for (let index = 0; index < 6; index += 1) layout(`n${index}`, index * 10, 0, 8 + index, 8);
+    const rect = { x: 0, y: 0, width: 200, height: 20 };
+    expect(elementsIn(root, window, rect).map((hit) => elementAt(root, hit.path)?.id)).toEqual(["n0", "n1", "n2", "n3", "n4"]);
+    expect(elementsIn(root, window, rect, 2).map((hit) => elementAt(root, hit.path)?.id)).toEqual(["n0", "n1"]);
+    expect(elementsIn(root, window, rect, 0)).toEqual([]);
+    expect(elementsIn(root, window, { x: 0, y: 0, width: 0, height: 10 })).toEqual([]);
   });
 });
 

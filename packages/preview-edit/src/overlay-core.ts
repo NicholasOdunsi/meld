@@ -120,6 +120,54 @@ function listedChildCount(el: Element): number {
   return count;
 }
 
+export type ElementIn = { path: number[]; tag: string; label: string; coverage: number };
+
+function overlapArea(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+// Pickable elements whose box overlaps `rect`. An element counts when the overlap is at least
+// half of that element's own area. `coverage` is the overlap divided by the rect's area.
+// Smallest sufficient element first, at most `limit`.
+export function elementsIn(
+  root: Element,
+  win: Window,
+  rect: { x: number; y: number; width: number; height: number },
+  limit = 5,
+): ElementIn[] {
+  if (root.ownerDocument !== win.document || !Number.isFinite(limit) || limit <= 0) return [];
+  if (!Number.isFinite(rect.x) || !Number.isFinite(rect.y) || !(rect.width > 0) || !(rect.height > 0)) return [];
+  const rectArea = rect.width * rect.height;
+  const found: { el: Element; area: number; coverage: number }[] = [];
+  const consider = (el: Element) => {
+    if (!isPickable(el)) return;
+    const box = el.getBoundingClientRect();
+    if (!(box.width > 0) || !(box.height > 0)) return;
+    const overlap = overlapArea(box, rect);
+    const area = box.width * box.height;
+    if (overlap < area * 0.5) return;
+    found.push({ el, area, coverage: overlap / rectArea });
+  };
+  consider(root);
+  const all = root.querySelectorAll("*");
+  for (let index = 0; index < all.length; index += 1) {
+    const el = all[index];
+    if (el) consider(el);
+  }
+  found.sort((a, b) => a.area - b.area || b.coverage - a.coverage);
+  return found.slice(0, Math.floor(limit)).map(({ el, coverage }) => ({
+    path: pathTo(el, root),
+    tag: el.tagName.toLowerCase(),
+    label: labelOf(el),
+    coverage,
+  }));
+}
+
 // Depth-first over the root's descendants. `path` is the child-index path `elementAt` walks,
 // so the root itself is the origin and is not a row.
 export function pageTree(root: Element, win: Window, limit = 800): TreeNode[] {

@@ -174,7 +174,16 @@ private struct PlacedStarPreview: View {
                     url: page.url,
                     editing: editing,
                     textEditable: fields?["text"]?.editable == true,
-                    resizable: fields?["width"]?.editable == true && fields?["height"]?.editable == true
+                    resizable: fields?["width"]?.editable == true && fields?["height"]?.editable == true,
+                    circle: CanvasLivePreview.CircleAnchor(
+                        elementID: starElement?.id ?? "star-section-\(page.taskID.lowercased())",
+                        taskID: page.taskID,
+                        closesStarPreview: true,
+                        frame: page.rect,
+                        cssZoom: store.camera.zoom,
+                        snapshotScale: store.camera.zoom,
+                        active: true
+                    )
                 ) { message in
                     guard editor.starID == page.taskID, frame.buildPreview.runningURL(for: page.taskID) == page.url else { return }
                     editor.receive(message)

@@ -576,17 +576,25 @@ struct WorkspaceScreen: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
                 canvasFrame.rect = $0
             }
+            .background { CanvasSnapshotAnchor(box: canvasFrame) }
             .onAppear {
-                // Captures only the web view and the frame box, never `self`.
+                // Captures the web view (or the native board) and the frame box, never `self`.
                 let webView = webView
                 let box = canvasFrame
+                let frame = frame
                 model.captures[.canvas] = WalyPaneCapture(screenID: { point in
-                    try? await webView.callAsyncJavaScript(
+                    if NativeCanvas.isOn {
+                        return WalyCapture.nativeScreenID(at: point, pane: box.rect, frame: frame)
+                    }
+                    return try? await webView.callAsyncJavaScript(
                         "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
                         arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
                         in: nil, contentWorld: .page
                     ) as? String
                 }) { rect in
+                    if NativeCanvas.isOn {
+                        return await WalyCapture.nativeCircle(in: rect, pane: box.rect, frame: frame, anchor: box.view)
+                    }
                     let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
                     return (await WalyCapture.snapshot(webView, local: local), nil)
                 }
@@ -625,6 +633,25 @@ private struct PanePointerObserver: NSViewRepresentable {
                 return event
             }
         }
+    }
+}
+
+/// A click-through view the size of the canvas pane, so a native circle can photograph that spot.
+private struct CanvasSnapshotAnchor: NSViewRepresentable {
+    let box: WalyFrameBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassThroughView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        box.view = view
+    }
+
+    final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
