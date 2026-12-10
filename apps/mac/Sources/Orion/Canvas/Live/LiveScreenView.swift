@@ -42,6 +42,7 @@ struct LiveScreenView: NSViewRepresentable {
     func updateNSView(_ view: LiveScreenContainer, context: Context) {
         let coordinator = context.coordinator
         coordinator.session = session
+        LiveScreenRegistry.current = session
         view.webView.pageZoom = zoom
         view.webView.frame = box
         view.webView.isHidden = document.isEmpty
@@ -92,6 +93,9 @@ struct LiveScreenView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: LiveScreenContainer, coordinator: Coordinator) {
+        if LiveScreenRegistry.current === coordinator.session {
+            LiveScreenRegistry.current = nil
+        }
         CanvasCirclePages.remove(view.webView)
         view.webView.configuration.userContentController.removeScriptMessageHandler(forName: "orionLive")
         view.webView.navigationDelegate = nil

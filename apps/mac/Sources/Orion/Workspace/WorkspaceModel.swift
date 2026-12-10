@@ -67,8 +67,20 @@ final class WorkspaceModel {
     struct WalyQuestion {
         let message: String
         let button: String
+        /// The other button. Questions that mean "do this, or just answer" keep "Just answer".
+        let decline: String
         let accept: @MainActor (Int) async -> Void
         let answer: @MainActor (Int) async -> Void
+
+        init(message: String, button: String, decline: String = "Just answer",
+             accept: @escaping @MainActor (Int) async -> Void,
+             answer: @escaping @MainActor (Int) async -> Void) {
+            self.message = message
+            self.button = button
+            self.decline = decline
+            self.accept = accept
+            self.answer = answer
+        }
     }
     var walyQuestion: WalyQuestion?
     struct DocUndo {

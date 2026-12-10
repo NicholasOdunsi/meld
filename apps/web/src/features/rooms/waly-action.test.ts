@@ -37,6 +37,10 @@ it.each([
   [{ action: "site_to_canvas", confidence: 5 }, "fallback"],
   [{ action: "answer", confidence: 0.9 }, "fallback"],
   [{ action: "run_a_command", confidence: 0.9 }, "fallback"],
+  [{ action: "edit_element", confidence: 0.9 }, "fallback"],
+  [{ action: "edit_element", confidence: 0.9, edit: { kind: "color" } }, "fallback"],
+  [{ action: "edit_element", confidence: 0.9, edit: { kind: "move" } }, "fallback"],
+  [{ action: "prototype", confidence: 0.9, edit: { kind: "remove" } }, "fallback"],
 ])("validates %j before choosing %s", async (result, expected) => {
   rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
   expect(await routeWalyAction(input)).toBe(expected);
@@ -49,7 +53,19 @@ it.each([
   { action: "write_doc", confidence: 0.9 },
   { action: "edit_doc", confidence: 0.54 },
   { action: "draw", title: "Sign-up flow", confidence: 0.9 },
+  { action: "edit_element", confidence: 0.91, edit: { kind: "color", value: "#ef4444" } },
+  { action: "edit_element", confidence: 0.52, edit: { kind: "remove" } },
 ])("returns structured choices and confidence", async (result) => {
+  rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
+  expect(await routeWalyAction(input)).toEqual(result);
+});
+
+it("keeps edit on an edit_element result", async () => {
+  const result = {
+    action: "edit_element",
+    confidence: 0.88,
+    edit: { kind: "move", position: "after", value: null, snippet: null },
+  };
   rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
   expect(await routeWalyAction(input)).toEqual(result);
 });

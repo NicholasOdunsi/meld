@@ -176,6 +176,10 @@ struct WorkspaceScreen: View {
                 }
                 let captured = await WalyCapture.circles(for: strokes, model: model)
                 let circles = captured.map(\.circle)
+                let marks = captured.compactMap { item -> WalyElementEditor.Mark? in
+                    guard let thing = item.things.first else { return nil }
+                    return .init(thing: thing, taskID: item.taskID, live: item.live)
+                }
                 // No circle (none drawn, or it missed): "make this blue" means what the wand was on at the second tap.
                 let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
                     ? await WalyCapture.pointed(at: controller.anchor, model: model) : nil
@@ -244,6 +248,20 @@ struct WorkspaceScreen: View {
                                                             answer: { await send($0, true) })
                             controller.apply(.needsYou)
                         } else { await design(session) }
+                        return
+                    case .editElement(let edit, let confirm):
+                        let change: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyElementEditor.perform(edit, marks: marks, session: nextSession, frame: frame,
+                                                            model: model, waly: controller, describe: { await send($0, false) })
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(
+                                message: "Would you like me to change this?",
+                                button: "Change it", accept: change, answer: { await send($0, true) }
+                            )
+                            controller.apply(.needsYou)
+                        } else { await change(session) }
                         return
                     case .document(let edit, let confirm):
                         let write: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in

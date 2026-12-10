@@ -45,8 +45,8 @@ enum WalyCapture {
 
     /// One circle per stroke: the pane under the stroke's centre, its picture and detail.
     @MainActor
-    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?)] {
-        var result: [(circle: WalyCircle, png: Data?)] = []
+    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] {
+        var result: [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] = []
         for stroke in strokes {
             let rect = bounds(of: stroke)
             let centre = CGPoint(x: rect.midX, y: rect.midY)
@@ -54,11 +54,14 @@ enum WalyCapture {
                 WalyDebugLog.write("circle missed every pane: stroke=\(describe(rect)) panes=\(describe(model))")
                 continue
             }
+            WalyCircleContext.current = ([], nil, false)
             let screenID = await model.captures[tool]?.screenID?(centre)
             let captured = await model.captures[tool]?.capture(rect) ?? (png: nil, detail: nil)
+            let context = WalyCircleContext.current
             WalyDebugLog.write("circle on \(tool.rawValue): stroke=\(describe(rect)) registered=\(model.captures[tool] != nil) detail=\(captured.detail ?? "none") picture=\(captured.png?.count ?? 0)B")
-            result.append((WalyCircle(tool: tool, detail: captured.detail ?? (screenID == nil ? nil : "design screen"),
-                                      screenID: screenID), captured.png))
+            result.append((circle: WalyCircle(tool: tool, detail: captured.detail ?? (screenID == nil ? nil : "design screen"),
+                                              screenID: screenID),
+                           png: captured.png, things: context.things, taskID: context.taskID, live: context.live))
         }
         return result
     }
@@ -150,28 +153,38 @@ enum WalyCapture {
     static func nativeCircle(in workspace: CGRect, pane: CGRect, frame: FrameModel, anchor: NSView?) async -> (png: Data?, detail: String?) {
         let local = workspace.offsetBy(dx: -pane.minX, dy: -pane.minY)
         guard let store = board(in: frame) else {
+            WalyCircleContext.current = ([], nil, false)
             return (anchor.flatMap { snapshotVisible($0, local: local) }, nil)
         }
         let elements = store.elements
         let scene = sceneRect(local, camera: store.camera)
         var things = BoardCircle.shapes(in: scene, elements: elements)
         var pageShot: Data?
+        var taskID: String?
+        var live = false
         if let page = CanvasCirclePages.hit(at: CGPoint(x: local.midX, y: local.midY)) {
             let css = scaled(local, from: page.frame, by: page.cssZoom)
             if let top = await pageHits(in: page.webView, rect: css).first {
-                let src = await sourceText(for: top.path, webView: page.webView, taskID: page.taskID, frame: frame)
+                let located = await sourceText(for: top.path, webView: page.webView, taskID: page.taskID, frame: frame)
+                let src = located ?? top.src.flatMap { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
                 let words = pageWords(tag: top.tag, label: top.label)
                 things.removeAll {
                     drops($0, elementID: page.elementID, taskID: page.taskID,
                           closesStarPreview: page.closesStarPreview, elements: elements)
                 }
                 things.insert(CircledThing(kind: .pageElement(path: top.path, src: src), description: words), at: 0)
+                taskID = page.taskID
+                live = page.taskID == nil
             }
             let shot = scaled(local, from: page.frame, by: page.snapshotScale)
             pageShot = await snapshot(page.webView, local: shot)
         }
         let detail = detail(of: things, screens: frame.visibleStream?.screens ?? [])
         let png = pageShot ?? anchor.flatMap { snapshotVisible($0, local: local) }
+        WalyCircleContext.current = (things, taskID, live)
         return (png, detail)
     }
 
@@ -211,7 +224,24 @@ enum WalyCapture {
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return [] }
-        let script = "JSON.stringify(window.__orionPreviewEdit && window.__orionPreviewEdit.elementsIn ? window.__orionPreviewEdit.elementsIn(\(json)) : [])"
+        let script = """
+        (() => {
+          const rect = \(json);
+          const bridge = window.__orionPreviewEdit;
+          const hits = bridge && bridge.elementsIn ? bridge.elementsIn(rect) : [];
+          const root = document.body;
+          const at = (path) => {
+            let node = root;
+            for (const index of path) node = node && node.children ? node.children[index] : null;
+            return node;
+          };
+          return JSON.stringify(hits.map((hit) => {
+            const node = at(hit.path);
+            const src = node && node.getAttribute ? node.getAttribute("data-orion-src") : null;
+            return Object.assign({}, hit, { src: src || null });
+          }));
+        })()
+        """
         guard let text = try? await webView.evaluateJavaScript(script) as? String,
               let raw = text.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([PageHit].self, from: raw)) ?? []
@@ -286,4 +316,11 @@ private struct PageHit: Decodable {
     var tag: String
     var label: String
     var coverage: Double
+    var src: String?
+}
+
+/// Set by `nativeCircle` and read by `circles` on the same turn. Browser captures leave it empty.
+@MainActor
+private enum WalyCircleContext {
+    static var current: (things: [CircledThing], taskID: String?, live: Bool) = ([], nil, false)
 }
