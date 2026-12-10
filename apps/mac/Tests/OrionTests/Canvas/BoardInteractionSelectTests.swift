@@ -5,17 +5,20 @@ import Testing
 
 @MainActor
 struct BoardInteractionSelectTests {
-    private func ready() async throws -> (BoardStore, BoardInteraction) {
+    /// BoardStore holds its source weakly. The fake has to stay in a local for the whole test,
+    /// or saves after an edit go nowhere.
+    private func ready() async throws -> (BoardStore, BoardInteraction, FakeBoardSource) {
         let source = FakeBoardSource()
         source.readResult = .ok(revision: 1, document: try BoardDocument.decode(Data(BoardTestBoard.json.utf8)))
         let store = BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 0 })
         await store.open()
         store.viewSize = CGSize(width: 800, height: 600)
-        return (store, BoardInteraction(store: store))
+        return (store, BoardInteraction(store: store), source)
     }
 
     @Test func clickSelectsAndDragMoves() async throws {
-        let (store, interaction) = try await ready()
+        let (store, interaction, source) = try await ready()
+        defer { withExtendedLifetime(source) {} }
         interaction.mouseDown(at: CGPoint(x: 50, y: 50), modifiers: [], clickCount: 1)
         #expect(store.selection == ["a"])
         interaction.mouseDragged(to: CGPoint(x: 70, y: 60), modifiers: [])
@@ -26,7 +29,8 @@ struct BoardInteractionSelectTests {
     }
 
     @Test func emptyDragDrawsAMarquee() async throws {
-        let (store, interaction) = try await ready()
+        let (store, interaction, source) = try await ready()
+        defer { withExtendedLifetime(source) {} }
         interaction.mouseDown(at: CGPoint(x: 0, y: 0), modifiers: [], clickCount: 1)
         interaction.mouseDragged(to: CGPoint(x: 400, y: 400), modifiers: [])
         #expect(store.marquee != nil)
@@ -36,7 +40,8 @@ struct BoardInteractionSelectTests {
     }
 
     @Test func handleDragResizes() async throws {
-        let (store, interaction) = try await ready()
+        let (store, interaction, source) = try await ready()
+        defer { withExtendedLifetime(source) {} }
         store.select(["a"])
         // "a" is x 10…110, y 10…110; its bottom-right handle sits 4pt outside the box.
         // The bottom-right edge follows the pointer: x 10…210, y 10…160.
@@ -48,7 +53,8 @@ struct BoardInteractionSelectTests {
     }
 
     @Test func shiftClickToggles() async throws {
-        let (store, interaction) = try await ready()
+        let (store, interaction, source) = try await ready()
+        defer { withExtendedLifetime(source) {} }
         interaction.mouseDown(at: CGPoint(x: 50, y: 50), modifiers: [], clickCount: 1)
         interaction.mouseUp(at: CGPoint(x: 50, y: 50), modifiers: [])
         interaction.mouseDown(at: CGPoint(x: 250, y: 250), modifiers: .shift, clickCount: 1)
@@ -57,7 +63,8 @@ struct BoardInteractionSelectTests {
     }
 
     @Test func deleteAndDuplicate() async throws {
-        let (store, interaction) = try await ready()
+        let (store, interaction, source) = try await ready()
+        defer { withExtendedLifetime(source) {} }
         store.select(["a"])
         interaction.duplicateSelection()
         #expect(store.elements.count == 3)

@@ -3,8 +3,9 @@ import OrionAppCore
 
 @MainActor
 enum WalyDrawing {
+    /// `native` is the Settings switch, read once when the drawing starts.
     static func draw(_ instruction: String, roomID: String, frame: FrameModel, model: WorkspaceModel,
-                     waly: WalyController, session: Int) async {
+                     waly: WalyController, session: Int, native: Bool = NativeCanvas.isOn) async {
         func current() -> Bool {
             !Task.isCancelled && waly.isCurrent(session) && frame.workspaceCanvasRoomID == roomID
         }
@@ -32,7 +33,6 @@ enum WalyDrawing {
         }
         model.request(.canvas)
         let deadline = ContinuousClock.now + .seconds(150)
-        let native = NativeCanvas.isOn
         var placedOnBoard = false
         poll: while current(), ContinuousClock.now < deadline, model.panes.tools.contains(.canvas) {
             if native {
@@ -48,7 +48,9 @@ enum WalyDrawing {
                 case .pending:
                     try? await Task.sleep(for: .seconds(1.5))
                 case .failed:
-                    break poll
+                    // The web path shows the same words when the drawing task failed.
+                    fail("Waly couldn’t finish the drawing. Try again.")
+                    return
                 }
             } else {
                 let status = await frame.applyWalyDrawing(roomID: roomID, taskID: taskID)

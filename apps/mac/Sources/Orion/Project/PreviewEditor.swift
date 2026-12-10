@@ -330,6 +330,8 @@ final class PreviewEditor {
         let token = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                // Only one lookup waits at a time. An earlier one ends with nil instead of waiting forever.
+                if let earlier = pathWait { completePathWait(earlier.token, source: nil) }
                 pathWait = PathWait(token: token, continuation: continuation)
                 pathTimeout?.cancel()
                 pathTimeout = Task { @MainActor [weak self] in

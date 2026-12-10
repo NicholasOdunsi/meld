@@ -39,6 +39,21 @@ struct StylesTabTests {
         #expect(BrandToken(name: "--color (dark)", value: "#000000", kind: "colour", file: "app/globals.css").property == "--color")
     }
 
+    @Test func onlyTheDeclarationSetTokenRewritesCanBeEdited() {
+        // setToken rewrites the first declaration of a property across the token files. A later
+        // one with the same property (a .dark copy, say) would change the first one instead.
+        let light = BrandToken(name: "--primary", value: "#111111", kind: "colour", file: "app/globals.css")
+        let dark = BrandToken(name: "--primary (dark)", value: "#eeeeee", kind: "colour", file: "app/globals.css")
+        let darkOnly = BrandToken(name: "--ring (dark)", value: "#222222", kind: "colour", file: "app/globals.css")
+        let tokens = [light, dark, darkOnly]
+        #expect(light.isWritable(in: tokens))
+        #expect(!dark.isWritable(in: tokens))
+        #expect(darkOnly.isWritable(in: tokens))
+        #expect(dark.isWritable(in: [dark, light]))
+        #expect(!light.isWritable(in: [dark, light]))
+        #expect(!BrandToken(name: "not a property", value: "1", kind: "other", file: "x.css").isWritable(in: []))
+    }
+
     @Test func aPickedColourBecomesLowercaseHex() {
         let colour = Color(.sRGB, red: 1, green: 0.5, blue: 0, opacity: 1)
         #expect(BrandColour.hex(from: colour) == "#ff8000")

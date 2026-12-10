@@ -25,6 +25,21 @@ struct WalyElementEditTests {
         }
     }
 
+    @Test func anInsertTheHelperCannotPlaceGoesToOrion() async {
+        // The helper only adds after an element or at the end inside it. Anything else would be
+        // refused as if the element were missing, so Orion gets the words instead.
+        for position in [WalyElementEdit.Position.before, .insideStart] {
+            let fake = FakeEditRunner()
+            let outcome = await WalyElementEditor.apply(
+                .init(kind: .insert, snippet: .button, position: position),
+                marks: [mark(path: [1, 0], taskID: "star")], runner: fake.runner()
+            )
+            #expect(outcome == .fallback)
+            #expect(fake.requests.isEmpty)
+            #expect(fake.selected.isEmpty)
+        }
+    }
+
     @Test func aMoveSelectsTheDestinationThenTheElement() async {
         let fake = FakeEditRunner()
         let outcome = await WalyElementEditor.apply(
