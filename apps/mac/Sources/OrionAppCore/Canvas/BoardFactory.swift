@@ -56,8 +56,8 @@ public enum BoardFactory {
         fields["text"] = .string(string)
         fields["originalText"] = .string(string)
         fields["fontSize"] = .numeric(style.fontSize)
-        fields["fontFamily"] = .int(5)
-        fields["textAlign"] = .string("left")
+        fields["fontFamily"] = .int(style.fontFamily)
+        fields["textAlign"] = .string(style.textAlign)
         fields["verticalAlign"] = .string("top")
         fields["containerId"] = .null
         fields["autoResize"] = .bool(true)

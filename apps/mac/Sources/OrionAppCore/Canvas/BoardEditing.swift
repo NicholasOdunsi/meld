@@ -197,19 +197,54 @@ public enum BoardEditing {
             case .fontSize(let size):
                 guard controls.fontSize else { continue }
                 element.fontSize = min(200, max(8, size))
-                if element.kind == .text, let measureText {
-                    let old = BoardGeometry.box(of: element)
-                    let fitted = measureText(element)
-                    element.width = Double(fitted.width)
-                    element.height = Double(fitted.height)
-                    if element.containerID != nil {
-                        element.x = Double(old.midX - fitted.width / 2)
-                        element.y = Double(old.midY - fitted.height / 2)
-                    }
+                refit(&element, measureText: measureText)
+            case .fontFamily(let family):
+                guard controls.fontSize, BoardFont(rawValue: family) != nil else { continue }
+                element.fontFamily = family
+                refit(&element, measureText: measureText)
+            case .textAlign(let align):
+                guard controls.fontSize, ["left", "center", "right"].contains(align) else { continue }
+                element.textAlign = align
+                if let container = element.containerID.flatMap({ id in elements.first { $0.id == id && !$0.isDeleted } }) {
+                    alignLabel(&element, in: container)
                 }
             }
             element.touch(nowMilliseconds: makers.nowMilliseconds(), nonce: makers.makeNonce())
             elements[index] = element
+        }
+    }
+
+    /// A text element's box follows its words. A shape's label stays centred where it was.
+    private static func refit(_ element: inout BoardElement, measureText: ((BoardElement) -> CGSize)?) {
+        guard element.kind == .text, let measureText else { return }
+        let old = BoardGeometry.box(of: element)
+        let fitted = measureText(element)
+        element.width = Double(fitted.width)
+        element.height = Double(fitted.height)
+        if element.containerID != nil {
+            element.x = Double(old.midX - fitted.width / 2)
+            element.y = Double(old.midY - fitted.height / 2)
+        }
+    }
+
+    /// Places a shape's label across its shape the way Excalidraw's `computeBoundTextPosition` does:
+    /// inside a 5-point padding, narrowed for ellipses and diamonds. Arrow labels stay at the midpoint.
+    private static func alignLabel(_ label: inout BoardElement, in container: BoardElement) {
+        let padding = 5.0
+        let width = container.width
+        let inset: Double, usable: Double
+        switch container.kind {
+        case .rectangle: (inset, usable) = (0, width)
+        case .ellipse: (inset, usable) = ((width - width / 2 * 2.0.squareRoot()) / 2, (width / 2 * 2.0.squareRoot()).rounded())
+        case .diamond: (inset, usable) = (width / 4, (width / 2).rounded())
+        default: return
+        }
+        let left = container.x + padding + inset
+        let room = usable - padding * 2
+        label.x = switch label.textAlign {
+        case "center": left + (room - label.width) / 2
+        case "right": left + room - label.width
+        default: left
         }
     }
 

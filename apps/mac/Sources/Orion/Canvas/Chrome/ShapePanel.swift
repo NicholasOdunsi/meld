@@ -27,6 +27,9 @@ struct ShapePanelModel {
     let cornerRadius: Double?
     let opacity: Double?
     let fontSize: Double?
+    /// Excalidraw's font family number. See `BoardFont`.
+    let fontFamily: Int?
+    let textAlign: String?
 
     init(selected: [BoardElement]) {
         let applicable = selected.filter { BoardControls.applicable(to: $0).panel }
@@ -46,7 +49,10 @@ struct ShapePanelModel {
         strokeStyle = agreed(applicable.map(\.strokeStyle))
         cornerRadius = agreed(applicable.filter { $0.kind == .rectangle }.map(BoardCorners.radius(of:)))
         opacity = agreed(applicable.map(\.opacity))
-        fontSize = agreed(applicable.filter { $0.kind == .text }.map(\.fontSize))
+        let texts = applicable.filter { $0.kind == .text }
+        fontSize = agreed(texts.map(\.fontSize))
+        fontFamily = agreed(texts.map(\.fontFamily))
+        textAlign = agreed(texts.map(\.textAlign))
         if selected.count == 1, let only = applicable.first {
             geometry = ShapePanelGeometry(
                 id: only.id, box: BoardGeometry.box(of: only), movable: !only.isLocked,
@@ -68,7 +74,6 @@ struct ShapePanel: View {
     @State private var draggedColour: BoardStyleChange?
     /// The change a number-field drag last sent, kept as the default for new shapes when the drag ends.
     @State private var scrubbedChange: BoardStyleChange?
-    @State private var strokeStyle: String?
 
     private var model: ShapePanelModel {
         ShapePanelModel(selected: store.selectedElements)
@@ -82,8 +87,13 @@ struct ShapePanel: View {
         .frame(width: Inspector.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .onChange(of: model.strokeStyle, initial: true) { _, value in strokeStyle = value }
     }
+
+    /// Colours show as the board draws them in this appearance.
+    private var colourDisplay: ColourDisplay { .board(dark: scheme == .dark) }
+
+    /// Text alone has a colour, not a stroke: no weight or style.
+    private var colourOnly: Bool { model.controls.stroke && !model.controls.thickness && !model.controls.style }
 
     private var sections: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -92,22 +102,18 @@ struct ShapePanel: View {
                 InspectorSection(title: "Size") { sizeFields(geometry) }
             }
             if model.controls.fontSize {
-                InspectorSection(title: "Text") {
-                    InspectorNumberField(label: "Size", title: "Size", value: model.fontSize, rules: Self.fontSizeRules,
-                                         scrub: { scrubStyle($0) { .fontSize($0) } }, commit: { apply(.fontSize($0)) })
-                }
+                InspectorSection(title: "Typography") { typographySection }
             }
             if model.controls.fill {
                 InspectorSection(title: "Fill") { noneButton } content: { fillSection }
             }
-            if model.controls.stroke || model.controls.thickness || model.controls.style {
+            if colourOnly {
+                InspectorSection(title: "Color") { colourField(title: "Color") }
+            } else if model.controls.stroke || model.controls.thickness || model.controls.style {
                 InspectorSection(title: "Stroke") { strokeSection }
             }
-            if model.controls.corners {
-                InspectorSection(title: "Corners") { cornersField }
-            }
-            if model.controls.opacity {
-                InspectorSection(title: "Appearance") { opacityField }
+            if model.controls.opacity || model.controls.corners {
+                InspectorSection(title: "Appearance") { appearanceSection }
             }
             footer
         }
@@ -164,42 +170,115 @@ struct ShapePanel: View {
 
     private var fillSection: some View {
         InspectorColourField(title: "Fill", value: fillHex, emptyLabel: fillIsNone ? "None" : "Mixed",
-                             isNone: fillIsNone, alpha: true) { event in colourEvent(event) { .fill($0) } }
+                             isNone: fillIsNone, alpha: true, display: colourDisplay) { event in colourEvent(event) { .fill($0) } }
+    }
+
+    /// The stroke colour, which is also a text element's colour.
+    private func colourField(title: String) -> some View {
+        InspectorColourField(title: title, value: strokeHex, alpha: true, display: colourDisplay) { event in
+            colourEvent(event) { .stroke($0) }
+        }
     }
 
     private var strokeSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            if model.controls.stroke {
-                InspectorColourField(title: "Stroke", value: strokeHex, alpha: true) { event in colourEvent(event) { .stroke($0) } }
+            if model.controls.stroke { colourField(title: "Stroke") }
+            if model.controls.thickness || model.controls.style {
+                HStack(spacing: OrionSpacing.xs) {
+                    if model.controls.thickness { weightField } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                    if model.controls.style { styleMenu } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
             }
-            if model.controls.thickness {
-                InspectorNumberField(label: "Thickness", title: "Thickness", value: model.strokeWidth, rules: Self.thicknessRules,
-                                     scrub: { scrubStyle($0) { .strokeWidth($0) } }, commit: { apply(.strokeWidth($0)) })
-            }
-            if model.controls.style { stylePicker }
         }
     }
 
-    private var stylePicker: some View {
-        Picker("Style", selection: styleBinding) {
-            Text("Solid").tag(Optional("solid"))
-            Text("Dashed").tag(Optional("dashed"))
-            Text("Dotted").tag(Optional("dotted"))
+    private var weightField: some View {
+        InspectorNumberField(label: "Weight", icon: .strokeWeight, title: "Stroke weight", value: model.strokeWidth,
+                             rules: Self.thicknessRules,
+                             scrub: { scrubStyle($0) { .strokeWidth($0) } }, commit: { apply(.strokeWidth($0)) })
+            .help("Weight")
+    }
+
+    private var styleMenu: some View {
+        InspectorMenuField(title: "Style", options: Self.strokeStyles, selection: model.strokeStyle,
+                           name: Self.strokeStyleName) { style in
+            guard style != model.strokeStyle else { return }
+            apply(.strokeStyle(style))
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .accessibilityLabel("Style")
     }
 
-    private var cornersField: some View {
-        InspectorNumberField(label: "Radius", title: "Corner radius", value: model.cornerRadius, rules: Self.cornerRules,
-                             scrub: { scrubStyle($0) { .cornerRadius($0) } }, commit: { apply(.cornerRadius($0)) })
+    private static let strokeStyles = ["solid", "dashed", "dotted"]
+
+    private static func strokeStyleName(_ style: String) -> String {
+        switch style {
+        case "dashed": "Dashed"
+        case "dotted": "Dotted"
+        default: "Solid"
+        }
     }
 
-    private var opacityField: some View {
-        InspectorNumberField(label: "Opacity", title: "Opacity", value: model.opacity, rules: Self.opacityRules,
-                             scrub: { scrubStyle($0) { .opacity($0) } }, commit: { apply(.opacity($0)) })
+    /// Font, then size and alignment side by side. Font and size refit the text box.
+    private var typographySection: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            InspectorMenuField(title: "Font", options: BoardFont.allCases.map(\.rawValue), selection: model.fontFamily,
+                               name: { BoardFont(rawValue: $0)?.name ?? "" }, otherName: otherFontName) { family in
+                guard family != model.fontFamily else { return }
+                apply(.fontFamily(family))
+            }
+            HStack(spacing: OrionSpacing.xs) {
+                InspectorNumberField(label: "Size", icon: .textT, title: "Font size", value: model.fontSize, rules: Self.fontSizeRules,
+                                     scrub: { scrubStyle($0) { .fontSize($0) } }, commit: { apply(.fontSize($0)) })
+                    .help("Size")
+                InspectorIconChoice(title: "Align", options: Self.alignments, selection: model.textAlign,
+                                    icon: Self.alignmentIcon, name: Self.alignmentName) { align in
+                    apply(.textAlign(align))
+                }
+            }
+        }
+    }
+
+    /// A family the website offers but the panel doesn't (such as Excalidraw's hand-drawn default) is
+    /// named by the look the Mac draws it in. Choosing a font from the menu replaces it.
+    private var otherFontName: String? {
+        model.fontFamily.map { BoardTextLayout.isMonospaced($0) ? BoardFont.mono.name : BoardFont.sans.name }
+    }
+
+    private static let alignments = ["left", "center", "right"]
+
+    private static func alignmentIcon(_ align: String) -> OrionIcon {
+        switch align {
+        case "center": .textAlignCenter
+        case "right": .textAlignRight
+        default: .textAlignLeft
+        }
+    }
+
+    private static func alignmentName(_ align: String) -> String {
+        switch align {
+        case "center": "Align centre"
+        case "right": "Align right"
+        default: "Align left"
+        }
+    }
+
+    /// Opacity and, for rectangles, corner radius, side by side under small captions.
+    private var appearanceSection: some View {
+        HStack(alignment: .top, spacing: OrionSpacing.xs) {
+            InspectorCaptioned(caption: "Opacity") {
+                InspectorNumberField(label: "Opacity", icon: .dropHalf, title: "Opacity", value: model.opacity, rules: Self.opacityRules,
+                                     enabled: model.controls.opacity,
+                                     scrub: { scrubStyle($0) { .opacity($0) } }, commit: { apply(.opacity($0)) })
+            }
+            if model.controls.corners {
+                InspectorCaptioned(caption: "Radius") {
+                    InspectorNumberField(label: "Radius", icon: .cornerRadius, title: "Corner radius", value: model.cornerRadius,
+                                         rules: Self.cornerRules,
+                                         scrub: { scrubStyle($0) { .cornerRadius($0) } }, commit: { apply(.cornerRadius($0)) })
+                }
+            } else {
+                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+            }
+        }
     }
 
     private static let fontSizeRules = InspectorNumberRules(range: 8...200)
@@ -218,14 +297,6 @@ struct ShapePanel: View {
         }
         .padding(.horizontal, OrionSpacing.xxs)
         .padding(.vertical, OrionSpacing.xxs)
-    }
-
-    private var styleBinding: Binding<String?> {
-        Binding(get: { strokeStyle }, set: { newValue in
-            strokeStyle = newValue
-            guard let newValue, newValue != model.strokeStyle else { return }
-            apply(.strokeStyle(newValue))
-        })
     }
 
     private func clearFill() { apply(.fill(nil)) }
@@ -303,6 +374,8 @@ struct ShapePanel: View {
             if radius > 0 { store.style.cornerRadius = BoardCorners.clamped(radius) }
         case .opacity(let opacity): store.style.opacity = min(100, max(0, opacity))
         case .fontSize(let size): store.style.fontSize = min(200, max(8, size))
+        case .fontFamily(let family): if BoardFont(rawValue: family) != nil { store.style.fontFamily = family }
+        case .textAlign(let align): if Self.alignments.contains(align) { store.style.textAlign = align }
         }
     }
 

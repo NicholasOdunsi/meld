@@ -133,4 +133,54 @@ struct InspectorColourTests {
         #expect(InspectorDockContent.choose(previewEditing: false, liveScreen: false, shapeControls: true) == .shape)
         #expect(InspectorDockContent.choose(previewEditing: false, liveScreen: false, shapeControls: false) == nil)
     }
+
+    // MARK: Board colours as drawn
+
+    @Test func boardColoursShowAsDrawnInDarkMode() throws {
+        let dark = ColourDisplay.board(dark: true)
+        // The default stroke, #1e1e1e, is drawn light grey on the dark board.
+        let shown = try #require(dark.shown(storedValue: "#1e1e1e"))
+        #expect(InspectorColour.digits(shown) == "D3D3D3")
+        // Choosing what is shown stores the original colour.
+        #expect(dark.storedHex(forShown: shown, withAlpha: true) == "#1e1e1e")
+        let typed = try #require(InspectorColour.parseTyped("D3D3D3"))
+        #expect(dark.storedHex(forShown: typed, withAlpha: false) == "#1e1e1e")
+        // Alpha is kept.
+        let faded = try #require(dark.shown(storedValue: "#1e1e1e80"))
+        #expect(dark.storedHex(forShown: faded, withAlpha: true) == "#1e1e1e80")
+    }
+
+    @Test func lightModeAndOtherFieldsShowWhatIsStored() throws {
+        for display in [ColourDisplay.board(dark: false), .asStored] {
+            let red = try #require(InspectorColour.parseStored("#ef4444"))
+            #expect(display.shown(red) == red)
+            #expect(display.storedHex(forShown: red, withAlpha: false) == "#ef4444")
+        }
+    }
+
+    /// Every preset, picked as it is shown, stores itself.
+    @Test func presetsRoundTripAsShown() throws {
+        let dark = ColourDisplay.board(dark: true)
+        for preset in BoardPalette.swatches {
+            let shown = try #require(dark.shown(storedValue: preset))
+            let typed = try #require(InspectorColour.parseTyped(InspectorColour.digits(shown)))
+            let stored = dark.storedHex(forShown: typed, withAlpha: false)
+            let again = try #require(dark.shown(storedValue: stored))
+            #expect(InspectorColour.digits(again) == InspectorColour.digits(shown), "\(preset) came back as \(stored)")
+        }
+    }
+
+    /// White can't be drawn on the dark board. Choosing it stores the nearest colour, and choosing what is
+    /// then shown stores the same colour again, so the field doesn't drift.
+    @Test func unreachableWhiteSettles() throws {
+        let dark = ColourDisplay.board(dark: true)
+        let white = PickerRGBA(red: 1, green: 1, blue: 1)
+        let stored = dark.storedHex(forShown: white, withAlpha: false)
+        let shown = try #require(dark.shown(storedValue: stored))
+        #expect(shown.red > 0.9 && shown.green > 0.9 && shown.blue > 0.9)
+        let typed = try #require(InspectorColour.parseTyped(InspectorColour.digits(shown)))
+        let storedAgain = dark.storedHex(forShown: typed, withAlpha: false)
+        let shownAgain = try #require(dark.shown(storedValue: storedAgain))
+        #expect(InspectorColour.digits(shownAgain) == InspectorColour.digits(shown))
+    }
 }

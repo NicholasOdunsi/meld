@@ -12,6 +12,8 @@ enum Inspector {
     @MainActor static var titleFont: Font { OrionFont.ui(size: 12, weight: .semibold) }
     @MainActor static var labelFont: Font { OrionFont.ui(size: 12) }
     @MainActor static var valueFont: Font { OrionFont.ui(size: 12) }
+    /// The small label above a half-width field, such as Opacity.
+    @MainActor static var captionFont: Font { OrionFont.ui(size: 11) }
 }
 
 /// One block of the inspector. The title sits on the left, `accessory` on the right.
@@ -76,6 +78,115 @@ struct InspectorRow<Control: View>: View {
             control()
         }
         .frame(minHeight: Inspector.fieldHeight)
+    }
+}
+
+/// A small caption above a field, as design tools label their half-width fields.
+struct InspectorCaptioned<Content: View>: View {
+    let caption: String
+    @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
+            Text(caption)
+                .font(Inspector.captionFont)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A dropdown in a field box: an optional leading icon, the current choice, and a chevron.
+/// A ticked menu item marks the current choice. Nil `selection` (a mixed selection) shows "Mixed".
+struct InspectorMenuField<Option: Hashable>: View {
+    let title: String
+    var icon: OrionIcon?
+    let options: [Option]
+    let selection: Option?
+    let name: (Option) -> String
+    /// What to show when `selection` is not one of `options`, such as a font only the website offers.
+    var otherName: String?
+    let choose: (Option) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Toggle(name(option), isOn: Binding(get: { selection == option }, set: { _ in choose(option) }))
+            }
+        } label: {
+            HStack(spacing: OrionSpacing.xxs) {
+                if let icon {
+                    OrionIconView(icon)
+                        .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                }
+                Text(shown)
+                    .font(Inspector.valueFont)
+                    .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                OrionIconView(.caretDown)
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                    .scaleEffect(0.75)
+            }
+            .inspectorFieldBox()
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(title)
+        .accessibilityValue(shown)
+    }
+
+    private var shown: String {
+        if let selection, options.contains(selection) { return name(selection) }
+        return selection == nil ? "Mixed" : (otherName ?? "Mixed")
+    }
+}
+
+/// A row of icon buttons in one field box, one of which is chosen, such as text alignment.
+struct InspectorIconChoice<Option: Hashable>: View {
+    let title: String
+    let options: [Option]
+    let selection: Option?
+    let icon: (Option) -> OrionIcon
+    let name: (Option) -> String
+    let choose: (Option) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let chosen = option == selection
+                Button { if !chosen { choose(option) } } label: {
+                    Label {
+                        Text(name(option))
+                    } icon: {
+                        OrionIconView(icon(option))
+                    }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle((chosen ? OrionColorRole.textPrimary : OrionColorRole.textSecondary).resolve(in: scheme))
+                    .frame(maxWidth: .infinity, minHeight: Inspector.fieldHeight - OrionSpacing.xxs)
+                    .background(chosen ? OrionColorRole.surface.resolve(in: scheme) : Color.clear,
+                                in: .rect(cornerRadius: OrionRadius.small - OrionSpacing.xxs / 2))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(name(option))
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .padding(OrionSpacing.xxs / 2)
+        .frame(maxWidth: .infinity, minHeight: Inspector.fieldHeight)
+        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 }
 
@@ -161,6 +272,7 @@ enum InspectorScrub: Equatable {
 
 /// A compact number field: a handle on the left, the number on the right. Dragging the handle left or right
 /// changes the number, Up and Down step it (Shift steps by 10), and typing commits once on Return or blur.
+/// With an icon for its handle, the number sits next to the icon, as in a design tool's half-width fields.
 struct InspectorNumberField: View {
     /// The handle's text, such as X or Thickness. An icon replaces it when given.
     let label: String
@@ -191,29 +303,22 @@ struct InspectorNumberField: View {
     var body: some View {
         HStack(spacing: OrionSpacing.xxs) {
             handle
-            HStack(spacing: 0) {
-                TextField(title, text: $draft, prompt: Text("Mixed"))
-                    .textFieldStyle(.plain)
-                    .font(Inspector.valueFont)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .onKeyPress(.upArrow, phases: [.down, .repeat]) { press in
-                        step(up: true, big: press.modifiers.contains(.shift))
-                        return .handled
-                    }
-                    .onKeyPress(.downArrow, phases: [.down, .repeat]) { press in
-                        step(up: false, big: press.modifiers.contains(.shift))
-                        return .handled
-                    }
-                    .accessibilityLabel(title)
-                if !rules.suffix.isEmpty, !draft.isEmpty {
-                    Text(rules.suffix)
+            if icon == nil {
+                HStack(spacing: 0) {
+                    textField.multilineTextAlignment(.trailing)
+                    suffix
+                }
+            } else {
+                HStack(spacing: 0) {
+                    // The field is as wide as its number, so the suffix follows it.
+                    Text(draft.isEmpty ? "Mixed" : draft)
                         .font(Inspector.valueFont)
-                        .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                        .accessibilityHidden(true)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .hidden()
+                        .overlay(alignment: .leading) { textField.multilineTextAlignment(.leading) }
+                    suffix
+                    Spacer(minLength: 0)
                 }
             }
         }
@@ -227,6 +332,35 @@ struct InspectorNumberField: View {
         }
         .onChange(of: focused) { _, isFocused in if !isFocused { submit() } }
         .onDisappear { endScrub() }
+    }
+
+    private var textField: some View {
+        TextField(title, text: $draft, prompt: Text("Mixed"))
+            .textFieldStyle(.plain)
+            .font(Inspector.valueFont)
+            .monospacedDigit()
+            .autocorrectionDisabled()
+            .focused($focused)
+            .onSubmit(submit)
+            .onKeyPress(.upArrow, phases: [.down, .repeat]) { press in
+                step(up: true, big: press.modifiers.contains(.shift))
+                return .handled
+            }
+            .onKeyPress(.downArrow, phases: [.down, .repeat]) { press in
+                step(up: false, big: press.modifiers.contains(.shift))
+                return .handled
+            }
+            .accessibilityLabel(title)
+    }
+
+    @ViewBuilder
+    private var suffix: some View {
+        if !rules.suffix.isEmpty, !draft.isEmpty {
+            Text(rules.suffix)
+                .font(Inspector.valueFont)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                .accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder

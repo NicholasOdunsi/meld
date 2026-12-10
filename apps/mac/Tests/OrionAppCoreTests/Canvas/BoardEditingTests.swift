@@ -85,6 +85,48 @@ struct BoardEditingTests {
         #expect(text.x + text.width / 2 == 220 && text.y + text.height / 2 == 140)
     }
 
+    @Test func fontFamilyChangeRefitsAndKeepsOnlyOfferedFonts() throws {
+        var elements = try board()
+        BoardEditing.apply(.fontFamily(BoardFont.mono.rawValue), to: ["text-1"], in: &elements, ids: ids,
+                           measureText: { CGSize(width: $0.fontFamily == 3 ? 200 : 100, height: 25) })
+        let text = try find("text-1", elements)
+        #expect(text.fontFamily == 3)
+        // Refit like a size change: a label stays centred (220, 140).
+        #expect(text.width == 200 && text.x + text.width / 2 == 220 && text.y + text.height / 2 == 140)
+        // Families the panel doesn't offer are ignored.
+        BoardEditing.apply(.fontFamily(1), to: ["text-1"], in: &elements, ids: ids)
+        #expect(try find("text-1", elements).fontFamily == 3)
+        // Shapes have no font.
+        let rectBefore = try find("rect-1", elements)
+        BoardEditing.apply(.fontFamily(2), to: ["rect-1"], in: &elements, ids: ids)
+        #expect(try find("rect-1", elements).version == rectBefore.version)
+    }
+
+    @Test func textAlignPlacesALabelAcrossItsShape() throws {
+        var elements = try board()
+        let rect = try find("rect-1", elements)
+        BoardEditing.apply(.textAlign("left"), to: ["text-1"], in: &elements, ids: ids)
+        var label = try find("text-1", elements)
+        #expect(label.textAlign == "left" && label.x == rect.x + 5)
+        BoardEditing.apply(.textAlign("right"), to: ["text-1"], in: &elements, ids: ids)
+        label = try find("text-1", elements)
+        #expect(label.x + label.width == rect.x + rect.width - 5)
+        BoardEditing.apply(.textAlign("center"), to: ["text-1"], in: &elements, ids: ids)
+        label = try find("text-1", elements)
+        #expect(label.x + label.width / 2 == rect.x + rect.width / 2)
+        BoardEditing.apply(.textAlign("justify"), to: ["text-1"], in: &elements, ids: ids)
+        #expect(try find("text-1", elements).textAlign == "center")
+    }
+
+    @Test func newTextTakesTheRememberedFontAndAlignment() {
+        var style = BoardStyle()
+        #expect(BoardFactory.text("a", at: .zero, size: CGSize(width: 10, height: 10), style: style, ids: ids).fontFamily == 5)
+        style.fontFamily = BoardFont.mono.rawValue
+        style.textAlign = "right"
+        let text = BoardFactory.text("a", at: .zero, size: CGSize(width: 10, height: 10), style: style, ids: ids)
+        #expect(text.fontFamily == 3 && text.textAlign == "right")
+    }
+
     @Test func deleteTakesLabelsAndClearsReferences() throws {
         var elements = try board()
         BoardEditing.delete(["rect-1", "star-section-0b9a6c1e-2f43-4c1d-9a51-0f1e2d3c4b5a"], in: &elements, ids: ids)

@@ -15,6 +15,9 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     case githubLogo, lock, arrowUp, speakerHigh, speakerSlash, question, check, warning
     case cursor, hand, frameCorners, square, circle, triangle, diamond, lineSegment, arrowUpRight, textT, image, code, eraser, shapes
     case minus, magnifyingGlassPlus, magnifyingGlassMinus, copy, arrowLineUp, arrowLineDown
+    case dropHalf, textAlignLeft, textAlignCenter, textAlignRight
+    /// Orion's own glyphs, drawn in Phosphor's style (see `ORION_GLYPHS` in the generator).
+    case cornerRadius, strokeWeight
 
     /// Phosphor weights Orion uses: regular for resting, fill for selected, bold for emphasis.
     public enum Weight: Sendable { case regular, fill, bold }

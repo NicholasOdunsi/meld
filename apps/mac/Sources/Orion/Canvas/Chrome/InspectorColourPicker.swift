@@ -1,4 +1,5 @@
 import AppKit
+import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
@@ -138,6 +139,49 @@ enum InspectorColour {
     }
 }
 
+/// How a colour field shows the colour it stores. Board colours are drawn through the board's dark-mode
+/// filter (`BoardColor.adapted`), so a board field shows the colour as drawn and stores the colour that the
+/// board will draw as what was chosen. Everything else shows what it stores.
+enum ColourDisplay: Equatable {
+    case asStored
+    case board(dark: Bool)
+
+    /// The stored colour as it appears.
+    func shown(_ stored: PickerRGBA) -> PickerRGBA {
+        guard case .board(let dark) = self, dark else { return stored }
+        let drawn = BoardColor.adapted(BoardRGBA(r: stored.red, g: stored.green, b: stored.blue, a: stored.alpha), dark: true)
+        return PickerRGBA(red: drawn.r, green: drawn.g, blue: drawn.b, alpha: drawn.a)
+    }
+
+    /// A stored value (`#rrggbb` or `#rrggbbaa`) as it appears. Nil when it isn't a colour.
+    func shown(storedValue: String?) -> PickerRGBA? {
+        InspectorColour.parseStored(storedValue).map(shown)
+    }
+
+    /// The hex to store so the colour appears as `shown`: the inverse of `shown(_:)`, rounded to the
+    /// stored hex that appears closest. Colours the board can't draw store the nearest one it can.
+    func storedHex(forShown shown: PickerRGBA, withAlpha: Bool) -> String {
+        guard case .board(let dark) = self, dark else { return InspectorColour.hex(shown, withAlpha: withAlpha) }
+        let target = BoardRGBA(r: shown.red, g: shown.green, b: shown.blue, a: shown.alpha)
+        let exact = BoardColor.unadapted(target, dark: true)
+        let lows = [exact.r, exact.g, exact.b].map { ($0 * 255).rounded(.down) }
+        var best = exact
+        var bestDistance = Double.infinity
+        // Of the eight nearest hex values, keep the one drawn closest to what was chosen.
+        for corner in 0..<8 {
+            let parts = lows.enumerated().map { index, low in min(255, low + Double((corner >> index) & 1)) / 255 }
+            let candidate = BoardRGBA(r: parts[0], g: parts[1], b: parts[2], a: shown.alpha)
+            let drawn = BoardColor.adapted(candidate, dark: true)
+            let distance = pow(drawn.r - target.r, 2) + pow(drawn.g - target.g, 2) + pow(drawn.b - target.b, 2)
+            if distance < bestDistance {
+                best = candidate
+                bestDistance = distance
+            }
+        }
+        return InspectorColour.hex(PickerRGBA(red: best.r, green: best.g, blue: best.b, alpha: shown.alpha), withAlpha: withAlpha)
+    }
+}
+
 /// What the picker tells its owner. A drag is `began`, many `changed`, then `ended`, so the owner can make it one undo step.
 enum ColourPickerEvent: Equatable {
     case began
@@ -171,6 +215,8 @@ struct InspectorColourField: View {
     var alpha = false
     var enabled = true
     var presets: [String] = BoardPalette.swatches
+    /// Board colours show as the board draws them.
+    var display: ColourDisplay = .asStored
     let onEvent: (ColourPickerEvent) -> Void
 
     private var parsed: PickerRGBA? { InspectorColour.parseStored(value) }
@@ -178,13 +224,15 @@ struct InspectorColourField: View {
     var body: some View {
         HStack(spacing: OrionSpacing.xs) {
             ColourSwatchButton(title: title, value: value, isNone: isNone, alpha: alpha, enabled: enabled,
-                               presets: presets, onEvent: onEvent)
-            ColourHexInput(title: "\(title) hex", colour: parsed, placeholder: emptyLabel, enabled: enabled) { typed in
-                commit(PickerRGBA(red: typed.red, green: typed.green, blue: typed.blue, alpha: parsed?.alpha ?? 1))
+                               presets: presets, display: display, onEvent: onEvent)
+            ColourHexInput(title: "\(title) hex", colour: parsed.map(display.shown), placeholder: emptyLabel, enabled: enabled) { typed in
+                let shownAlpha = PickerRGBA(red: typed.red, green: typed.green, blue: typed.blue, alpha: parsed?.alpha ?? 1)
+                commit(display.storedHex(forShown: shownAlpha, withAlpha: alpha))
             }
             if alpha, let parsed {
                 ColourPercentInput(title: "\(title) opacity", alpha: parsed.alpha, enabled: enabled) { next in
-                    commit(PickerRGBA(red: parsed.red, green: parsed.green, blue: parsed.blue, alpha: next))
+                    // Opacity doesn't change the hue, so the stored colour keeps its own digits.
+                    commit(InspectorColour.hex(PickerRGBA(red: parsed.red, green: parsed.green, blue: parsed.blue, alpha: next), withAlpha: alpha))
                 }
             }
         }
@@ -193,8 +241,7 @@ struct InspectorColourField: View {
         .opacity(enabled ? 1 : 0.5)
     }
 
-    private func commit(_ colour: PickerRGBA) {
-        let next = InspectorColour.hex(colour, withAlpha: alpha)
+    private func commit(_ next: String) {
         guard next != value?.lowercased() else { return }
         onEvent(.committed(next))
     }
@@ -208,21 +255,22 @@ struct ColourSwatchButton: View {
     var alpha = false
     var enabled = true
     var presets: [String] = BoardPalette.swatches
+    var display: ColourDisplay = .asStored
     let onEvent: (ColourPickerEvent) -> Void
     @State private var open = false
 
     var body: some View {
         Button { open = true } label: {
-            ColourSwatch(colour: InspectorColour.parseStored(value), isNone: isNone)
+            ColourSwatch(colour: display.shown(storedValue: value), isNone: isNone)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(title)
-        .accessibilityValue(value.map { InspectorColour.parseStored($0).map(InspectorColour.digits) ?? $0 } ?? "")
+        .accessibilityValue(value.map { display.shown(storedValue: $0).map(InspectorColour.digits) ?? $0 } ?? "")
         .help(title)
         .popover(isPresented: $open, arrowEdge: .leading) {
-            ColourPickerPanel(title: title, value: value, alpha: alpha, presets: presets, onEvent: onEvent)
+            ColourPickerPanel(title: title, value: value, alpha: alpha, presets: presets, display: display, onEvent: onEvent)
         }
         .onChange(of: open) { _, isOpen in if !isOpen { onEvent(.closed) } }
     }
@@ -382,11 +430,14 @@ struct ColourPercentInput: View {
 }
 
 /// The popover: saturation and brightness square, hue, alpha, hex, and the presets.
+/// Everything on it is the colour as it appears (`display`); what it sends is the colour to store.
 struct ColourPickerPanel: View {
     let title: String
+    /// The stored colour.
     let value: String?
     var alpha = false
     var presets: [String] = BoardPalette.swatches
+    var display: ColourDisplay = .asStored
     let onEvent: (ColourPickerEvent) -> Void
     @State private var hsb = PickerHSB(hue: 0, saturation: 0, brightness: 1)
     @State private var opacity = 1.0
@@ -394,8 +445,10 @@ struct ColourPickerPanel: View {
     @State private var lastSent: String?
     @Environment(\.colorScheme) private var scheme
 
+    /// The colour as it appears.
     private var current: PickerRGBA { InspectorColour.rgb(from: hsb, alpha: alpha ? opacity : 1) }
-    private var currentHex: String { InspectorColour.hex(current, withAlpha: alpha) }
+    /// What to store so the board draws `current`.
+    private var currentHex: String { display.storedHex(forShown: current, withAlpha: alpha) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.sm) {
@@ -493,16 +546,16 @@ struct ColourPickerPanel: View {
         HStack(spacing: OrionSpacing.xxs) {
             ForEach(presets, id: \.self) { preset in
                 Button { choosePreset(preset) } label: {
-                    ColourSwatch(colour: InspectorColour.parseStored(preset))
+                    ColourSwatch(colour: display.shown(storedValue: preset))
                         .overlay {
-                            if preset == InspectorColour.hex(current) {
+                            if preset == display.storedHex(forShown: current, withAlpha: false) {
                                 RoundedRectangle(cornerRadius: OrionRadius.small / 2)
                                     .strokeBorder(OrionColorRole.textPrimary.resolve(in: scheme), lineWidth: OrionSize.focusBorder)
                             }
                         }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(preset)
+                .accessibilityLabel(display.shown(storedValue: preset).map(InspectorColour.digits) ?? preset)
             }
         }
     }
@@ -538,15 +591,19 @@ struct ColourPickerPanel: View {
         send(.committed(currentHex))
     }
 
+    /// `colour` is as it should appear.
     private func choose(_ colour: PickerRGBA) {
         hsb = InspectorColour.hsb(from: colour)
         opacity = colour.alpha
-        send(.committed(InspectorColour.hex(colour, withAlpha: alpha)))
+        send(.committed(display.storedHex(forShown: colour, withAlpha: alpha)))
     }
 
+    /// A preset is a stored colour, so it is stored as it is and shown as it appears.
     private func choosePreset(_ preset: String) {
-        guard let colour = InspectorColour.parseStored(preset) else { return }
-        choose(colour)
+        guard let stored = InspectorColour.parseStored(preset) else { return }
+        hsb = InspectorColour.hsb(from: display.shown(stored))
+        opacity = stored.alpha
+        send(.committed(InspectorColour.hex(stored, withAlpha: alpha)))
     }
 
     /// Skips repeats so a still pointer sends nothing.
@@ -566,7 +623,8 @@ struct ColourPickerPanel: View {
         guard !dragging else { return }
         let normalized = stored?.lowercased()
         lastSent = normalized
-        guard let colour = InspectorColour.parseStored(stored), normalized != currentHex else { return }
+        guard let storedColour = InspectorColour.parseStored(stored), normalized != currentHex else { return }
+        let colour = display.shown(storedColour)
         let next = InspectorColour.hsb(from: colour)
         // Black and greys carry no hue. Keep the one on screen.
         hsb = next.saturation == 0 || next.brightness == 0 ? PickerHSB(hue: hsb.hue, saturation: next.saturation, brightness: next.brightness) : next

@@ -9,7 +9,28 @@ public struct BoardStyle: Equatable, Sendable {
     /// The radius new rectangles get when `rounded`.
     public var cornerRadius = BoardCorners.defaultRadius
     public var fontSize = 20.0
+    /// Excalidraw's font family number. See `BoardFont`.
+    public var fontFamily = 5
+    /// "left", "center" or "right".
+    public var textAlign = "left"
     public init() {}
+}
+
+/// The font families the text panel offers: ones the board stores, the website draws (Excalidraw 0.18),
+/// and the Mac draws as the matching look (`BoardTextLayout`: system sans, or monospaced for 3 and 8).
+/// Excalidraw's hand-drawn families (Virgil, Excalifont) are left out because the Mac can't draw them.
+public enum BoardFont: Int, CaseIterable, Sendable {
+    /// Excalidraw's Helvetica.
+    case sans = 2
+    /// Excalidraw's Cascadia.
+    case mono = 3
+
+    public var name: String {
+        switch self {
+        case .sans: "Sans"
+        case .mono: "Mono"
+        }
+    }
 }
 
 public enum BoardStyleChange: Equatable, Sendable {
@@ -27,6 +48,10 @@ public enum BoardStyleChange: Equatable, Sendable {
     case opacity(Double)
     /// Clamped to 8...200. Text only.
     case fontSize(Double)
+    /// One of `BoardFont`. Text only.
+    case fontFamily(Int)
+    /// "left", "center" or "right". Text only.
+    case textAlign(String)
 }
 
 /// Which shape-panel controls do something for an element (port of the web's applicableControls).
