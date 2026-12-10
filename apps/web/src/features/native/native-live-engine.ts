@@ -31,7 +31,7 @@ export type LiveEngineHandlers = {
   //  → { status: "ok", fields: Record<Field, FieldState> | null, label: string }
   tweak(input: { session: string; src: string; tweak: { field: Field; value: string; index?: number } }): Promise<string>;
   //  → { status: "ok", document: string, canUndo: boolean, canRedo: boolean } | { status: "blocked", reason: "not-found" | "not-literal" }
-  history(input: { session: string; direction: "undo" | "redo" }): Promise<string>;
+  history(input: { session: string; direction: "undo" | "redo"; src?: string }): Promise<string>;
   //  → { status: "ok", document: string, canUndo: boolean, canRedo: boolean } | { status: "error", message: string }
   setCode(input: { session: string; files: Record<string, string> }): Promise<string>;
   //  → { status: "ok", document: string } | { status: "compile-error", errors: string[] }
