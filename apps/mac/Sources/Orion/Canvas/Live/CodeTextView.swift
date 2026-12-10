@@ -89,7 +89,8 @@ struct CodeTextView: NSViewRepresentable {
     private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let keywordFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
 
-    private static func makeTextView() -> NSTextView {
+    /// Shared by the Paste code sheet and the Code panel. Nothing here may rewrite what is typed or pasted.
+    static func makeTextView() -> NSTextView {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
         storage.addLayoutManager(layout)

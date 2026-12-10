@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildPastedSource, NO_EXPORT_MESSAGE, normalizeReact, stylesheetNotice, TOO_LARGE_MESSAGE } from "./paste-source";
+import { buildPastedSource, CANT_BUILD_MESSAGE, describeSourceFailure, NO_EXPORT_MESSAGE, normalizeReact, stylesheetNotice, tooLargeMessage } from "./paste-source";
+import { htmlPrototype, reactExample } from "./paste-fixtures";
 
 describe("normalizeReact", () => {
   it("keeps code that already exports a component", () => {
@@ -42,7 +43,29 @@ describe("buildPastedSource", () => {
   });
   it("explains a missing export and an oversized paste", () => {
     expect(buildPastedSource("const Card = () => <main/>;", "react")).toEqual({ ok: false, message: NO_EXPORT_MESSAGE });
-    expect(buildPastedSource(`<p>${"x".repeat(262_144)}</p>`, "html")).toEqual({ ok: false, message: TOO_LARGE_MESSAGE });
+    const result = buildPastedSource(`<p>${"x".repeat(262_144)}</p>`, "html");
+    expect(result).toEqual({ ok: false, message: tooLargeMessage(262_144 + 3 + 4 + 17 + 4) });
+    expect(result.ok === false && result.message).toMatch(/too large \(257 KB\).*at most 256 KB/);
+  });
+  it("only says too large when size is what failed", () => {
+    const small = { kind: "html", files: { "index.html": "<p>hi</p>" }, entry: "index.html" } as const;
+    expect(describeSourceFailure({ ...small, entry: "other.html" })).toBe(CANT_BUILD_MESSAGE);
+    expect(describeSourceFailure({ ...small, files: { "../index.html": "<p>hi</p>" } })).toBe(CANT_BUILD_MESSAGE);
+    expect(describeSourceFailure({ ...small, files: { "index.html": "x".repeat(300_000) } })).toMatch(/^This code is too large \(/);
+    expect(CANT_BUILD_MESSAGE).not.toMatch(/large|KB/);
+  });
+  it.each([15_000, 30_000])("accepts a realistic ~%i byte HTML prototype with an inline script", (size) => {
+    const html = htmlPrototype(size);
+    expect(html.length).toBeGreaterThan(size);
+    expect(html.length).toBeLessThan(size * 1.25);
+    expect(html.trimEnd().endsWith("</script></body></html>")).toBe(true);
+    expect(buildPastedSource(html, "html")).toEqual({
+      ok: true, source: { kind: "html", files: { "index.html": html.trim() }, entry: "index.html" },
+    });
+  });
+  it("accepts a realistic ~25 KB React example", () => {
+    const code = reactExample(25_000);
+    expect(buildPastedSource(code, "react")).toMatchObject({ ok: true, source: { kind: "react", entry: "App.tsx", files: { "App.tsx": code.trim() } } });
   });
 });
 
