@@ -110,13 +110,21 @@ extension BoardInteraction {
         return Set(store.elements.filter { $0.groupIDs.contains(outer) }.map(\.id))
     }
 
-    /// A resize handle under the pointer: one unrotated selected element only.
-    private func handleUnder(_ point: CGPoint) -> (String, BoardHandle, CGRect)? {
+    static let handleRadius: CGFloat = 6
+
+    /// The one unrotated, unlocked selected element a resize handle can belong to,
+    /// with its box in scene points and the handle box in view points.
+    func selectedHandleBox() -> (id: String, box: CGRect, viewBox: CGRect)? {
         guard store.selection.count == 1, let id = store.selection.first,
               let element = store.document.element(id: id), element.angle == 0, !element.isLocked else { return nil }
         let box = BoardGeometry.box(of: element)
-        let viewBox = store.camera.toView(box).insetBy(dx: -4, dy: -4)
-        guard let handle = BoardHandles.hit(point, rect: viewBox, radius: 6) else { return nil }
+        return (id, box, store.camera.toView(box).insetBy(dx: -4, dy: -4))
+    }
+
+    /// A resize handle under the pointer: one unrotated selected element only.
+    func handleUnder(_ point: CGPoint) -> (String, BoardHandle, CGRect)? {
+        guard let (id, box, viewBox) = selectedHandleBox(),
+              let handle = BoardHandles.hit(point, rect: viewBox, radius: Double(Self.handleRadius)) else { return nil }
         return (id, handle, box)
     }
 }

@@ -24,24 +24,46 @@ final class BoardInteraction {
 
     init(store: BoardStore) { self.store = store }
 
-    var cursor: NSCursor {
-        if case .panning = drag { return .closedHand }
-        if case .resizing(_, let handle, _) = drag { return Self.resizeCursor(handle) }
-        if spaceHeld || store.tool == .hand { return .openHand }
-        return store.tool == .select ? .arrow : .crosshair
+    /// What the drag in progress means for the pointer.
+    var cursorDrag: BoardCursorDrag {
+        switch drag {
+        case .none: .none
+        case .panning: .panning
+        case .moving: .moving
+        case .resizing(_, let handle, _): .resizing(handle)
+        case .marquee, .creating, .drawing, .erasing: .other
+        }
     }
 
-    /// Resize cursors for the handles of the single selected shape, in view points.
-    /// Empty while panning or using another tool, so the board cursor stays as it is.
-    func handleCursorRects() -> [(CGRect, BoardHandle)] {
-        guard store.tool == .select, !spaceHeld, store.selection.count == 1,
-              let id = store.selection.first,
-              let element = store.document.element(id: id), element.angle == 0, !element.isLocked
-        else { return [] }
-        let box = store.camera.toView(BoardGeometry.box(of: element)).insetBy(dx: -4, dy: -4)
+    /// The cursor for the current state. `point` is the pointer in view points, or nil when it
+    /// is not over the board (so no handle can be under it).
+    func cursorKind(at point: CGPoint?) -> BoardCursorKind {
+        let handle = point.flatMap { handleUnder($0)?.1 }
+        return BoardCursorPlan.kind(tool: store.tool, spaceHeld: spaceHeld, drag: cursorDrag, handle: handle)
+    }
+
+    func cursor(at point: CGPoint?) -> NSCursor { Self.nsCursor(cursorKind(at: point)) }
+
+    static func nsCursor(_ kind: BoardCursorKind) -> NSCursor {
+        switch kind {
+        case .arrow: .arrow
+        case .crosshair: .crosshair
+        case .iBeam: .iBeam
+        case .openHand: .openHand
+        case .closedHand: .closedHand
+        case .resize(let handle): resizeCursor(handle)
+        }
+    }
+
+    /// The squares around the selected shape's resize handles, in view points. A live screen
+    /// lets clicks and the pointer through here, so the handles still win over the page.
+    /// Empty unless the Select tool is active.
+    func handleZones() -> [CGRect] {
+        guard store.tool == .select, !spaceHeld, let (_, _, viewBox) = selectedHandleBox() else { return [] }
         return BoardHandle.allCases.map { handle in
-            let point = BoardHandles.position(handle, of: box)
-            return (CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12), handle)
+            let point = BoardHandles.position(handle, of: viewBox)
+            return CGRect(x: point.x - Self.handleRadius, y: point.y - Self.handleRadius,
+                          width: Self.handleRadius * 2, height: Self.handleRadius * 2)
         }
     }
 

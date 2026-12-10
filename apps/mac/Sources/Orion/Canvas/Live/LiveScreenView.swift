@@ -16,6 +16,8 @@ struct LiveScreenView: NSViewRepresentable {
     var usingIt: Bool
     var focus: NSColor
     var session: LiveScreenSession
+    /// Board resize handles over the page. Pointer and clicks pass through them to the board.
+    var passThrough: [CGRect] = []
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -78,6 +80,7 @@ struct LiveScreenView: NSViewRepresentable {
         }
         view.stopped?.frame = box
         view.hotRects = hot
+        view.passThrough = passThrough
         CanvasCirclePages.update(
             view.webView, elementID: session.elementID, taskID: nil, closesStarPreview: false,
             frame: box, cssZoom: Double(zoom), snapshotScale: 1,
@@ -173,6 +176,7 @@ final class LiveScreenContainer: NSView {
     let webView: WKWebView
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
+    var passThrough: [CGRect] = []
     var pill: NSHostingView<LivePill>?
     var stopped: NSHostingView<LiveStoppedOverlay>?
     var error: NSHostingView<LiveErrorPill>?
@@ -195,6 +199,7 @@ final class LiveScreenContainer: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
+        guard !passThrough.contains(where: { $0.contains(local) }) else { return nil }
         guard hotRects.contains(where: { $0.contains(local) }) else { return nil }
         return super.hitTest(point)
     }

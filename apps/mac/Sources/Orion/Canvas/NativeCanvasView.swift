@@ -51,7 +51,8 @@ struct NativeCanvasView: View {
                 LiveScreenView(
                     document: session.document, loadID: session.loadID, zoom: CGFloat(store.camera.zoom),
                     commands: session.hostCommands, box: box, state: session.state, usingIt: session.usingIt,
-                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session)
+                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session,
+                    passThrough: interaction.handleZones())
             }
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(
