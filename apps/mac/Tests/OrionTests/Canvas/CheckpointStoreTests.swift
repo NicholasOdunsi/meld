@@ -41,6 +41,26 @@ struct CheckpointStoreTests {
         #expect(ref.output.trimmingCharacters(in: .whitespacesAndNewlines) == checkpoints.first?.id)
     }
 
+    @Test func restoreRemovesAFileThatWasRenamedAfterTheCheckpoint() async throws {
+        let root = try await makeRepo(commitHello: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = SystemGit()
+        // `git diff` reports a moved file as a rename, not an added path, unless told otherwise.
+        let renames = await git.run(["config", "diff.renames", "true"], in: root, environment: [:])
+        try #require(renames.status == 0)
+        let store = CheckpointStore(git: git)
+        let saved = try #require(await store.save("Saved", starID: "star", worktree: root))
+
+        try FileManager.default.moveItem(at: root.appending(path: "hello.txt"), to: root.appending(path: "greeting.txt"))
+        #expect(await store.restore(saved, starID: "star", worktree: root))
+
+        let hello = try String(contentsOf: root.appending(path: "hello.txt"), encoding: .utf8)
+        #expect(hello == "hello\n")
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "greeting.txt").path))
+        let status = await git.run(["status", "--porcelain"], in: root, environment: [:])
+        #expect(status.output.trimmingCharacters(in: .whitespacesAndNewlines) == "")
+    }
+
     @Test func anUnchangedSaveReturnsTheParentCheckpoint() async throws {
         let root = try await makeRepo(commitHello: true)
         defer { try? FileManager.default.removeItem(at: root) }

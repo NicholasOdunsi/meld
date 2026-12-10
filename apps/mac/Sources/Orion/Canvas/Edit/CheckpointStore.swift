@@ -145,8 +145,9 @@ final class CheckpointStore {
               )
         else { return false }
 
+        // Without --no-renames a moved file shows as "R", not "A", and would survive going back.
         let diff = await git.run(
-            ["diff", "--name-status", checkpoint.id, saved.id],
+            ["diff", "--name-status", "--no-renames", checkpoint.id, saved.id],
             in: worktree,
             environment: [:]
         )
