@@ -41,9 +41,14 @@ public enum BoardEditing {
         }
     }
 
-    /// Puts one element into `rect` (scene units, unrotated). Lines and pen strokes scale their points;
-    /// text scales its font with the height.
-    public static func resize(_ id: String, to rect: CGRect, in elements: inout [BoardElement], ids makers: BoardIDs) {
+    /// Puts one element into `rect` (scene units, unrotated). Lines and pen strokes scale their points.
+    ///
+    /// Text scales its font with the drag (the larger of the width and height ratios), then the box
+    /// snaps to `measureText` of the text at the new size: the frame hugs the letters, not the drag
+    /// rectangle. An edge that did not move in the drag (right, bottom) stays put. This module can't
+    /// import AppKit, so the app passes the measurer in. Without one, text takes the drag rectangle.
+    public static func resize(_ id: String, to rect: CGRect, in elements: inout [BoardElement], ids makers: BoardIDs,
+                              measureText: ((BoardElement) -> CGSize)? = nil) {
         guard let index = elements.firstIndex(where: { $0.id == id }) else { return }
         var element = elements[index]
         let target = rect.standardized
@@ -62,8 +67,28 @@ public enum BoardEditing {
             element.points = mapped.map { BoardPoint(x: $0.x - first.x, y: $0.y - first.y) }
             normalizeLinear(&element)
         case .text:
-            if old.height > 0 { element.fontSize = min(200, max(8, element.fontSize * Double(target.height / old.height))) }
-            fallthrough
+            guard let measureText else {
+                if old.height > 0 { element.fontSize = min(200, max(8, element.fontSize * Double(target.height / old.height))) }
+                element.x = Double(target.minX)
+                element.y = Double(target.minY)
+                element.width = Double(target.width)
+                element.height = Double(target.height)
+                break
+            }
+            // Scale from what the text measures now, so a box left loose by an older edit doesn't skew the size.
+            let current = measureText(element)
+            var scale = 0.0
+            if current.width > 0 { scale = Double(target.width / current.width) }
+            if current.height > 0 { scale = max(scale, Double(target.height / current.height)) }
+            if scale > 0 { element.fontSize = min(200, max(8, element.fontSize * scale)) }
+            let size = measureText(element)
+            let epsilon: CGFloat = 0.001
+            let keepRight = abs(target.maxX - old.maxX) < epsilon && abs(target.minX - old.minX) >= epsilon
+            let keepBottom = abs(target.maxY - old.maxY) < epsilon && abs(target.minY - old.minY) >= epsilon
+            element.x = Double(keepRight ? old.maxX - size.width : target.minX)
+            element.y = Double(keepBottom ? old.maxY - size.height : target.minY)
+            element.width = Double(size.width)
+            element.height = Double(size.height)
         default:
             element.x = Double(target.minX)
             element.y = Double(target.minY)
@@ -139,7 +164,10 @@ public enum BoardEditing {
         elements.insert(contentsOf: moving, at: 0)
     }
 
-    public static func apply(_ change: BoardStyleChange, to ids: Set<String>, in elements: inout [BoardElement], ids makers: BoardIDs) {
+    /// Applies a style change. A new font size also refits text to `measureText` (the app measures; this
+    /// module can't import AppKit), keeping its top-left corner, or its centre when it labels a shape.
+    public static func apply(_ change: BoardStyleChange, to ids: Set<String>, in elements: inout [BoardElement], ids makers: BoardIDs,
+                             measureText: ((BoardElement) -> CGSize)? = nil) {
         for index in elements.indices where ids.contains(elements[index].id) {
             var element = elements[index]
             let controls = BoardControls.applicable(to: element)
@@ -166,6 +194,16 @@ public enum BoardEditing {
             case .fontSize(let size):
                 guard controls.fontSize else { continue }
                 element.fontSize = min(200, max(8, size))
+                if element.kind == .text, let measureText {
+                    let old = BoardGeometry.box(of: element)
+                    let fitted = measureText(element)
+                    element.width = Double(fitted.width)
+                    element.height = Double(fitted.height)
+                    if element.containerID != nil {
+                        element.x = Double(old.midX - fitted.width / 2)
+                        element.y = Double(old.midY - fitted.height / 2)
+                    }
+                }
             }
             element.touch(nowMilliseconds: makers.nowMilliseconds(), nonce: makers.makeNonce())
             elements[index] = element

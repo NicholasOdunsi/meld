@@ -97,6 +97,23 @@ extension BoardInteraction {
         store.select([element.id])
         store.editingTextID = element.id
         store.tool = .select
+        // A drag from here sets where the text lands. Its box stays the size of the text, never the dragged rectangle.
+        drag = .creating(id: element.id, start: scene, tool: .text)
+    }
+
+    /// Puts a text box with the dragged rectangle's top-left corner, sized to the text itself.
+    func placeText(_ id: String, from start: CGPoint, to scene: CGPoint) {
+        let origin = CGPoint(x: min(start.x, scene.x), y: min(start.y, scene.y))
+        store.applyLive { elements in
+            guard let index = elements.firstIndex(where: { $0.id == id }) else { return }
+            var element = elements[index]
+            let size = BoardTextLayout.size(of: element)
+            element.x = Double(origin.x)
+            element.y = Double(origin.y)
+            element.width = size.width
+            element.height = size.height
+            elements[index] = element
+        }
     }
 
     /// Grows the box with the letters while they are still being typed. One undo step, recorded on commit.

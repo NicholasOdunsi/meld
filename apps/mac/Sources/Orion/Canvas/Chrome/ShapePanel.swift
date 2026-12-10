@@ -258,7 +258,7 @@ struct ShapePanel: View {
     private func apply(_ change: BoardStyleChange) {
         let selection = store.selection
         let ids = store.ids
-        store.edit { BoardEditing.apply(change, to: selection, in: &$0, ids: ids) }
+        store.edit { BoardEditing.apply(change, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
         switch change {
         case .fill(let colour): store.style.backgroundColor = colour ?? "transparent"
         case .stroke(let colour): store.style.strokeColor = colour

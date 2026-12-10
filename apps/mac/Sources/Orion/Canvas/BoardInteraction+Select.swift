@@ -54,7 +54,9 @@ extension BoardInteraction {
         case .resizing(let id, let handle, let original):
             let rect = BoardHandles.resized(original, handle: handle, to: scene, keepAspect: modifiers.contains(.shift))
             let ids = store.ids
-            store.applyLive { BoardEditing.resize(id, to: rect, in: &$0, ids: ids) }
+            store.applyLive { BoardEditing.resize(id, to: rect, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+        case .creating(let id, let start, .text):
+            placeText(id, from: start, to: scene)
         case .marquee(let start, let additive):
             let rect = CGRect(x: min(start.x, scene.x), y: min(start.y, scene.y), width: abs(scene.x - start.x), height: abs(scene.y - start.y))
             store.marquee = rect

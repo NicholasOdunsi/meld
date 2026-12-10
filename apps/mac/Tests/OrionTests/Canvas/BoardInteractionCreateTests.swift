@@ -99,4 +99,53 @@ struct BoardInteractionCreateTests {
         interaction.commitText("   ")
         #expect(store.elements.count == 1)
     }
+
+    @Test func textDraggedIntoABigRectangleHugsTheLetters() async throws {
+        let (store, interaction, source) = await ready()
+        defer { withExtendedLifetime(source) {} }
+        store.tool = .text
+        drag(interaction, from: CGPoint(x: 40, y: 40), to: CGPoint(x: 440, y: 340))
+        let id = try #require(store.editingTextID)
+        interaction.commitText("Nicholas")
+        let text = try #require(store.document.element(id: id))
+        let measured = BoardTextLayout.size(of: "Nicholas", fontSize: text.fontSize, family: text.fontFamily, lineHeight: text.lineHeight)
+        #expect(text.width == measured.width && text.height == measured.height)
+        #expect(text.width < 400 && text.height < 300)
+        #expect(text.x == 40 && text.y == 40)
+    }
+
+    @Test func resizingTextSnapsTheBoxToTheLetters() async throws {
+        let (store, interaction, source) = await ready()
+        defer { withExtendedLifetime(source) {} }
+        store.tool = .text
+        interaction.mouseDown(at: CGPoint(x: 40, y: 40), modifiers: [], clickCount: 1)
+        interaction.mouseUp(at: CGPoint(x: 40, y: 40), modifiers: [])
+        let id = try #require(store.editingTextID)
+        interaction.commitText("Nicholas")
+        let before = try #require(store.document.element(id: id))
+        let ids = store.ids
+        store.edit {
+            BoardEditing.resize(id, to: CGRect(x: 40, y: 40, width: 600, height: 400), in: &$0, ids: ids, measureText: BoardTextLayout.size(of:))
+        }
+        let after = try #require(store.document.element(id: id))
+        let measured = BoardTextLayout.size(of: after)
+        #expect(after.fontSize > before.fontSize)
+        #expect(after.width == measured.width && after.height == measured.height)
+    }
+
+    @Test func changingFontSizeRefitsTheBox() async throws {
+        let (store, interaction, source) = await ready()
+        defer { withExtendedLifetime(source) {} }
+        store.tool = .text
+        interaction.mouseDown(at: CGPoint(x: 40, y: 40), modifiers: [], clickCount: 1)
+        interaction.mouseUp(at: CGPoint(x: 40, y: 40), modifiers: [])
+        let id = try #require(store.editingTextID)
+        interaction.commitText("Nicholas")
+        let selection = store.selection, ids = store.ids
+        store.edit { BoardEditing.apply(.fontSize(60), to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+        let text = try #require(store.document.element(id: id))
+        let measured = BoardTextLayout.size(of: text)
+        #expect(text.fontSize == 60)
+        #expect(text.width == measured.width && text.height == measured.height)
+    }
 }

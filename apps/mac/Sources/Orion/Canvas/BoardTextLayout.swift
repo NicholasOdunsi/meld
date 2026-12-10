@@ -1,4 +1,5 @@
 import AppKit
+import OrionAppCore
 import SwiftUI
 
 /// Board text uses the system font (monospaced for Excalidraw's code fonts 3 and 8), so drawing
@@ -12,6 +13,11 @@ enum BoardTextLayout {
 
     static func swiftUIFont(size: Double, family: Int) -> Font {
         .system(size: size, design: isMonospaced(family) ? .monospaced : .default)
+    }
+
+    /// The measured size of a text element at its current font size, family and line height.
+    static func size(of element: BoardElement) -> CGSize {
+        size(of: element.text, fontSize: element.fontSize, family: element.fontFamily, lineHeight: element.lineHeight)
     }
 
     static func size(of text: String, fontSize: Double, family: Int, lineHeight: Double) -> CGSize {

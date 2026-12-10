@@ -44,8 +44,45 @@ struct BoardEditingTests {
         let tri = try find("tri-1", elements)
         #expect(tri.x == 0 && tri.y == 460)
         #expect(tri.points == [BoardPoint(x: 0, y: 0), BoardPoint(x: 120, y: -60), BoardPoint(x: 240, y: 0), BoardPoint(x: 0, y: 0)])
-        BoardEditing.resize("text-1", to: CGRect(x: 150, y: 127.5, width: 280, height: 50), in: &elements, ids: ids)
-        #expect(try find("text-1", elements).fontSize == 40)
+        BoardEditing.resize("text-1", to: CGRect(x: 150, y: 127.5, width: 280, height: 50), in: &elements, ids: ids,
+                            measureText: Self.measure)
+        let text = try find("text-1", elements)
+        #expect(text.fontSize == 40)
+        // The box hugs the text at the new size, not the dragged rectangle.
+        #expect(text.width == Self.measure(text).width && text.height == Self.measure(text).height)
+        #expect(text.x == 150 && text.y == 127.5)
+    }
+
+    /// Stands in for the app's measurer: 1 em per letter wide, one line is `lineHeight` tall.
+    private static func measure(_ element: BoardElement) -> CGSize {
+        let lines = element.text.components(separatedBy: "\n")
+        let longest = lines.map(\.count).max() ?? 0
+        return CGSize(width: Double(longest) * element.fontSize, height: Double(lines.count) * element.fontSize * element.lineHeight)
+    }
+
+    @Test func resizedTextKeepsTheEdgeThatDidNotMove() throws {
+        var elements = try board()
+        // text-1 is 140x25 at (150, 127.5). Dragging the top-left corner out keeps the right and bottom edges.
+        BoardEditing.resize("text-1", to: CGRect(x: 10, y: 77.5, width: 280, height: 75), in: &elements, ids: ids,
+                            measureText: Self.measure)
+        let text = try find("text-1", elements)
+        #expect(text.fontSize == 60)
+        #expect(text.x + text.width == 290 && text.y + text.height == 152.5)
+        // A bottom-right drag keeps the top-left.
+        BoardEditing.resize("text-1", to: CGRect(x: text.x, y: text.y, width: 100, height: 40), in: &elements, ids: ids,
+                            measureText: Self.measure)
+        let smaller = try find("text-1", elements)
+        #expect(smaller.x == text.x && smaller.y == text.y)
+    }
+
+    @Test func fontSizeChangeRefitsTheBox() throws {
+        var elements = try board()
+        BoardEditing.apply(.fontSize(40), to: ["text-1"], in: &elements, ids: ids, measureText: Self.measure)
+        let text = try find("text-1", elements)
+        #expect(text.fontSize == 40)
+        #expect(text.width == 280 && text.height == 50)
+        // A label stays centred where it was (140x25 at 150,127.5 -> centre 220,140).
+        #expect(text.x + text.width / 2 == 220 && text.y + text.height / 2 == 140)
     }
 
     @Test func deleteTakesLabelsAndClearsReferences() throws {
