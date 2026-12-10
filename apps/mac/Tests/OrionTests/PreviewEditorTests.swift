@@ -421,6 +421,8 @@ struct PreviewEditorTests {
         let editor: PreviewEditor
         var selections: [[Int]] = []
         var fail = false
+        /// Paths the page selects without posting a pick, the way a slow page does.
+        var quiet: Set<[Int]> = []
         init(_ editor: PreviewEditor) { self.editor = editor }
         var opened: [(route: String, values: [String: String])] = []
         func tree() async -> [LayerNode] { [] }
@@ -431,6 +433,7 @@ struct PreviewEditorTests {
         func selectPath(_ path: [Int]) async -> Bool {
             selections.append(path)
             if fail { return false }
+            if quiet.contains(path) { return true }
             editor.receive(.cleared)
             let line = (path.last ?? 0) + 1
             editor.receive(.picked(PreviewPick(
@@ -469,6 +472,32 @@ struct PreviewEditorTests {
         defer { PreviewPageRegistry.current = nil }
         #expect(await editor.source(forPath: [1]) == nil)
         #expect(page.selections == [[1]])
+    }
+
+    @Test func aSecondLookupEndsTheFirstInsteadOfLeavingItWaiting() async {
+        let editor = editor(FakeHelper())
+        editor.toggle("star-1")
+        let page = ScriptedPage(editor)
+        page.quiet = [[1]]
+        defer { PreviewPageRegistry.current = nil }
+        var firstAnswered = false
+        // Other tests set the shared registry while this one yields, so it is set again
+        // right before each lookup reads it.
+        let first = Task { @MainActor in
+            PreviewPageRegistry.current = page
+            let found = await editor.source(forPath: [1])
+            firstAnswered = true
+            return found
+        }
+        for _ in 0..<50 where page.selections.isEmpty { await Task.yield() }
+        #expect(page.selections == [[1]])
+        PreviewPageRegistry.current = page
+        let second = await editor.source(forPath: [4])
+        #expect(second == PreviewSource(file: "app/page.tsx", line: 5, column: 1))
+        // The first lookup's page never answered. It ends with nil once the second takes over.
+        for _ in 0..<20 where !firstAnswered { await Task.yield() }
+        #expect(firstAnswered)
+        if firstAnswered { #expect(await first.value == nil) }
     }
 
     @Test func sourceForPathWithoutAPageIsNil() async {
