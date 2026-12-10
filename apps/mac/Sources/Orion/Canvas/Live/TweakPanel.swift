@@ -83,7 +83,7 @@ struct TweakPanelModel {
     }
 }
 
-/// Native tweak controls for the one live screen. Sits where the shape panel sits.
+/// Native tweak controls for the one live screen. Sits in the inspector dock where the shape panel sits.
 struct TweakPanel: View {
     private static let textFields: Set<String> = ["text"]
     private static let colourFields: Set<String> = ["color", "backgroundColor"]
@@ -103,7 +103,6 @@ struct TweakPanel: View {
     @State private var keptFields: [String: FieldState]?
     @State private var keptSrc: String?
     @State private var pendingNewPick = false
-    @State private var contentHeight: CGFloat = 0
     @State private var tab: PanelTab = .tweak
     @FocusState private var instructionFocused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -142,25 +141,11 @@ struct TweakPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: TweakContentHeight.self, value: proxy.size.height)
-                }
-            }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: Inspector.width, alignment: .topLeading)
-        .frame(maxHeight: contentHeight > 0 ? contentHeight : nil)
+        .frame(width: Inspector.width)
+        .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: OrionRadius.medium)
-                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
-        }
-        .onPreferenceChange(TweakContentHeight.self) { newValue in
-            guard newValue > 0, abs(newValue - contentHeight) > 0.5 else { return }
-            contentHeight = newValue
-        }
         .onChange(of: session.fields, initial: true) { _, fields in absorbFields(fields) }
         .onChange(of: pickedSrc) { _, src in notePick(src) }
     }
@@ -377,12 +362,5 @@ struct TweakPanel: View {
                 instruction = message
             }
         }
-    }
-}
-
-private struct TweakContentHeight: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
     }
 }

@@ -46,7 +46,7 @@ private func starPreviewViewRect(of element: BoardElement, camera: BoardCamera) 
     return view.insetBy(dx: 2 * zoom, dy: 2 * zoom)
 }
 
-/// Build previews drawn in each running Star area, plus the native edit panel.
+/// Build previews drawn in each running Star area. The edit panel lives in `InspectorDock`.
 struct StarPreviewLayer: View {
     let store: BoardStore
     let frame: FrameModel
@@ -67,14 +67,6 @@ struct StarPreviewLayer: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .environment(\.colorScheme, scheme)
-        }
-        .overlay(alignment: .topTrailing) {
-            if frame.previewEditor.selection != nil {
-                PreviewEditPanel(
-                    editor: frame.previewEditor, checkpoints: frame.checkpointing, locked: frame.previewEditLockReason
-                )
-                .padding(OrionSpacing.md)
-            }
         }
         .overlay {
             CheckpointChrome(
