@@ -28,6 +28,14 @@ struct BrandToken: Equatable, Sendable, Identifiable {
         return allowed ? prop : nil
     }
 
+    /// True when `setToken` with this row's property would rewrite this row. The helper rewrites the
+    /// first declaration of a property across the token files, in the order `tokens` lists them, so a
+    /// later row with the same property (a `.dark` copy of a `:root` token, say) stays read-only.
+    func isWritable(in tokens: [BrandToken]) -> Bool {
+        guard let property else { return false }
+        return tokens.first { $0.property == property }?.id == id
+    }
+
     static func acceptable(_ value: String) -> Bool {
         !value.isEmpty && value.count <= 200 && !value.contains(";") && !value.contains("{") && !value.contains("}")
     }
@@ -115,7 +123,7 @@ struct BrandTab: View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             BrandHeading(title: "Colours")
             ForEach(colours) { token in
-                BrandColourRow(token: token, enabled: editsEnabled) { value in
+                BrandColourRow(token: token, enabled: editsEnabled && token.isWritable(in: editor.brandTokens)) { value in
                     guard let name = token.property else { return }
                     Task { await editor.handle(.setToken(name: name, value: value)) }
                 }
@@ -127,7 +135,7 @@ struct BrandTab: View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             BrandHeading(title: "Fonts")
             ForEach(fonts) { token in
-                BrandFontRow(token: token, enabled: editsEnabled) { value in
+                BrandFontRow(token: token, enabled: editsEnabled && token.isWritable(in: editor.brandTokens)) { value in
                     guard let name = token.property else { return }
                     Task { await editor.handle(.setToken(name: name, value: value)) }
                 }
