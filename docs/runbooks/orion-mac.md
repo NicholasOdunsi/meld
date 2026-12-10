@@ -207,3 +207,13 @@ On a Next.js + Tailwind Build Star with its preview running and Edit preview on:
 7. Pages: every page is listed; clicking one navigates the preview.
 8. History: an edit and a build each left a checkpoint; Go back restores the files and keeps a "Before going back" checkpoint; going back to that restores the newer state.
 9. `git status` and `git log` in the build's worktree show no commits or staged files from Orion.
+
+## Native Canvas, Part 4 (Waly) and default switch
+
+1. A fresh install opens the new Canvas without touching Settings.
+2. "Draw the onboarding flow" adds a labelled flow chart near the middle of the view, once, and the website shows it too.
+3. Circle a rectangle and say "what is this?": Waly's request lists the rectangle and its label.
+4. On a Build preview: circle a button, "make this red" → it turns red, Done pill, ⌘Z / Undo in the panel reverts.
+5. Circle a card then the header, "move this under the header" → the card moves; the file changed.
+6. Circle something inside a .map() list, "remove this" → Waly explains it can't and offers to ask Orion.
+7. Settings → turn "Use the new Canvas" off → the old Canvas comes back; on again → the new one.

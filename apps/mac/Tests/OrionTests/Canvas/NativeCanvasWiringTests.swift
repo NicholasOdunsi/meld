@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct NativeCanvasWiringTests {
+    @Test func aMissingKeyReadsAsOnAndAStoredFalseStaysOff() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NativeCanvas.defaultsKey)
+        defer {
+            if let previous {
+                defaults.set(previous, forKey: NativeCanvas.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+            }
+        }
+        defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+        #expect(NativeCanvas.isOn)
+        defaults.set(false, forKey: NativeCanvas.defaultsKey)
+        #expect(NativeCanvas.isOn == false)
+        defaults.set(true, forKey: NativeCanvas.defaultsKey)
+        #expect(NativeCanvas.isOn)
+    }
+
     @Test func tabStaysOnConversationWhenNativeIsOn() {
         let defaults = UserDefaults.standard
         let old = defaults.object(forKey: NativeCanvas.defaultsKey)
@@ -36,6 +54,11 @@ struct NativeCanvasWiringTests {
         frame.rerouteProjectCanvas()
         defaults.set(false, forKey: NativeCanvas.defaultsKey)
         frame.rerouteProjectCanvas()
+        if let old {
+            defaults.set(old, forKey: NativeCanvas.defaultsKey)
+        } else {
+            defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+        }
         for _ in 0..<5 { await Task.yield() }
 
         #expect(frame.projectPanel == .canvas)

@@ -3,10 +3,18 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// The switch between the Mac-drawn Canvas and the web one. A missing key reads as off.
+/// The switch between the Mac-drawn Canvas and the web one. On until the person turns it off.
 enum NativeCanvas {
     static let defaultsKey = "orion.nativeCanvas"
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
+
+    /// True when the key was never set. A stored false stays false, and a stored true stays true.
+    /// `bool(forKey:)` is false for a missing key, so a missing object is the new default. Tests
+    /// never call `register`, and a value saved in Settings still wins over that default.
+    static var isOn: Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: defaultsKey) != nil else { return true }
+        return defaults.bool(forKey: defaultsKey)
+    }
 }
 
 /// The native board for the project's open chat. Moves the camera to the Star or

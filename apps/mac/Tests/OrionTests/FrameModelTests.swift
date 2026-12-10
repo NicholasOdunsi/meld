@@ -64,6 +64,18 @@ final class FakeFrameCommander: FrameCommanding {
 @MainActor
 struct FrameModelTests {
     @Test func walyOpensCanvasAndReportsADrawingAfterItSaves() async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NativeCanvas.defaultsKey)
+        defer {
+            if let previous {
+                defaults.set(previous, forKey: NativeCanvas.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+            }
+        }
+        // The web Canvas confirms a drawing through applyWalyDrawing. The switch now
+        // defaults on, so this test turns it off instead of assuming a missing key.
+        defaults.set(false, forKey: NativeCanvas.defaultsKey)
         let frame = FrameModel()
         let commander = FakeFrameCommander()
         frame.commander = commander
@@ -691,13 +703,27 @@ struct FrameModelTests {
     }
 
     @Test func workspaceCanvasRoutesOnlyTheSelectedProjectWithoutChangingClassicPanels() async {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NativeCanvas.defaultsKey)
+        func restore(_ value: Any?) {
+            if let value {
+                defaults.set(value, forKey: NativeCanvas.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+            }
+        }
+        defer { restore(previous) }
         let model = FrameModel()
         let commander = FakeFrameCommander()
         model.commander = commander
         model.update(snapshot("/rooms/main"))
+        // The new Canvas stays on the conversation. Put the key back before yielding
+        // so a test of the web drawing path is not left looking at this value.
+        defaults.set(true, forKey: NativeCanvas.defaultsKey)
         model.setWorkspaceCanvas(true)
+        restore(previous)
         await settle()
-        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=user-flows"])
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=conversation"])
         #expect(model.projectPanel == nil)
         #expect(model.isSidebarOpen)
 

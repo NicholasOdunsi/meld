@@ -69,6 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before any view reads the switch. register does not overwrite a value already saved.
+        UserDefaults.standard.register(defaults: [NativeCanvas.defaultsKey: true])
         let baseURL = AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let windowModel = WindowModel(defaults: .standard, appOrigin: baseURL)
