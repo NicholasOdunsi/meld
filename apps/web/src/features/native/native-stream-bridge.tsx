@@ -11,7 +11,7 @@ import { discardStagedRoomAttachment, listRoomTaskStatuses, postMessage, stageRo
 import { listRoomStarMetadata, renameRoomConstellation, renameRoomStar, setRoomMessageStars, setRoomStarConstellation } from "@/features/rooms/star-actions";
 import { enqueueCodeLink, readRoomBuilds, respondToBuildApproval, sendBuildMessage } from "@/features/rooms/build-actions";
 import { readWalyDoc, startWalyDoc } from "@/features/rooms/waly-doc";
-import { startWalyDrawing } from "@/features/rooms/waly-drawing";
+import { readWalyDrawing, startWalyDrawing } from "@/features/rooms/waly-drawing";
 import { routeWalyAction } from "@/features/rooms/waly-action";
 import { routeMessageToStar } from "@/features/rooms/star-route-actions";
 import type { RoomConstellation, RoomStarMetadata } from "@/features/rooms/star-types";
@@ -268,7 +268,7 @@ export function NativeStreamBridge({
 
   useEffect(() => {
     return registerStreamHandler({
-      ...createBoardHandlers(roomId, { read: readRoomExcalidrawBoard, save: saveRoomExcalidrawBoard }),
+      ...createBoardHandlers(roomId, { read: readRoomExcalidrawBoard, save: saveRoomExcalidrawBoard, readWalyDrawing }),
       live: live.engine,
       startDrawing: (input) => input.roomId === roomId ? startWalyDrawing(input) : Promise.resolve(SEND_FAILED),
       walyDoc: (input) => input.roomId === roomId ? startWalyDoc(input) : Promise.resolve(SEND_FAILED),

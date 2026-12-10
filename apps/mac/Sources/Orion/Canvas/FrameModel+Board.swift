@@ -28,4 +28,13 @@ extension FrameModel: BoardSource {
         )
         return reply.map(BoardSaveResult.parse) ?? .failed
     }
+
+    func walyDrawingResult(roomID: String, taskID: String) async -> WalyDrawingFetch {
+        guard visibleStream?.roomID == roomID, let commander else { return .failed }
+        let reply = await commander.callString(
+            "return await window.__orionStream?.walyDrawingResult?.({roomId, taskId}) ?? null;",
+            arguments: ["roomId": roomID, "taskId": taskID]
+        )
+        return reply.map(WalyDrawingFetch.parse) ?? .failed
+    }
 }
