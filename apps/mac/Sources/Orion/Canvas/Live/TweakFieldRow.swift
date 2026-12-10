@@ -260,8 +260,9 @@ private struct TweakColourRow: View {
     let value: String?
     let enabled: Bool
     let onCommit: (String) -> Void
-    @State private var picker: Color
     @State private var committed: String?
+    /// The colour under the pointer while the picker is dragged. Sent once, when the drag ends.
+    @State private var dragged: String?
     @Environment(\.colorScheme) private var scheme
 
     init(title: String, value: String?, enabled: Bool, onCommit: @escaping (String) -> Void) {
@@ -269,28 +270,14 @@ private struct TweakColourRow: View {
         self.value = value
         self.enabled = enabled
         self.onCommit = onCommit
-        let hex = TweakColour.normalized(value)
-        _picker = State(initialValue: hex.flatMap(TweakColour.color) ?? .white)
-        _committed = State(initialValue: hex)
+        _committed = State(initialValue: TweakColour.normalized(value))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             InspectorRow(title: title) {
-                HStack(spacing: OrionSpacing.xs) {
-                    ColorPicker(title, selection: pickerBinding, supportsOpacity: false)
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .fixedSize()
-                        .accessibilityLabel(title)
-                    Text(committed?.uppercased() ?? " ")
-                        .font(Inspector.valueFont)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                }
-                .inspectorFieldBox()
+                InspectorColourField(title: title, value: dragged ?? committed, emptyLabel: "", enabled: enabled, onEvent: handle)
+                    .frame(width: OrionSpacing.xxl * 2 + OrionSpacing.xs)
             }
             HStack(spacing: OrionSpacing.xxs) {
                 ForEach(BoardPalette.swatches, id: \.self) { hex in
@@ -302,26 +289,30 @@ private struct TweakColourRow: View {
             }
         }
         .disabled(!enabled)
-        .onChange(of: value) { _, newValue in
-            let hex = TweakColour.normalized(newValue)
-            committed = hex
-            guard let hex, let colour = TweakColour.color(hex), TweakColour.hex(from: picker) != hex else { return }
-            picker = colour
-        }
+        .onChange(of: value) { _, newValue in committed = TweakColour.normalized(newValue) }
     }
 
-    private var pickerBinding: Binding<Color> {
-        Binding(get: { picker }, set: { newValue in
-            picker = newValue
-            guard let hex = TweakColour.hex(from: newValue) else { return }
+    /// Typed hex codes and presets send at once. A drag shows here and sends when it ends.
+    private func handle(_ event: ColourPickerEvent) {
+        switch event {
+        case .began:
+            dragged = committed
+        case .changed(let hex):
+            dragged = hex
+        case .ended, .closed:
+            guard let hex = dragged else { return }
+            dragged = nil
             choose(hex)
-        })
+        case .committed(let hex):
+            dragged = nil
+            choose(hex)
+        }
     }
 
     private func swatch(_ hex: String) -> some View {
         let selected = committed == hex
         return RoundedRectangle(cornerRadius: OrionRadius.small)
-            .fill(TweakColour.color(hex) ?? Color.clear)
+            .fill(InspectorColour.color(hex) ?? Color.clear)
             .frame(width: OrionSpacing.md, height: OrionSpacing.md)
             .overlay {
                 RoundedRectangle(cornerRadius: OrionRadius.small).strokeBorder(
@@ -333,7 +324,6 @@ private struct TweakColourRow: View {
     private func choose(_ hex: String) {
         guard enabled, hex != committed else { return }
         committed = hex
-        if let colour = TweakColour.color(hex) { picker = colour }
         onCommit(hex)
     }
 }
@@ -382,22 +372,5 @@ private enum TweakColour {
         if digits.count == 3, digits.allSatisfy(\.isHexDigit) { digits = digits.map { "\($0)\($0)" }.joined() }
         guard digits.count == 6, digits.allSatisfy(\.isHexDigit) else { return nil }
         return "#" + digits
-    }
-
-    static func color(_ hex: String) -> Color? {
-        guard let normalized = normalized(hex), let value = UInt64(normalized.dropFirst(), radix: 16) else { return nil }
-        return Color(.sRGB, red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255,
-                     blue: Double(value & 0xff) / 255, opacity: 1)
-    }
-
-    static func hex(from color: Color) -> String? {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return nil }
-        return "#" + byte(rgb.redComponent) + byte(rgb.greenComponent) + byte(rgb.blueComponent)
-    }
-
-    private static func byte(_ component: CGFloat) -> String {
-        let value = min(255, max(0, Int((Double(component) * 255).rounded())))
-        let text = String(value, radix: 16)
-        return value < 16 ? "0" + text : text
     }
 }

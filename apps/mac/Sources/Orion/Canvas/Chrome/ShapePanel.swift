@@ -63,8 +63,8 @@ struct ShapePanel: View {
     let interaction: BoardInteraction
 
     @Environment(\.colorScheme) private var scheme
-    @State private var fillColor = Color.white
-    @State private var strokeColor = Color.black
+    /// The colour a picker drag last sent, kept as the default for new shapes when the drag ends.
+    @State private var draggedColour: BoardStyleChange?
     @State private var thickness = 2.0
     @State private var thicknessShown = false
     @State private var fontSize = 20.0
@@ -79,6 +79,24 @@ struct ShapePanel: View {
     }
 
     var body: some View {
+        ScrollView {
+            sections
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: Inspector.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .onChange(of: model.strokeWidth, initial: true) { _, value in syncThickness(value) }
+        .onChange(of: model.fontSize, initial: true) { _, value in syncFontSize(value) }
+        .onChange(of: model.strokeStyle, initial: true) { _, value in strokeStyle = value }
+        .onChange(of: model.rounded, initial: true) { _, value in rounded = value }
+        .onChange(of: model.opacity, initial: true) { _, value in
+            guard !opacityEditing, let value else { return }
+            opacityDraft = min(100, max(0, value))
+        }
+    }
+
+    private var sections: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let geometry = model.geometry {
                 InspectorSection(title: "Position") { positionFields(geometry) }
@@ -103,23 +121,7 @@ struct ShapePanel: View {
             }
             footer
         }
-        .frame(width: Inspector.width, alignment: .leading)
-        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: OrionRadius.medium)
-                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
-        }
-        .onChange(of: model.strokeWidth, initial: true) { _, value in syncThickness(value) }
-        .onChange(of: model.fontSize, initial: true) { _, value in syncFontSize(value) }
-        .onChange(of: model.strokeStyle, initial: true) { _, value in strokeStyle = value }
-        .onChange(of: model.rounded, initial: true) { _, value in rounded = value }
-        .onChange(of: model.opacity, initial: true) { _, value in
-            guard !opacityEditing, let value else { return }
-            opacityDraft = min(100, max(0, value))
-        }
-        .onChange(of: fillHex, initial: true) { _, hex in syncFill(hex) }
-        .onChange(of: strokeHex, initial: true) { _, hex in syncStroke(hex) }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var fillHex: String? {
@@ -172,7 +174,8 @@ struct ShapePanel: View {
 
     private var fillSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            ColourField(title: "Fill", selection: fillBinding, hex: fillHex)
+            InspectorColourField(title: "Fill", value: fillHex, emptyLabel: fillIsNone ? "None" : "Mixed",
+                                 isNone: fillIsNone, alpha: true) { event in colourEvent(event) { .fill($0) } }
             SwatchRow(selected: fillHex, choose: chooseFill)
         }
     }
@@ -180,7 +183,7 @@ struct ShapePanel: View {
     private var strokeSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             if model.controls.stroke {
-                ColourField(title: "Stroke", selection: strokeBinding, hex: strokeHex)
+                InspectorColourField(title: "Stroke", value: strokeHex, alpha: true) { event in colourEvent(event) { .stroke($0) } }
                 SwatchRow(selected: strokeHex, choose: chooseStroke)
             }
             if model.controls.thickness {
@@ -245,22 +248,6 @@ struct ShapePanel: View {
         .padding(.vertical, OrionSpacing.xxs)
     }
 
-    private var fillBinding: Binding<Color> {
-        Binding(get: { fillColor }, set: { newValue in
-            fillColor = newValue
-            guard let hex = HexColour.string(from: newValue), fillHex != hex else { return }
-            apply(.fill(hex))
-        })
-    }
-
-    private var strokeBinding: Binding<Color> {
-        Binding(get: { strokeColor }, set: { newValue in
-            strokeColor = newValue
-            guard let hex = HexColour.string(from: newValue), strokeHex != hex else { return }
-            apply(.stroke(hex))
-        })
-    }
-
     private var styleBinding: Binding<String?> {
         Binding(get: { strokeStyle }, set: { newValue in
             strokeStyle = newValue
@@ -300,6 +287,34 @@ struct ShapePanel: View {
         let selection = store.selection
         let ids = store.ids
         store.edit { BoardEditing.apply(change, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+        remember(change)
+    }
+
+    /// A picker drag is one undo step through the board's drag path. Typed values and presets are one step each.
+    private func colourEvent(_ event: ColourPickerEvent, change: (String) -> BoardStyleChange) {
+        switch event {
+        case .began:
+            draggedColour = nil
+            store.beginChange()
+        case .changed(let hex):
+            let next = change(hex)
+            draggedColour = next
+            let selection = store.selection
+            let ids = store.ids
+            store.applyLive { BoardEditing.apply(next, to: selection, in: &$0, ids: ids, measureText: BoardTextLayout.size(of:)) }
+        case .ended:
+            store.endChange()
+            if let draggedColour { remember(draggedColour) }
+            draggedColour = nil
+        case .committed(let hex):
+            apply(change(hex))
+        case .closed:
+            break
+        }
+    }
+
+    /// New shapes start with the last style chosen.
+    private func remember(_ change: BoardStyleChange) {
         switch change {
         case .fill(let colour): store.style.backgroundColor = colour ?? "transparent"
         case .stroke(let colour): store.style.strokeColor = colour
@@ -327,16 +342,6 @@ struct ShapePanel: View {
         } else {
             fontSizeShown = false
         }
-    }
-
-    private func syncFill(_ hex: String?) {
-        guard let hex, let colour = HexColour.color(hex), HexColour.string(from: fillColor) != hex else { return }
-        fillColor = colour
-    }
-
-    private func syncStroke(_ hex: String?) {
-        guard let hex, let colour = HexColour.color(hex), HexColour.string(from: strokeColor) != hex else { return }
-        strokeColor = colour
     }
 
     private func duplicate() {
@@ -409,30 +414,6 @@ private struct WholeStepper: View {
     }
 }
 
-/// The colour well and its hex code in one field. The hex is blank when the selection disagrees.
-private struct ColourField: View {
-    let title: String
-    let selection: Binding<Color>
-    let hex: String?
-
-    var body: some View {
-        HStack(spacing: OrionSpacing.xs) {
-            ColorPicker(title, selection: selection, supportsOpacity: false)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel(title)
-            Text(hex?.uppercased() ?? " ")
-                .font(Inspector.valueFont)
-                .monospacedDigit()
-                .lineLimit(1)
-                .accessibilityHidden(true)
-            Spacer(minLength: 0)
-        }
-        .inspectorFieldBox()
-    }
-}
-
 private struct SwatchRow: View {
     let selected: String?
     let choose: (String) -> Void
@@ -443,7 +424,7 @@ private struct SwatchRow: View {
             ForEach(BoardPalette.swatches, id: \.self) { hex in
                 Button { choose(hex) } label: {
                     RoundedRectangle(cornerRadius: OrionRadius.small)
-                        .fill(HexColour.color(hex) ?? Color.clear)
+                        .fill(InspectorColour.color(hex) ?? Color.clear)
                         .frame(width: OrionSpacing.md, height: OrionSpacing.md)
                         .overlay {
                             RoundedRectangle(cornerRadius: OrionRadius.small)
@@ -484,29 +465,5 @@ private struct PanelIconButton: View {
         }
         .buttonStyle(.plain)
         .help(label)
-    }
-}
-
-private enum HexColour {
-    static func color(_ hex: String) -> Color? {
-        var digits = hex.lowercased()
-        if digits.hasPrefix("#") { digits.removeFirst() }
-        guard digits.count == 6, let value = UInt64(digits, radix: 16) else { return nil }
-        let red = Double((value >> 16) & 0xff) / 255
-        let green = Double((value >> 8) & 0xff) / 255
-        let blue = Double(value & 0xff) / 255
-        return Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
-    }
-
-    static func string(from color: Color) -> String? {
-        let nsColor = NSColor(color)
-        guard let rgb = nsColor.usingColorSpace(.sRGB) else { return nil }
-        return "#" + byte(rgb.redComponent) + byte(rgb.greenComponent) + byte(rgb.blueComponent)
-    }
-
-    private static func byte(_ component: CGFloat) -> String {
-        let value = min(255, max(0, Int((Double(component) * 255).rounded())))
-        let text = String(value, radix: 16)
-        return value < 16 ? "0" + text : text
     }
 }

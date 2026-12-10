@@ -185,27 +185,13 @@ private struct BrandColourRow: View {
     let token: BrandToken
     let enabled: Bool
     let commit: (String) -> Void
-    @State private var colour: Color
-    @State private var openedHex: String?
-    @State private var tracking = false
+    /// The colour picked while the picker is open. Sent once, when it closes.
+    @State private var picked: String?
     @Environment(\.colorScheme) private var scheme
-
-    init(token: BrandToken, enabled: Bool, commit: @escaping (String) -> Void) {
-        self.token = token
-        self.enabled = enabled
-        self.commit = commit
-        let start = BrandColour.color(from: token.value) ?? Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 1)
-        _colour = State(initialValue: start)
-    }
 
     var body: some View {
         HStack(alignment: .center, spacing: OrionSpacing.xs) {
-            ColorPicker(token.name, selection: $colour, supportsOpacity: false)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("\(token.name) colour")
-                .disabled(!enabled)
+            ColourSwatchButton(title: "\(token.name) colour", value: picked ?? saved, enabled: enabled, onEvent: handle)
             VStack(alignment: .leading, spacing: 0) {
                 Text(token.name)
                     .font(OrionFont.ui(size: 12, weight: .semibold))
@@ -217,57 +203,38 @@ private struct BrandColourRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: token.value) { _, newValue in
-            guard let next = BrandColour.color(from: newValue) else { return }
-            colour = next
-            openedHex = BrandColour.hex(from: next)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            guard enabled, note.object is NSColorPanel else { return }
-            notePanel()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSColorPanel.colorDidChangeNotification)) { _ in
-            guard enabled, NSColorPanel.shared.isKeyWindow else { return }
-            if tracking {
-                colour = Color(nsColor: NSColorPanel.shared.color)
-            } else {
-                notePanel()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-            guard note.object is NSColorPanel else { return }
-            finish()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-            guard note.object is NSColorPanel, !NSColorPanel.shared.isVisible else { return }
-            finish()
-        }
+        .onChange(of: token.value) { _, _ in picked = nil }
     }
 
-    /// The swatch follows the drag. The label keeps the saved value until the colour actually moves.
+    /// The saved value as `#rrggbb`, so the picker can open on it. `rgb()` values convert too.
+    private var saved: String? {
+        BrandColour.normalized(token.value) ?? BrandColour.color(from: token.value).flatMap(BrandColour.hex(from:))
+    }
+
+    /// The label keeps the saved value until the colour actually moves.
     private var shown: String {
-        guard tracking, let hex = BrandColour.hex(from: colour), hex != openedHex else { return token.value }
-        return hex
+        guard let picked, picked != saved else { return token.value }
+        return picked
     }
 
-    /// Starts tracking when the shared panel is showing this row's colour.
-    private func notePanel() {
-        let panelHex = BrandColour.hex(from: Color(nsColor: NSColorPanel.shared.color))
-        let rowHex = BrandColour.hex(from: colour)
-        guard panelHex != nil, panelHex == rowHex else { return }
-        openedHex = panelHex
-        tracking = true
+    private func handle(_ event: ColourPickerEvent) {
+        switch event {
+        case .changed(let hex), .committed(let hex):
+            picked = hex
+        case .closed:
+            finish()
+        case .began, .ended:
+            break
+        }
     }
 
     /// One send when the picker closes, and only if the colour changed.
     private func finish() {
-        guard tracking else { return }
-        let opened = openedHex
-        tracking = false
-        let current = Color(nsColor: NSColorPanel.shared.color)
-        colour = current
-        guard let hex = BrandColour.hex(from: current), hex != opened, BrandToken.acceptable(hex) else { return }
-        openedHex = hex
+        guard let hex = picked else { return }
+        guard enabled, hex != saved, BrandToken.acceptable(hex) else {
+            picked = nil
+            return
+        }
         commit(hex)
     }
 }

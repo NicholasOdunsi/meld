@@ -26,19 +26,13 @@ struct PreviewEditPanel: View {
     }
 
     var body: some View {
-        HuggingHeight {
-            ScrollView {
-                panelContent
-            }
-            .scrollBounceBehavior(.basedOnSize)
+        ScrollView {
+            panelContent
         }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(width: Inspector.width)
+        .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: OrionRadius.medium)
-                .strokeBorder(OrionColorRole.border.resolve(in: scheme), lineWidth: OrionSize.border)
-        }
         .focusable()
         .focused($panelFocused)
         .focusEffectDisabled()
@@ -193,24 +187,6 @@ struct PreviewEditPanel: View {
 
     private func send(_ request: PreviewRequest) {
         Task { await editor.handle(request) }
-    }
-}
-
-/// Uses the content's ideal height, and shrinks to the parent's offer when that is shorter so the scroll view can scroll.
-private struct HuggingHeight: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let width = proposal.width ?? child.sizeThatFits(.unspecified).width
-        let ideal = child.sizeThatFits(ProposedViewSize(width: width, height: nil))
-        let limit = proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? ideal.height
-        return CGSize(width: width, height: min(ideal.height, max(limit, 0)))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
-        subviews.first?.place(
-            at: bounds.origin,
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
-        )
     }
 }
 

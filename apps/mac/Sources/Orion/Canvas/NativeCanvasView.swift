@@ -39,6 +39,20 @@ struct NativeCanvasView: View {
 
     var body: some View {
         let _ = loadedPictures
+        HStack(spacing: 0) {
+            board
+            InspectorDock(store: store, interaction: interaction, liveSession: live.session, frame: frame)
+        }
+        .task(id: store.roomID) { await store.open() }
+        .onChange(of: store.selection) { live.closeIfDeselected(store.selection) }
+        .onDisappear {
+            Task { await store.flushSave() }
+            live.sleep()
+        }
+    }
+
+    /// The board and everything drawn over it. Its size is the board's view size, so the dock never covers it.
+    private var board: some View {
         ZStack {
             Canvas(rendersAsynchronously: false) { context, size in
                 renderer.draw(store.elements, selection: store.selection, marquee: store.marquee,
@@ -54,9 +68,7 @@ struct NativeCanvasView: View {
                     focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session)
             }
             BoardTextEditor(store: store, interaction: interaction)
-            BoardChrome(
-                store: store, interaction: interaction, onImage: pickImage,
-                liveSession: live.session, frame: frame)
+            BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame)
             StarPreviewLayer(store: store, frame: frame)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
@@ -66,12 +78,6 @@ struct NativeCanvasView: View {
             fitIfNeeded()
         }
         .onChange(of: store.needsInitialFit) { fitIfNeeded() }
-        .task(id: store.roomID) { await store.open() }
-        .onChange(of: store.selection) { live.closeIfDeselected(store.selection) }
-        .onDisappear {
-            Task { await store.flushSave() }
-            live.sleep()
-        }
         .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers, location in
             receive(providers, at: location)
         }
