@@ -37,8 +37,6 @@ struct NativeCanvasWiringTests {
 
     @Test func flippingTheSwitchKeepsTheClassicCanvasOpen() async {
         let defaults = UserDefaults.standard
-        let old = defaults.object(forKey: NativeCanvas.defaultsKey)
-        defer { defaults.set(old, forKey: NativeCanvas.defaultsKey) }
         let frame = FrameModel()
         let commander = FakeFrameCommander()
         frame.commander = commander
@@ -50,6 +48,9 @@ struct NativeCanvasWiringTests {
         for _ in 0..<5 { await Task.yield() }
         commander.calls.removeAll()
 
+        // Read and put back the key with no await in between. Other tests run while this
+        // one yields, and a value read earlier, or restored later, could be theirs.
+        let old = defaults.object(forKey: NativeCanvas.defaultsKey)
         defaults.set(true, forKey: NativeCanvas.defaultsKey)
         frame.rerouteProjectCanvas()
         defaults.set(false, forKey: NativeCanvas.defaultsKey)

@@ -29,12 +29,14 @@ extension FrameModel: BoardSource {
         return reply.map(BoardSaveResult.parse) ?? .failed
     }
 
+    /// No answer from the page (another chat showing, or the page reloading) is `.pending`,
+    /// so the caller keeps polling the way the web path does for an unavailable board.
     func walyDrawingResult(roomID: String, taskID: String) async -> WalyDrawingFetch {
-        guard visibleStream?.roomID == roomID, let commander else { return .failed }
+        guard visibleStream?.roomID == roomID, let commander else { return .pending }
         let reply = await commander.callString(
             "return await window.__orionStream?.walyDrawingResult?.({roomId, taskId}) ?? null;",
             arguments: ["roomId": roomID, "taskId": taskID]
         )
-        return reply.map(WalyDrawingFetch.parse) ?? .failed
+        return reply.map(WalyDrawingFetch.parse) ?? .pending
     }
 }

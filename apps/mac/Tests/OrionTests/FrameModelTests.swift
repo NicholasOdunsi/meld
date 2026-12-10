@@ -64,18 +64,9 @@ final class FakeFrameCommander: FrameCommanding {
 @MainActor
 struct FrameModelTests {
     @Test func walyOpensCanvasAndReportsADrawingAfterItSaves() async throws {
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: NativeCanvas.defaultsKey)
-        defer {
-            if let previous {
-                defaults.set(previous, forKey: NativeCanvas.defaultsKey)
-            } else {
-                defaults.removeObject(forKey: NativeCanvas.defaultsKey)
-            }
-        }
         // The web Canvas confirms a drawing through applyWalyDrawing. The switch now
-        // defaults on, so this test turns it off instead of assuming a missing key.
-        defaults.set(false, forKey: NativeCanvas.defaultsKey)
+        // defaults on, so this test asks for the web path instead of holding a stored
+        // false across the awaits below, where other tests could read or restore it.
         let frame = FrameModel()
         let commander = FakeFrameCommander()
         frame.commander = commander
@@ -89,7 +80,7 @@ struct FrameModelTests {
         waly.apply(.tap)
         commander.drawingReplies = [.queued("drawing-task"), .saved]
         await WalyDrawing.draw("Sketch the sign-up flow", roomID: "main", frame: frame, model: model,
-                               waly: waly, session: waly.session)
+                               waly: waly, session: waly.session, native: false)
         #expect(commander.drawingCalls.first?["instruction"] as? String == "Sketch the sign-up flow")
         #expect(commander.drawingCalls.last?["taskId"] as? String == "drawing-task")
         #expect(model.panes.tools.contains(.canvas))
@@ -712,13 +703,13 @@ struct FrameModelTests {
                 defaults.removeObject(forKey: NativeCanvas.defaultsKey)
             }
         }
-        defer { restore(previous) }
         let model = FrameModel()
         let commander = FakeFrameCommander()
         model.commander = commander
         model.update(snapshot("/rooms/main"))
         // The new Canvas stays on the conversation. Put the key back before yielding
-        // so a test of the web drawing path is not left looking at this value.
+        // so a test of the web drawing path is not left looking at this value. No
+        // restore after the awaits: by then `previous` may be another test's value.
         defaults.set(true, forKey: NativeCanvas.defaultsKey)
         model.setWorkspaceCanvas(true)
         restore(previous)
