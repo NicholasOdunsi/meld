@@ -1,6 +1,6 @@
 import { resolveAnySource } from "./resolve-source";
 import { captureNextJsxSource } from "./next-jsx-source";
-import { canEditText, changedSize, describeElement, elementAt, isPickable, pageTree, type HandleKind, type Size } from "./overlay-core";
+import { canEditText, changedSize, describeElement, elementAt, elementsIn as elementsInRect, isPickable, pageTree, type HandleKind, type Size } from "./overlay-core";
 
 // One colour for the outline and handles inside the third-party preview page, where Orion's tokens do not exist.
 const HIGHLIGHT = "#4c8dff";
@@ -260,6 +260,11 @@ window.addEventListener("scroll", () => { if (!enabled) return; drawHandles(); o
     if (!target) return false;
     void pick(target);
     return true;
+  },
+  elementsIn(rect: { x: number; y: number; width: number; height: number } | null) {
+    const root = document.body;
+    if (!root || !rect) return [];
+    return elementsInRect(root, window, rect);
   },
   highlightPath(path: number[] | null) {
     const root = document.body;

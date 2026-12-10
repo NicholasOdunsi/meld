@@ -144,7 +144,16 @@ private struct SizeFramePreview: View {
             url: placement.url,
             editing: editing,
             textEditable: fields?["text"]?.editable == true,
-            resizable: fields?["width"]?.editable == true && fields?["height"]?.editable == true
+            resizable: fields?["width"]?.editable == true && fields?["height"]?.editable == true,
+            circle: CanvasLivePreview.CircleAnchor(
+                elementID: placement.elementID,
+                taskID: placement.taskID,
+                closesStarPreview: false,
+                frame: placement.view,
+                cssZoom: zoom,
+                snapshotScale: zoom,
+                active: true
+            )
         ) { message in
             guard let starID = editor.starID,
                   starID.lowercased() == placement.taskID.lowercased(),
