@@ -32,25 +32,71 @@ enum WalyDrawing {
         }
         model.request(.canvas)
         let deadline = ContinuousClock.now + .seconds(150)
-        while current(), ContinuousClock.now < deadline, model.panes.tools.contains(.canvas) {
-            let status = await frame.applyWalyDrawing(roomID: roomID, taskID: taskID)
-            guard current() else { return }
-            switch status {
-            case .saved:
-                waly.say(.pill("Added your drawing to Canvas"))
-                waly.apply(.done)
-                return
-            case .failed(let message):
-                fail(message)
-                return
-            case .queued, .pending, .unavailable:
-                try? await Task.sleep(for: .seconds(2))
+        let native = NativeCanvas.isOn
+        var placedOnBoard = false
+        poll: while current(), ContinuousClock.now < deadline, model.panes.tools.contains(.canvas) {
+            if native {
+                let fetched = await frame.walyDrawingResult(roomID: roomID, taskID: taskID)
+                guard current() else { return }
+                switch fetched {
+                case .ready(let drawing):
+                    if place(drawing, taskID: taskID, on: frame.boardStore(for: roomID)) {
+                        placedOnBoard = true
+                        break poll
+                    }
+                    try? await Task.sleep(for: .seconds(1.5))
+                case .pending:
+                    try? await Task.sleep(for: .seconds(1.5))
+                case .failed:
+                    break poll
+                }
+            } else {
+                let status = await frame.applyWalyDrawing(roomID: roomID, taskID: taskID)
+                guard current() else { return }
+                switch status {
+                case .saved:
+                    placedOnBoard = true
+                    break poll
+                case .failed(let message):
+                    fail(message)
+                    return
+                case .queued, .pending, .unavailable:
+                    try? await Task.sleep(for: .seconds(2))
+                }
             }
+        }
+        if placedOnBoard {
+            waly.say(.pill("Added your drawing to Canvas"))
+            waly.apply(.done)
+            return
         }
         if !model.panes.tools.contains(.canvas) {
             fail("Canvas was closed before I finished drawing.")
         } else {
             fail("I couldn’t confirm that Canvas saved your drawing. Check Canvas before trying again.")
         }
+    }
+
+    /// Adds a ready drawing once, near the centre of the current view, and fits the camera to the new elements.
+    /// False while the board is still loading or the view has no size, so the caller keeps polling.
+    /// A task whose title is already on the board adds nothing.
+    @discardableResult
+    static func place(_ drawing: WalyDrawingSpec, taskID: String, on store: BoardStore) -> Bool {
+        guard store.canEdit else { return false }
+        if store.elements.contains(where: { $0.id == WalyDrawingLayout.anchorID(taskID: taskID) }) {
+            return true
+        }
+        guard store.viewSize.width > 0, store.viewSize.height > 0 else { return false }
+        let centre = store.camera.toScene(CGPoint(x: store.viewSize.width / 2, y: store.viewSize.height / 2))
+        let added = WalyDrawingLayout.additions(
+            taskID: taskID, drawing: drawing, near: centre, existing: store.elements, ids: store.ids)
+        guard !added.isEmpty else { return true }
+        store.edit { $0.append(contentsOf: added) }
+        if let bounds = BoardGeometry.bounds(of: added) {
+            store.camera = BoardCamera.fitting(bounds, in: store.viewSize, maxZoom: 1)
+            // The view's first fit would otherwise replace this camera with a fit of the whole board.
+            store.didFit()
+        }
+        return true
     }
 }

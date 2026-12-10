@@ -157,6 +157,7 @@ export type StreamHandlers = {
   startDrawing?: (input: { roomId: string; instruction: string }) => Promise<WalyDrawingStatus>;
   readBoard?: (input: { roomId: string }) => Promise<string>;
   saveBoard?: (input: { roomId: string; expectedRevision: number; document: string }) => Promise<string>;
+  walyDrawingResult?: (input: { roomId: string; taskId: string }) => Promise<string>;
   live?: LiveEngineHandlers;
   walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string } }) => Promise<WalyDocStatus>;
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
