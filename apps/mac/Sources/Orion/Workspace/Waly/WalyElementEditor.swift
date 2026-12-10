@@ -77,9 +77,12 @@ enum WalyElementEditor {
             guard await runner.select(path) != nil else { return .fallback }
             return await runner.run(.remove)
         case .insert:
-            guard let snippet = edit.snippet else { return .fallback }
+            // The helper adds after an element or at the end inside it, and refuses any other
+            // position as "not-found". Before and inside-start go to Orion instead.
+            let position = edit.position ?? .after
+            guard let snippet = edit.snippet, position == .after || position == .insideEnd else { return .fallback }
             guard await runner.select(path) != nil else { return .fallback }
-            return await runner.run(.insert(snippet: snippet.rawValue, position: edit.position?.rawValue ?? "after"))
+            return await runner.run(.insert(snippet: snippet.rawValue, position: position.rawValue))
         case .move:
             guard let position = edit.position, marks.count > 1 else { return .fallback }
             let destination = marks[1]
