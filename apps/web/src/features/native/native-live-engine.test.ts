@@ -3,6 +3,7 @@ import type { ScreenSource } from "@meld/screen-runtime/source";
 import { createInlineCompiler } from "@/features/canvas-excalidraw/live/inline-compiler";
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import type { readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { htmlPrototype, reactExample } from "@/features/canvas-excalidraw/paste/paste-fixtures";
 import { createLiveEngine, type LiveEngineDeps } from "./native-live-engine";
 
 const ROOM = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
@@ -355,6 +356,26 @@ describe("createLiveEngine: paste", () => {
     expect(reply).toMatchObject({ status: "created", boardScreenId: BOARD_ID });
     expect(nameScreen).toHaveBeenCalledWith(expect.objectContaining({ screenId: SCREEN, placeholder: "Pasted" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it("accepts a realistic HTML prototype and a React example through the Mac's paste path", async () => {
+    const { engine, create } = setup();
+    for (const code of [htmlPrototype(20_000), reactExample(25_000)]) {
+      const reply = await parse(engine.paste({ roomId: ROOM, name: "Pasted", code, formFactor: "desktop" }));
+      expect(reply).toEqual({ status: "created", boardScreenId: BOARD_ID, width: 1280, height: 832 });
+    }
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenNthCalledWith(1, expect.objectContaining({ source: expect.objectContaining({ kind: "html", entry: "index.html" }) }));
+    expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ source: expect.objectContaining({ kind: "react", entry: "App.tsx" }) }));
+  });
+
+  it("says too large, with the size, only for code that really is over the limit", async () => {
+    const { engine, create } = setup();
+    for (const code of [`<p>${"x".repeat(300_000)}</p>`, `<p>${"x".repeat(2_000_000)}</p>`]) {
+      const reply = await parse(engine.paste({ roomId: ROOM, name: "Big", code, formFactor: "desktop" }));
+      expect(reply).toMatchObject({ status: "error", message: expect.stringMatching(/^This code is too large \(\d+ KB\)\. A screen can be at most 256 KB\.$/) });
+    }
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("refuses another room, text that isn't code, and a failed save", async () => {

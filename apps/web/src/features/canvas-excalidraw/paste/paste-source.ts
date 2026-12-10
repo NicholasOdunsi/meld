@@ -1,4 +1,4 @@
-import { ScreenSourceSchema, type ScreenKind, type ScreenSource } from "@meld/screen-runtime/source";
+import { MAX_SCREEN_SOURCE_BYTES, ScreenSourceSchema, screenFilesBytes, type ScreenKind, type ScreenSource } from "@meld/screen-runtime/source";
 import { stripExternalStylesheets } from "@meld/screen-runtime/strip-stylesheets";
 
 // `removedStylesheets` is only present when HTML was pasted with stylesheet links, which can't load in a screen.
@@ -11,6 +11,12 @@ export function stylesheetNotice(removed: string[]): string {
   return `Removed ${what}${from}. Screens can't load outside styles, so fonts and styles from ${removed.length === 1 ? "it" : "them"} won't show.`;
 }
 export const TOO_LARGE_MESSAGE = "This code is too large. A screen can be at most 256 KB.";
+export const CANT_BUILD_MESSAGE = "This code couldn't be turned into a screen. Check that it is one complete React component or HTML page.";
+
+// Only the size check earns "too large", and it says how big the paste is so the owner can see why.
+export function tooLargeMessage(bytes: number): string {
+  return `This code is too large (${Math.ceil(bytes / 1024)} KB). A screen can be at most ${MAX_SCREEN_SOURCE_BYTES / 1024} KB.`;
+}
 
 // Only module-scope tokens can declare a mount or export it. Comments, strings,
 // templates, nested blocks and JSX are skipped rather than searched as source text.
@@ -159,6 +165,12 @@ export function normalizeReact(code: string): string | null {
   return null;
 }
 
+// What to tell the owner when the schema refuses a candidate: size only if size is what failed.
+export function describeSourceFailure(candidate: ScreenSource): string {
+  const bytes = screenFilesBytes(candidate.files);
+  return bytes > MAX_SCREEN_SOURCE_BYTES ? tooLargeMessage(bytes) : CANT_BUILD_MESSAGE;
+}
+
 export function buildPastedSource(code: string, kind: ScreenKind): PastedSource {
   let candidate: ScreenSource;
   let removedStylesheets: string[] = [];
@@ -172,6 +184,6 @@ export function buildPastedSource(code: string, kind: ScreenKind): PastedSource 
     candidate = { kind, files: { "index.html": stripped.html }, entry: "index.html" };
   }
   const parsed = ScreenSourceSchema.safeParse(candidate);
-  if (!parsed.success) return { ok: false, message: TOO_LARGE_MESSAGE };
+  if (!parsed.success) return { ok: false, message: describeSourceFailure(candidate) };
   return removedStylesheets.length ? { ok: true, source: parsed.data, removedStylesheets } : { ok: true, source: parsed.data };
 }

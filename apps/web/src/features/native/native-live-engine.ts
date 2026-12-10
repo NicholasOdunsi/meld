@@ -11,7 +11,7 @@ import { resolveLiveSource } from "@/features/canvas-excalidraw/live/live-source
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createPastedScreen, type PasteDeps } from "@/features/canvas-excalidraw/paste/create-pasted-screen";
 import { detectScreenKind } from "@/features/canvas-excalidraw/paste/detect-kind";
-import { buildPastedSource } from "@/features/canvas-excalidraw/paste/paste-source";
+import { buildPastedSource, tooLargeMessage } from "@/features/canvas-excalidraw/paste/paste-source";
 import type { readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
 import {
   createSession, describeIssue, elementLabel, historyFlags, historyTarget, recordChange, sameFiles, stepHistory,
@@ -88,7 +88,7 @@ const Schemas = {
   paste: z.object({
     roomId: z.string().uuid(),
     name: z.string().trim().min(1).max(120),
-    code: z.string().max(MAX_SCREEN_SOURCE_BYTES * 4),
+    code: z.string(),
     formFactor: z.enum(["phone", "tablet", "desktop"]),
   }).strict(),
 };
@@ -278,6 +278,8 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
 
     paste: handler(Schemas.paste, async (input) => {
       if (input.roomId !== roomId) return failure(PASTE_FAILED);
+      // Far past the limit even after trimming and stripping stylesheets, so skip reading it all.
+      if (input.code.length > MAX_SCREEN_SOURCE_BYTES * 4) return failure(tooLargeMessage(input.code.length));
       const detected = detectScreenKind(input.code);
       if (!detected.ok) return failure(detected.message);
       const built = buildPastedSource(input.code, detected.kind);
