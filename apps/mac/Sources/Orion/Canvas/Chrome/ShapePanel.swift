@@ -3,9 +3,21 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
+/// The one selected element's box, shown as X, Y, W and H.
+struct ShapePanelGeometry: Equatable {
+    let id: String
+    let box: CGRect
+    /// Locked elements stay put.
+    let movable: Bool
+    /// Matches the board's resize handles: unlocked, unrotated, and not text, whose box follows its words.
+    let resizable: Bool
+}
+
 /// What the shape panel shows for the current selection. A nil value means "mixed".
 struct ShapePanelModel {
     let controls: BoardControls
+    /// Nil unless exactly one element is selected.
+    let geometry: ShapePanelGeometry?
     let stroke: String?
     /// `.some(nil)` = no fill, `nil` = mixed.
     let fill: String??
@@ -34,6 +46,13 @@ struct ShapePanelModel {
         rounded = agreed(applicable.filter { $0.kind == .rectangle }.map { $0.roundness != nil })
         opacity = agreed(applicable.map(\.opacity))
         fontSize = agreed(applicable.filter { $0.kind == .text }.map(\.fontSize))
+        if selected.count == 1, let only = applicable.first {
+            geometry = ShapePanelGeometry(
+                id: only.id, box: BoardGeometry.box(of: only), movable: !only.isLocked,
+                resizable: !only.isLocked && only.angle == 0 && only.kind != .text)
+        } else {
+            geometry = nil
+        }
     }
 }
 
@@ -60,28 +79,31 @@ struct ShapePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.md) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let geometry = model.geometry {
+                InspectorSection(title: "Position") { positionFields(geometry) }
+                InspectorSection(title: "Size") { sizeFields(geometry) }
+            }
             if model.controls.fontSize {
-                PanelSection(title: "Text") {
+                InspectorSection(title: "Text") {
                     WholeStepper(title: "Size", range: 8...200, value: $fontSize, shown: fontSizeShown, commit: commitFontSize)
                 }
             }
             if model.controls.fill {
-                PanelSection(title: "Fill") { fillSection }
+                InspectorSection(title: "Fill") { noneButton } content: { fillSection }
             }
             if model.controls.stroke || model.controls.thickness || model.controls.style {
-                PanelSection(title: "Stroke") { strokeSection }
+                InspectorSection(title: "Stroke") { strokeSection }
             }
             if model.controls.corners {
-                PanelSection(title: "Corners") { cornersPicker }
+                InspectorSection(title: "Corners") { cornersPicker }
             }
             if model.controls.opacity {
-                PanelSection(title: "Appearance") { opacitySection }
+                InspectorSection(title: "Appearance") { opacitySection }
             }
             footer
         }
-        .padding(OrionSpacing.sm)
-        .frame(width: 240, alignment: .leading)
+        .frame(width: Inspector.width, alignment: .leading)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
         .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
         .overlay {
@@ -109,27 +131,48 @@ struct ShapePanel: View {
 
     private var fillIsNone: Bool { model.fill == .some(nil) }
 
+    private func positionFields(_ geometry: ShapePanelGeometry) -> some View {
+        HStack(spacing: OrionSpacing.xs) {
+            InspectorNumberField(label: "X", title: "X position", value: geometry.box.minX, enabled: geometry.movable) {
+                moveTo(geometry.id, x: $0)
+            }
+            InspectorNumberField(label: "Y", title: "Y position", value: geometry.box.minY, enabled: geometry.movable) {
+                moveTo(geometry.id, y: $0)
+            }
+        }
+        .id(geometry.id)
+    }
+
+    private func sizeFields(_ geometry: ShapePanelGeometry) -> some View {
+        HStack(spacing: OrionSpacing.xs) {
+            InspectorNumberField(label: "W", title: "Width", value: geometry.box.width, enabled: geometry.resizable) {
+                resize(geometry.id, width: $0)
+            }
+            InspectorNumberField(label: "H", title: "Height", value: geometry.box.height, enabled: geometry.resizable) {
+                resize(geometry.id, height: $0)
+            }
+        }
+        .id(geometry.id)
+    }
+
+    private var noneButton: some View {
+        Button(action: clearFill) {
+            Text("None")
+                .font(OrionFont.ui(size: 12, weight: fillIsNone ? .semibold : .regular))
+                .foregroundStyle((fillIsNone ? OrionColorRole.textPrimary : OrionColorRole.textSecondary).resolve(in: scheme))
+                .padding(.horizontal, OrionSpacing.xs)
+                .frame(minHeight: Inspector.fieldHeight)
+                .background(fillIsNone ? OrionColorRole.surfaceStrong.resolve(in: scheme) : Color.clear,
+                            in: .rect(cornerRadius: OrionRadius.small))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(fillIsNone ? .isSelected : [])
+    }
+
     private var fillSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            HStack(spacing: OrionSpacing.xs) {
-                Button(action: clearFill) {
-                    Text("None")
-                        .font(OrionFont.ui(size: 12, weight: fillIsNone ? .semibold : .regular))
-                        .padding(.horizontal, OrionSpacing.xs)
-                        .padding(.vertical, OrionSpacing.xxs)
-                        .background(fillIsNone ? OrionColorRole.selection.resolve(in: scheme).opacity(0.18) : Color.clear, in: .rect(cornerRadius: OrionRadius.small))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: OrionRadius.small)
-                                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(fillIsNone ? .isSelected : [])
-                Spacer(minLength: OrionSpacing.xs)
-                ColorPicker("Fill", selection: fillBinding, supportsOpacity: false)
-                    .labelsHidden()
-                    .accessibilityLabel("Fill")
-            }
+            ColourField(title: "Fill", selection: fillBinding, hex: fillHex)
             SwatchRow(selected: fillHex, choose: chooseFill)
         }
     }
@@ -137,13 +180,8 @@ struct ShapePanel: View {
     private var strokeSection: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
             if model.controls.stroke {
-                HStack(spacing: OrionSpacing.xs) {
-                    SwatchRow(selected: strokeHex, choose: chooseStroke)
-                    Spacer(minLength: OrionSpacing.xxs)
-                    ColorPicker("Stroke", selection: strokeBinding, supportsOpacity: false)
-                        .labelsHidden()
-                        .accessibilityLabel("Stroke")
-                }
+                ColourField(title: "Stroke", selection: strokeBinding, hex: strokeHex)
+                SwatchRow(selected: strokeHex, choose: chooseStroke)
             }
             if model.controls.thickness {
                 WholeStepper(title: "Thickness", range: 1...8, value: $thickness, shown: thicknessShown, commit: commitThickness)
@@ -160,6 +198,7 @@ struct ShapePanel: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .controlSize(.small)
         .accessibilityLabel("Style")
     }
 
@@ -170,21 +209,21 @@ struct ShapePanel: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .controlSize(.small)
         .accessibilityLabel("Corners")
     }
 
     private var opacitySection: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
-            HStack {
-                Text("Opacity")
-                    .font(OrionFont.ui(size: 13))
-                Spacer(minLength: OrionSpacing.xs)
-                Text(opacityText)
-                    .font(OrionFont.ui(size: 13))
-            }
+        InspectorRow(title: "Opacity") {
             Slider(value: $opacityDraft, in: 0...100, onEditingChanged: opacityEditingChanged)
+                .controlSize(.small)
                 .accessibilityLabel("Opacity")
                 .accessibilityValue(opacityText)
+            Text(opacityText)
+                .font(Inspector.valueFont)
+                .monospacedDigit()
+                .frame(minWidth: OrionSpacing.xl, alignment: .trailing)
+                .accessibilityHidden(true)
         }
     }
 
@@ -202,6 +241,8 @@ struct ShapePanel: View {
             PanelIconButton(icon: .trash, label: "Delete (⌫)", action: deleteSelection)
             Spacer(minLength: 0)
         }
+        .padding(.horizontal, OrionSpacing.xxs)
+        .padding(.vertical, OrionSpacing.xxs)
     }
 
     private var fillBinding: Binding<Color> {
@@ -320,21 +361,24 @@ struct ShapePanel: View {
         store.edit { BoardEditing.delete(selection, in: &$0, ids: store.ids) }
         store.select([])
     }
-}
 
-private struct PanelSection<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
-    @Environment(\.colorScheme) private var scheme
+    /// One undo step, through the same move the arrow keys use. Ignored once another element is selected.
+    private func moveTo(_ id: String, x: Double? = nil, y: Double? = nil) {
+        guard let geometry = model.geometry, geometry.id == id, geometry.movable else { return }
+        let delta = CGSize(width: x.map { $0 - geometry.box.minX } ?? 0, height: y.map { $0 - geometry.box.minY } ?? 0)
+        let selection = store.selection
+        let ids = store.ids
+        store.edit { BoardEditing.move(selection, by: delta, in: &$0, ids: ids) }
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            Text(title)
-                .font(OrionFont.ui(size: 12, weight: .semibold))
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    /// One undo step, through the same resize the handles use. Keeps the top-left corner.
+    private func resize(_ id: String, width: Double? = nil, height: Double? = nil) {
+        guard let geometry = model.geometry, geometry.id == id, geometry.resizable else { return }
+        let box = geometry.box
+        let target = CGRect(x: box.minX, y: box.minY, width: max(1, width ?? box.width), height: max(1, height ?? box.height))
+        guard target.size != box.size else { return }
+        let ids = store.ids
+        store.edit { BoardEditing.resize(geometry.id, to: target, in: &$0, ids: ids) }
     }
 }
 
@@ -344,16 +388,14 @@ private struct WholeStepper: View {
     @Binding var value: Double
     let shown: Bool
     let commit: (Double) -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: OrionSpacing.xs) {
-            Text(title)
-                .font(OrionFont.ui(size: 13))
-            Spacer(minLength: OrionSpacing.xs)
+        InspectorRow(title: title) {
             Text(shown ? String(Int(value.rounded())) : " ")
-                .font(OrionFont.ui(size: 13))
+                .font(Inspector.valueFont)
+                .monospacedDigit()
                 .frame(minWidth: OrionSpacing.lg, alignment: .trailing)
+                .inspectorFieldBox()
             Stepper(title, value: Binding(
                 get: { value },
                 set: { newValue in
@@ -362,8 +404,32 @@ private struct WholeStepper: View {
                 }
             ), in: range, step: 1)
             .labelsHidden()
+            .controlSize(.small)
         }
-        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+    }
+}
+
+/// The colour well and its hex code in one field. The hex is blank when the selection disagrees.
+private struct ColourField: View {
+    let title: String
+    let selection: Binding<Color>
+    let hex: String?
+
+    var body: some View {
+        HStack(spacing: OrionSpacing.xs) {
+            ColorPicker(title, selection: selection, supportsOpacity: false)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel(title)
+            Text(hex?.uppercased() ?? " ")
+                .font(Inspector.valueFont)
+                .monospacedDigit()
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+        }
+        .inspectorFieldBox()
     }
 }
 
@@ -381,7 +447,7 @@ private struct SwatchRow: View {
                         .frame(width: OrionSpacing.md, height: OrionSpacing.md)
                         .overlay {
                             RoundedRectangle(cornerRadius: OrionRadius.small)
-                                .strokeBorder(border(for: hex), lineWidth: selected == hex ? 2 : 1)
+                                .strokeBorder(border(for: hex), lineWidth: selected == hex ? OrionSize.focusBorder : OrionSize.border)
                         }
                 }
                 .buttonStyle(.plain)

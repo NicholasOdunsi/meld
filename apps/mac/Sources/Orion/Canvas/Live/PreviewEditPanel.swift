@@ -32,7 +32,7 @@ struct PreviewEditPanel: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: 240)
+        .frame(width: Inspector.width)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
         .background(WorkspaceChrome.surface(in: scheme), in: .rect(cornerRadius: OrionRadius.medium))
         .overlay {
@@ -46,7 +46,7 @@ struct PreviewEditPanel: View {
     }
 
     private var panelContent: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.md) {
+        VStack(alignment: .leading, spacing: 0) {
                 PreviewEditTabBar(
                     tab: tab,
                     structureEnabled: structureEnabled,
@@ -59,6 +59,7 @@ struct PreviewEditPanel: View {
                 )
                 if let bannerText {
                     PreviewEditBanner(text: bannerText)
+                        .padding([.horizontal, .top], OrionSpacing.sm)
                 }
                 switch tab {
                 case .edit:
@@ -77,21 +78,26 @@ struct PreviewEditPanel: View {
                         onSend: describe,
                         onClose: { send(.close) }
                     )
+                    .padding(OrionSpacing.sm)
                 case .layers:
                     LayersTab(editor: editor, seed: seed) { panelFocused = true }
+                        .padding(OrionSpacing.sm)
                 case .styles:
                     StylesTab(editor: editor)
+                        .padding(OrionSpacing.sm)
                 case .brand:
                     BrandTab(editor: editor)
+                        .padding(OrionSpacing.sm)
                 case .pages:
                     PagesTab(editor: editor)
+                        .padding(OrionSpacing.sm)
                 case .history:
                     if let checkpoints {
                         HistoryTab(editor: editor, checkpoints: checkpoints, locked: locked)
+                            .padding(OrionSpacing.sm)
                     }
                 }
         }
-        .padding(OrionSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -214,7 +220,7 @@ private struct PreviewEditBanner: View {
 
     var body: some View {
         Text(text)
-            .font(OrionFont.ui(size: 13))
+            .font(Inspector.labelFont)
             .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,10 +238,9 @@ private struct PreviewEditFields: View {
     let enabled: Bool
     let detail: [String: String]
     let onCommit: (TweakPanelModel.Row, String) -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.md) {
+        VStack(alignment: .leading, spacing: 0) {
             group("Text", rows.filter { $0.field == "text" })
             group("Colour", rows.filter { $0.field == "color" || $0.field == "backgroundColor" })
             group("Type", rows.filter { $0.field == "fontSize" || $0.field == "fontWeight" || $0.field == "fontFamily" })
@@ -247,17 +252,13 @@ private struct PreviewEditFields: View {
     @ViewBuilder
     private func group(_ title: String, _ rows: [TweakPanelModel.Row]) -> some View {
         if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-                Text(title)
-                    .font(OrionFont.ui(size: 12, weight: .semibold))
-                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            InspectorSection(title: title) {
                 ForEach(rows, id: \.id) { row in
                     TweakFieldRow(row: row, enabled: enabled, detail: detail[row.field]) { value in
                         onCommit(row, value)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -282,19 +283,16 @@ private struct PreviewEditFooter: View {
                 Button("Redo", action: onRedo)
                     .disabled(!canRedo)
                 Spacer(minLength: 0)
+                Button("Close", action: onClose)
             }
             .buttonStyle(.borderless)
             .controlSize(.small)
-            TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: instructionFocused, onSubmit: onSend)
-                .disabled(!canType)
             HStack(spacing: OrionSpacing.xs) {
-                Spacer(minLength: 0)
+                TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: instructionFocused, onSubmit: onSend)
+                    .disabled(!canType)
                 Button("Send", action: onSend)
                     .disabled(!canSend)
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button("Close", action: onClose)
-                    .buttonStyle(.borderless)
                     .controlSize(.small)
             }
         }
