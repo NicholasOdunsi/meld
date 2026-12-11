@@ -173,7 +173,7 @@ final class WorkspaceModel {
     func receive(_ item: DroppedItem) {
         switch item {
         case .file(let url):
-            droppedFile = url
+            droppedFile = docs.importFile(url) ? nil : url
             droppedText = nil
         case .githubRepo(let owner, let repo, let url):
             dismissWalyActions()
@@ -192,6 +192,12 @@ final class WorkspaceModel {
             droppedText = text
         }
         if !panes.tools.contains(item.tool) { request(item.tool) }
+        if droppedFile == nil, droppedText == nil {
+            // Local imports aren't staged for the next chat request.
+            waly = nil
+            focused = .docs
+            return
+        }
         waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)
     }
 

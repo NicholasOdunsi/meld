@@ -21,7 +21,7 @@ enum WalyDocuments {
         }
         let original = edit ? model.docs.current : nil
         if edit {
-            guard let original, original.doc != .empty, model.panes.tools.contains(.docs),
+            guard let original, !model.docs.isImporting, original.doc != .empty, model.panes.tools.contains(.docs),
                   model.droppedFile == nil, model.droppedText == nil else {
                 fail("Open the draft you want me to edit in Docs, then try again.")
                 return
@@ -49,7 +49,8 @@ enum WalyDocuments {
                         fail("The open draft changed while I was writing. Ask me again to revise the latest draft.")
                         return
                     }
-                    let revised = WorkspaceDoc(title: original.doc.title, body: generated.body)
+                    var revised = WorkspaceDoc(title: original.doc.title, body: generated.body)
+                    revised.originalFile = original.doc.originalFile
                     guard model.docs.replace(original, with: revised) else {
                         fail(model.docs.saveError ?? "I couldn’t save the revision.")
                         return

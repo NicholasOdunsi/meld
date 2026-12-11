@@ -552,11 +552,13 @@ struct WorkspaceScreen: View {
                     if item.tool == .browser, frame.currentProject?.id == projectID {
                         waly.anchor = waly.pointer
                     }
-                    if case .file(let url) = item,
-                       frame.currentProject?.id == projectID,
+                    // Imported documents already have a local original. Avoid uploading
+                    // them to chat or reading them again on the main actor.
+                    guard case .file(let url) = item, model.droppedFile == url else { return }
+                    if frame.currentProject?.id == projectID,
                        let id = await frame.stageStreamAttachment(url) {
                         model.pendingAttachmentIDs.append(id)
-                    } else if case .file = item {
+                    } else {
                         // The file is already open in Docs. A failed chat upload
                         // should not cover that preview with an error.
                         frame.errorMessage = nil
