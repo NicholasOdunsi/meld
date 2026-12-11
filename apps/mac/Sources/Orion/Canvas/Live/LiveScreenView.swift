@@ -13,6 +13,8 @@ struct LiveScreenView: NSViewRepresentable {
     var commands: [LiveHostCommand]
     var box: CGRect
     var state: LiveScreenSession.State
+    /// False while the sleeping picture should stay in front: the page is loaded but hasn't painted yet.
+    var showsPage = true
     var usingIt: Bool
     var focus: NSColor
     var session: LiveScreenSession
@@ -45,9 +47,20 @@ struct LiveScreenView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.session = session
         LiveScreenRegistry.current = session
+        coordinator.zoom = zoom
         view.webView.pageZoom = zoom
         view.webView.frame = box
         view.webView.isHidden = document.isEmpty
+        // Kept in the window but see-through until the page has painted, so it still lays out and paints.
+        view.webView.alphaValue = showsPage ? 1 : 0
+        if coordinator.stillOwner !== session {
+            coordinator.stillOwner = session
+            session.stillProvider = { [weak webView = view.webView] in
+                guard let webView else { return nil }
+                let copy = try? await webView.evaluateJavaScript("window.__orionSnapshot ? window.__orionSnapshot() : null")
+                return copy as? String
+            }
+        }
         view.outline.frame = box
         view.outline.layer?.borderColor = focus.cgColor
         view.outline.isHidden = state != .live && state != .stuck
@@ -99,6 +112,7 @@ struct LiveScreenView: NSViewRepresentable {
         if LiveScreenRegistry.current === coordinator.session {
             LiveScreenRegistry.current = nil
         }
+        coordinator.session?.stillProvider = nil
         CanvasCirclePages.remove(view.webView)
         view.webView.configuration.userContentController.removeScriptMessageHandler(forName: "orionLive")
         view.webView.navigationDelegate = nil
@@ -148,14 +162,41 @@ struct LiveScreenView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         weak var session: LiveScreenSession?
+        weak var stillOwner: LiveScreenSession?
         var loadID = 0
         var lastCommandID = 0
         var signature = ""
+        var zoom: CGFloat = 1
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let parsed = LiveFrameMessage(body: message.body) else { return }
             session?.receive(parsed)
         }
+
+        /// Page zoom is set again once a page has started, so a load can't leave it at the wrong scale.
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if webView.pageZoom != zoom { webView.pageZoom = zoom }
+        }
+
+        /// The page has loaded. Two animation frames later it has been painted, and the picture can step aside.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if webView.pageZoom != zoom { webView.pageZoom = zoom }
+            let load = loadID
+            Task { [weak self, weak webView] in
+                _ = try? await webView?.callAsyncJavaScript(Self.paintScript, contentWorld: .page)
+                guard let self, self.loadID == load else { return }
+                self.session?.markPainted()
+            }
+        }
+
+        /// Two frames, or 0.7 seconds, whichever comes first (a hidden page may not run frames).
+        private static let paintScript = """
+        await Promise.race([
+          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))),
+          new Promise((done) => setTimeout(() => done(false), 700)),
+        ]);
+        return true;
+        """
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard action.targetFrame?.isMainFrame ?? true else { return .allow }
@@ -240,6 +281,23 @@ struct LivePill: View {
             Toggle("Use it", isOn: $session.usingIt)
                 .toggleStyle(.switch)
                 .controlSize(.small)
+        }
+        .font(OrionFont.ui(size: 13))
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .padding(.horizontal, OrionSpacing.md)
+        .padding(.vertical, OrionSpacing.xs)
+        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+    }
+}
+
+/// Over the sleeping picture while the screen wakes, so a slow open reads as working, not as broken.
+struct LiveOpeningHint: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: OrionSpacing.xs) {
+            ProgressView().controlSize(.small)
+            Text("Opening…")
         }
         .font(OrionFont.ui(size: 13))
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))

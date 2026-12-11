@@ -6,7 +6,8 @@ import SwiftUI
 struct BoardRenderer {
     let camera: BoardCamera
     let dark: Bool
-    let screenImage: (String) -> NSImage?
+    /// A sleeping screen's picture, asked for by the screen's id and its frame's size on the board.
+    let screenPicture: (String, CGSize) -> SleepingScreen
     let libraryImage: (String) -> NSImage?
     let textColor: Color
     let gridColor: Color
@@ -71,7 +72,8 @@ struct BoardRenderer {
         case .image:
             drawImage(element.customData?["orionLibraryItemId"]?.stringValue.flatMap(libraryImage), in: box, context: context)
         case .embeddable:
-            drawImage(BoardFactory.screenID(fromLink: element.link).flatMap(screenImage), in: box, context: context)
+            let screen = BoardFactory.screenID(fromLink: element.link).map { screenPicture($0, box.size) }
+            drawSleepingScreen(screen ?? .unavailable, in: box, context: context)
         case .frame:
             drawFrame(element, box: box, in: context)
         case .other:
@@ -152,12 +154,32 @@ struct BoardRenderer {
             context.stroke(Path(box), with: .color(gridColor), lineWidth: 1 / camera.zoom)
             return
         }
+        drawPicture(image, in: box, context: context)
+    }
+
+    /// A sleeping screen is its picture at every zoom (scaled to fit), or a quiet box while the picture is made.
+    private func drawSleepingScreen(_ screen: SleepingScreen, in box: CGRect, context: GraphicsContext) {
+        let look = SleepingFramePlan.look(phase: screen.phase, onScreenWidth: box.width * camera.zoom)
+        if look == .picture, let image = screen.image {
+            drawPicture(image, in: box, context: context)
+            return
+        }
+        let radius = 6 / camera.zoom
+        let shape = Path(roundedRect: box, cornerRadius: radius)
+        context.fill(shape, with: .color(gridColor.opacity(0.18)))
+        context.stroke(shape, with: .color(gridColor.opacity(0.8)), lineWidth: 1 / camera.zoom)
+        guard case .placeholder(let caption?) = look else { return }
+        let text = Text(caption).font(.system(size: 13 / camera.zoom)).foregroundStyle(textColor.opacity(0.45))
+        context.draw(text, at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
+    }
+
+    private func drawPicture(_ image: NSImage, in box: CGRect, context: GraphicsContext) {
         var clipped = context
         clipped.clip(to: Path(box))
         let size = image.size
         let scale = max(box.width / max(size.width, 1), box.height / max(size.height, 1))
         let drawn = CGRect(x: box.minX, y: box.minY, width: size.width * scale, height: size.height * scale)
-        clipped.draw(Image(nsImage: image), in: drawn)
+        clipped.draw(Image(nsImage: image).interpolation(.high), in: drawn)
         context.stroke(Path(box), with: .color(gridColor), lineWidth: 1 / camera.zoom)
     }
 

@@ -18,19 +18,28 @@ struct NativeCanvasView: View {
 
     let store: BoardStore
     let images: BoardImages
-    let screenImage: (String) -> NSImage?
+    /// A sleeping screen's picture, by the screen's id and its frame's size on the board.
+    let screenPicture: (String, CGSize) -> SleepingScreen
+    /// Changes whenever a sleeping picture does, so reading it in `body` makes the board redraw.
+    let picturesVersion: () -> Int
     /// The same frame the host already owns. Send and build previews both use it.
     let frame: FrameModel
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
 
-    init(store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel, screenImage: @escaping (String) -> NSImage?) {
+    init(
+        store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel,
+        screenPicture: @escaping (String, CGSize) -> SleepingScreen, picturesVersion: @escaping () -> Int,
+        onStill: @escaping @MainActor (_ boardScreenID: String, _ html: String) -> Void = { _, _ in }
+    ) {
         self.store = store
         self.images = images
-        self.screenImage = screenImage
+        self.screenPicture = screenPicture
+        self.picturesVersion = picturesVersion
         self.frame = frame
         let live = LiveScreenHost(store: store, engine: engine)
+        live.onStill = onStill
         let interaction = BoardInteraction(store: store)
         interaction.onOpenScreen = { [weak live] id in live?.open(id) }
         _live = State(initialValue: live)
@@ -62,11 +71,19 @@ struct NativeCanvasView: View {
             BoardEventCatcher(interaction: interaction)
             // Above the catcher, but the page only accepts clicks inside its frame.
             if let session = live.session, let box = liveBox(for: session) {
+                let stage = wakeStage(of: session)
                 LiveScreenView(
                     document: session.document, loadID: session.loadID, zoom: CGFloat(store.camera.zoom),
-                    commands: session.hostCommands, box: box, state: session.state, usingIt: session.usingIt,
-                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)), session: session,
-                    passThrough: interaction.handleZones())
+                    commands: session.hostCommands, box: box, state: session.state, showsPage: stage.showsLivePage,
+                    usingIt: session.usingIt, focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
+                    session: session, passThrough: interaction.handleZones())
+                    // A new screen gets a new web view, never the last one's page.
+                    .id(ObjectIdentifier(session))
+                if stage.showsOpeningHint {
+                    LiveOpeningHint()
+                        .position(x: box.midX, y: box.midY)
+                        .allowsHitTesting(false)
+                }
             }
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame)
@@ -88,13 +105,27 @@ struct NativeCanvasView: View {
     }
 
     /// Asks for each library picture during body, so a fetch that finishes later redraws the board.
+    /// The sleeping screens' pictures are read through their version for the same reason.
     private var loadedPictures: Int {
-        var found = 0
+        var found = picturesVersion()
         for element in store.elements {
             if let id = element.customData?["orionLibraryItemId"]?.stringValue, images.image(for: id) != nil { found += 1 }
-            if let screenID = BoardFactory.screenID(fromLink: element.link), screenImage(screenID) != nil { found += 1 }
         }
         return found
+    }
+
+    /// Where the frame is in waking up. The picture stays in front until the page has painted.
+    private func wakeStage(of session: LiveScreenSession) -> LiveWakeStage {
+        var failed = false
+        var stuck = false
+        switch session.state {
+        case .failed: failed = true
+        case .stuck: stuck = true
+        case .opening, .live: break
+        }
+        return LiveWakeStage.stage(
+            opening: session.state == .opening, failed: failed, stuck: stuck,
+            hasDocument: !session.document.isEmpty, painted: session.hasPainted)
     }
 
     /// The screen's frame in view points, so the page moves and scales with the camera.
@@ -107,7 +138,7 @@ struct NativeCanvasView: View {
 
     private var renderer: BoardRenderer {
         BoardRenderer(
-            camera: store.camera, dark: scheme == .dark, screenImage: screenImage, libraryImage: images.image(for:),
+            camera: store.camera, dark: scheme == .dark, screenPicture: screenPicture, libraryImage: images.image(for:),
             textColor: OrionColorRole.textPrimary.resolve(in: scheme),
             gridColor: OrionColorRole.border.resolve(in: scheme),
             selectionColor: OrionColorRole.selection.resolve(in: scheme)
