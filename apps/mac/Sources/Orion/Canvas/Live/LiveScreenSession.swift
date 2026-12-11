@@ -45,6 +45,9 @@ final class LiveScreenSession {
     /// Bumps whenever `document` should be loaded again, including when the HTML text is unchanged.
     private(set) var loadID = 0
     private(set) var hostCommands: [LiveHostCommand] = []
+    /// True once the live page has painted. Until then the sleeping picture stays in front, so waking
+    /// never shows a blank page. A tweak that reloads the page doesn't cover it again.
+    private(set) var hasPainted = false
     /// True while the person is using the screen (buttons work) instead of picking an element.
     var usingIt = false {
         didSet {
@@ -55,6 +58,10 @@ final class LiveScreenSession {
 
     /// The frame asked to go back to sleep. The canvas drops this session; `close` already ran.
     var onSleep: (@MainActor () -> Void)?
+    /// Gets the page's own scriptless copy of what it shows now. The web view supplies it.
+    @ObservationIgnored var stillProvider: (@MainActor () async -> String?)?
+    /// Takes that copy, to become the screen's sleeping picture.
+    @ObservationIgnored var onStill: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let roomID: String
     @ObservationIgnored private let boardScreenID: String
@@ -70,6 +77,9 @@ final class LiveScreenSession {
     @ObservationIgnored private var selectOnReady: String?
     @ObservationIgnored private var solicitedSrc: String?
     @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var stillTask: Task<Void, Never>?
+    @ObservationIgnored private static let stillDelay = Duration.milliseconds(800)
+    @ObservationIgnored private static let stillTimeout = Duration.seconds(1)
 
     init(elementID: String, roomID: String, boardScreenID: String, boardHTML: String?, engine: any LiveEngine) {
         self.elementID = elementID
@@ -101,6 +111,48 @@ final class LiveScreenSession {
         }
     }
 
+    /// The web view says the page has been drawn. Shortly after, the page is copied as the sleeping picture.
+    func markPainted() {
+        guard !closed else { return }
+        hasPainted = true
+        stillTask?.cancel()
+        stillTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.stillDelay)
+            guard !Task.isCancelled else { return }
+            await self?.captureStill()
+        }
+    }
+
+    /// Hands the page's current look to `onStill`. Gives up after a second so a stuck page can't hold things up.
+    func captureStill() async {
+        guard hasPainted, state == .live, let provider = stillProvider, let onStill else { return }
+        let html = await Self.first(within: Self.stillTimeout, provider)
+        guard let html, !html.isEmpty else { return }
+        onStill(html)
+    }
+
+    private final class Latch {
+        var waiting: CheckedContinuation<String?, Never>?
+    }
+
+    /// Whichever finishes first: the work, or the clock.
+    private static func first(within limit: Duration, _ work: @escaping @MainActor () async -> String?) async -> String? {
+        let latch = Latch()
+        return await withCheckedContinuation { continuation in
+            latch.waiting = continuation
+            func settle(_ result: String?) {
+                guard let waiting = latch.waiting else { return }
+                latch.waiting = nil
+                waiting.resume(returning: result)
+            }
+            Task { @MainActor in settle(await work()) }
+            Task { @MainActor in
+                try? await Task.sleep(for: limit)
+                settle(nil)
+            }
+        }
+    }
+
     func receive(_ message: LiveFrameMessage) {
         switch message {
         case .ready:
@@ -128,6 +180,7 @@ final class LiveScreenSession {
         case .escape:
             Task { [weak self] in
                 guard let self else { return }
+                await self.captureStill()
                 await self.close()
                 self.onSleep?()
             }
@@ -186,6 +239,7 @@ final class LiveScreenSession {
 
     func close() async {
         closed = true
+        stillTask?.cancel()
         let id = session
         session = ""
         await closeEngine(id)
@@ -203,6 +257,7 @@ final class LiveScreenSession {
         selectOnReady = nil
         solicitedSrc = nil
         document = ""
+        hasPainted = false
         loadID += 1
         state = .opening
         if !old.isEmpty { _ = await engine.liveClose(session: old) }
@@ -299,6 +354,8 @@ final class LiveScreenHost {
     private(set) var session: LiveScreenSession?
     @ObservationIgnored private let store: BoardStore
     @ObservationIgnored private let engine: any LiveEngine
+    /// A live screen's page, as the sleeping picture for the board screen with this id.
+    @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String) -> Void)?
 
     init(store: BoardStore, engine: any LiveEngine) {
         self.store = store
@@ -323,6 +380,7 @@ final class LiveScreenHost {
             guard let self, let next, self.session === next else { return }
             self.session = nil
         }
+        next.onStill = { [weak self] html in self?.onStill?(screenID, html) }
         session = next
         Task {
             await previous?.close()
@@ -336,10 +394,13 @@ final class LiveScreenHost {
         sleep()
     }
 
+    /// Puts the screen to sleep. Its page is copied first, so the picture it sleeps with is how it was left.
     func sleep() {
-        guard let session else { return }
-        let closing = session
-        self.session = nil
-        Task { await closing.close() }
+        guard let closing = session else { return }
+        Task {
+            await closing.captureStill()
+            if self.session === closing { self.session = nil }
+            await closing.close()
+        }
     }
 }

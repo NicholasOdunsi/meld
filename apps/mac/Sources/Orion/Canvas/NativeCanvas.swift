@@ -37,7 +37,9 @@ struct NativeCanvasHost: View {
             let store = frame.boardStore(for: roomID)
             NativeCanvasView(
                 store: store, images: frame.boardImages, engine: frame, frame: frame,
-                screenImage: { screenImage(for: $0, in: store) }
+                screenPicture: { screenPicture(for: $0, size: $1, in: store) },
+                picturesVersion: { screenPictures.version &+ ScreenCardStore.shared.images.count },
+                onStill: { keepStill($1, for: $0, in: store) }
             )
             // A new room is a new board, with its own pointer state.
             .id(roomID)
@@ -123,18 +125,69 @@ struct NativeCanvasHost: View {
         store.camera = BoardCamera.fitting(BoardGeometry.bounds(of: element), in: store.viewSize, maxZoom: 1)
     }
 
-    /// `ds-<uuid>` frames show the design screen's picture. Other frames are board-only screens.
-    private func screenImage(for boardScreenID: String, in store: BoardStore) -> NSImage? {
+    /// How long a design screen waits for the web page's own picture before the Mac draws it.
+    private static let cardGrace = Duration.milliseconds(1500)
+
+    /// What a sleeping screen frame draws. In order: a picture already made for this version (or
+    /// taken from the screen while it was awake), the picture the web page prepared, then one the
+    /// Mac makes itself. Pasted and React screens have no web picture, so the Mac draws those.
+    private func screenPicture(for boardScreenID: String, size: CGSize, in store: BoardStore) -> SleepingScreen {
         let prefix = "ds-"
         if boardScreenID.hasPrefix(prefix) {
-            let designID = String(boardScreenID.dropFirst(prefix.count)).lowercased()
-            guard let screen = frame.visibleStream?.screens.first(where: { $0.id.lowercased() == designID }) else {
-                return nil
-            }
-            return ScreenCardStore.shared.image(for: screen)
+            return designPicture(for: boardScreenID, size: size, in: store)
         }
-        guard let screen = store.document.screens.first(where: { $0.id == boardScreenID }) else { return nil }
-        return screenPictures.image(for: screen, renderedAt: frameSize(of: boardScreenID, in: store))
+        guard let screen = store.document.screens.first(where: { $0.id == boardScreenID }) else { return .unavailable }
+        return screenPictures.screen(
+            frame: boardScreenID, roomID: store.roomID, revision: "r\(screen.rev)", size: size, source: .html(screen.html))
+    }
+
+    private func designPicture(for boardScreenID: String, size: CGSize, in store: BoardStore) -> SleepingScreen {
+        let designID = String(boardScreenID.dropFirst("ds-".count)).lowercased()
+        let screen = frame.visibleStream?.screens.first { $0.id.lowercased() == designID }
+        let roomID = store.roomID
+        let known = screenPictures.screen(
+            frame: boardScreenID, roomID: roomID, revision: screen?.versionID, size: size, source: nil)
+        if known.phase == .ready { return known }
+        if let screen, let card = ScreenCardStore.shared.image(for: screen) {
+            return SleepingScreen(image: card, phase: .ready)
+        }
+        guard let screen else {
+            // Before the stream has loaded, the screen may still turn up. After, it's gone.
+            return frame.visibleStream == nil || known.image != nil ? known : .unavailable
+        }
+        guard screen.state != .failed else { return known.image == nil ? .unavailable : known }
+        guard screen.state == .built, screen.versionID != nil else { return known }
+        let engine = frame
+        return screenPictures.screen(
+            frame: boardScreenID, roomID: roomID, revision: screen.versionID, size: size,
+            source: .live { size in
+                try? await Task.sleep(for: Self.cardGrace)
+                if let card = ScreenCardStore.shared.image(for: screen) { return card }
+                return await Self.renderLive(engine: engine, roomID: roomID, boardScreenID: boardScreenID, size: size)
+            })
+    }
+
+    /// Opens the screen in the engine, draws it once, and closes it again. Nothing is saved.
+    private static func renderLive(engine: any LiveEngine, roomID: String, boardScreenID: String, size: CGSize) async -> NSImage? {
+        let opened = await engine.liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: nil)
+        guard case .ok(let session, let document, _, _, _, _) = opened else { return nil }
+        let image = await ScreenSnapshotter.renderLive(document: document, size: size)
+        _ = await engine.liveClose(session: session)
+        return image
+    }
+
+    /// The live screen's page, as it was when last looked at. It becomes the sleeping picture.
+    private func keepStill(_ html: String, for boardScreenID: String, in store: BoardStore) {
+        let size = frameSize(of: boardScreenID, in: store)
+        let revision: String?
+        if boardScreenID.hasPrefix("ds-") {
+            let designID = String(boardScreenID.dropFirst("ds-".count)).lowercased()
+            revision = frame.visibleStream?.screens.first { $0.id.lowercased() == designID }?.versionID
+        } else {
+            revision = store.document.screens.first { $0.id == boardScreenID }.map { "r\($0.rev)" }
+        }
+        let roomID = store.roomID
+        Task { await screenPictures.adopt(html: html, frame: boardScreenID, roomID: roomID, revision: revision, size: size) }
     }
 
     private func frameSize(of boardScreenID: String, in store: BoardStore) -> CGSize {
