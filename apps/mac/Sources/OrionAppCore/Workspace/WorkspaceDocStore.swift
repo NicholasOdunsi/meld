@@ -3,6 +3,10 @@ import Foundation
 public struct WorkspaceDoc: Codable, Equatable, Sendable {
     public var title: String
     public var body: String
+    // Optional so both existing JSON drafts and plain-text Waly drafts still load.
+    public var richText: Data?
+    public var originalFile: URL?
+    public var importFailed: Bool?
     public init(title: String, body: String) { self.title = title; self.body = body }
     public static let empty = WorkspaceDoc(title: "", body: "")
 }

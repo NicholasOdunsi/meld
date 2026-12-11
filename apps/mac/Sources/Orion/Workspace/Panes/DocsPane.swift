@@ -4,7 +4,7 @@ import OrionDesignSystem
 import Quartz
 import SwiftUI
 
-/// A dropped file shows in Quick Look. Drafts are saved locally as you type.
+/// Only unsupported files use Quick Look. Drafts are saved locally as you type.
 struct DocsPane: View {
     let docs: WorkspaceDocsModel
     @Binding var droppedFile: URL?
@@ -73,7 +73,10 @@ struct DocsPane: View {
                 VStack(alignment: .leading, spacing: OrionSpacing.xs) {
                     padHeader
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                    growingEditor(minimumHeight: max(0, viewport.size.height - headerHeight - OrionSpacing.lg * 2 - OrionSpacing.xs))
+                    if !docs.isImporting, let entry = docs.current {
+                        DocumentEditor(docs: docs, entry: entry,
+                                       minimumHeight: viewport.size.height - headerHeight - OrionSpacing.xl * 2 - OrionSpacing.xs)
+                    }
                 }
                 .padding(.horizontal, OrionSpacing.xxl)
                 .padding(.vertical, OrionSpacing.xl)
@@ -89,6 +92,7 @@ struct DocsPane: View {
             HStack(alignment: .firstTextBaseline) {
                 TextField("Untitled", text: binding(\.title))
                     .textFieldStyle(.plain)
+                    .disabled(docs.isImporting)
                     .font(OrionFont.ui(size: 28, weight: .semibold))
                 if docs.documents.entries.count > 1 {
                     Menu("Documents") {
@@ -103,7 +107,17 @@ struct DocsPane: View {
             if let error = docs.saveError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
-            if doc.body.isEmpty {
+            if docs.isImporting {
+                Text("Importing…").font(.caption).foregroundStyle(.secondary)
+            } else if let url = doc.originalFile {
+                HStack {
+                    if doc.importFailed == true { Text("Couldn't read this file.") }
+                    Button(url.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        .buttonStyle(.link)
+                        .help("Show original in Finder")
+                }
+                .font(.caption)
+            } else if doc.body.isEmpty {
                 HStack(spacing: OrionSpacing.xs) {
                     Text("Start typing or")
                     Button(action: importFile) {
@@ -120,28 +134,10 @@ struct DocsPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The measuring text grows the editor with its content, so only the outer
-    /// document scrolls and the title travels with the body.
-    private func growingEditor(minimumHeight: CGFloat) -> some View {
-        Text(doc.body + "\n ")
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, OrionSpacing.xs)
-            .hidden()
-            .accessibilityHidden(true)
-            .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
-            .overlay {
-                TextEditor(text: binding(\.body))
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .scrollDisabled(true)
-            }
-            .font(OrionFont.ui(size: 15))
-    }
-
     private func importFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK { droppedFile = panel.url }
+        if panel.runModal() == .OK, let url = panel.url, !docs.importFile(url) { droppedFile = url }
     }
 }
 
