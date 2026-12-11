@@ -191,25 +191,113 @@ struct InspectorIconChoice<Option: Hashable>: View {
 }
 
 /// The filled box every compact field sits in. A focused field gets the focus ring.
+/// `onTap` is a click that missed the controls inside, such as the padding around a number.
 struct InspectorFieldBox: ViewModifier {
     var focused = false
+    var onTap: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, OrionSpacing.xs)
             .frame(minHeight: Inspector.fieldHeight)
-            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
+            .background { fill }
             .overlay {
                 RoundedRectangle(cornerRadius: OrionRadius.small)
                     .strokeBorder(focused ? OrionColorRole.focus.resolve(in: scheme) : Color.clear, lineWidth: OrionSize.border)
+                    .allowsHitTesting(false)
             }
+    }
+
+    @ViewBuilder
+    private var fill: some View {
+        let colour = OrionColorRole.surfaceStrong.resolve(in: scheme)
+        if let onTap {
+            RoundedRectangle(cornerRadius: OrionRadius.small)
+                .fill(colour)
+                .contentShape(.rect)
+                .onTapGesture(perform: onTap)
+        } else {
+            RoundedRectangle(cornerRadius: OrionRadius.small)
+                .fill(colour)
+        }
     }
 }
 
 extension View {
-    func inspectorFieldBox(focused: Bool = false) -> some View {
-        modifier(InspectorFieldBox(focused: focused))
+    func inspectorFieldBox(focused: Bool = false, onTap: (() -> Void)? = nil) -> some View {
+        modifier(InspectorFieldBox(focused: focused, onTap: onTap))
+    }
+
+    /// Clicks on the empty part of a text box focus it. While it is idle the target sits in front of the
+    /// text; once focused, clicks pass through to the text field so the cursor can move.
+    func inspectorFieldTap(_ focused: FocusState<Bool>.Binding, selectAll: Bool) -> some View {
+        modifier(InspectorFieldTap(focused: focused, selectAll: selectAll))
+    }
+}
+
+/// A click in an inspector text box. Selects the whole value when `selectAll` is set and the field was
+/// already focused; a new focus selects from `InspectorFieldTap` once the field editor exists.
+@MainActor
+func focusInspectorField(_ focused: FocusState<Bool>.Binding, selectAll: Bool) {
+    if focused.wrappedValue {
+        guard selectAll else { return }
+        selectInspectorFieldText { focused.wrappedValue }
+    } else {
+        focused.wrappedValue = true
+    }
+}
+
+/// Selects the whole value in the focused text field. Focus moves on this turn; the field editor is ready
+/// on the next, and sometimes the one after that.
+@MainActor
+func selectInspectorFieldText(while stillFocused: @escaping @MainActor () -> Bool) {
+    Task { @MainActor in
+        guard stillFocused() else { return }
+        if !selectInspectorFieldTextNow() {
+            Task { @MainActor in
+                guard stillFocused() else { return }
+                _ = selectInspectorFieldTextNow()
+            }
+        }
+    }
+}
+
+@MainActor
+private func selectInspectorFieldTextNow() -> Bool {
+    let responder = NSApp.keyWindow?.firstResponder
+    if let editor = responder as? NSText {
+        editor.selectAll(nil)
+        return true
+    }
+    if let field = responder as? NSTextField {
+        if let editor = field.currentEditor() {
+            editor.selectAll(nil)
+        } else {
+            field.selectText(nil)
+        }
+        return true
+    }
+    return false
+}
+
+/// The hit target for an inspector text box. See `inspectorFieldTap`.
+private struct InspectorFieldTap: ViewModifier {
+    var focused: FocusState<Bool>.Binding
+    var selectAll: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                Color.clear
+                    .contentShape(.rect)
+                    .allowsHitTesting(!focused.wrappedValue)
+                    .onTapGesture { focused.wrappedValue = true }
+            }
+            .onChange(of: focused.wrappedValue) { _, isFocused in
+                guard isFocused, selectAll else { return }
+                selectInspectorFieldText { focused.wrappedValue }
+            }
     }
 }
 
@@ -272,6 +360,7 @@ enum InspectorScrub: Equatable {
 
 /// A compact number field: a handle on the left, the number on the right. Dragging the handle left or right
 /// changes the number, Up and Down step it (Shift steps by 10), and typing commits once on Return or blur.
+/// A click anywhere in the rounded box, other than the handle, focuses the number and selects it.
 /// With an icon for its handle, the number sits next to the icon, as in a design tool's half-width fields.
 struct InspectorNumberField: View {
     /// The handle's text, such as X or Thickness. An icon replaces it when given.
@@ -303,26 +392,11 @@ struct InspectorNumberField: View {
     var body: some View {
         HStack(spacing: OrionSpacing.xxs) {
             handle
-            if icon == nil {
-                HStack(spacing: 0) {
-                    textField.multilineTextAlignment(.trailing)
-                    suffix
-                }
-            } else {
-                HStack(spacing: 0) {
-                    // The field is as wide as its number, so the suffix follows it.
-                    Text(draft.isEmpty ? "Mixed" : draft)
-                        .font(Inspector.valueFont)
-                        .monospacedDigit()
-                        .fixedSize()
-                        .hidden()
-                        .overlay(alignment: .leading) { textField.multilineTextAlignment(.leading) }
-                    suffix
-                    Spacer(minLength: 0)
-                }
-            }
+            valueArea
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .inspectorFieldTap($focused, selectAll: true)
         }
-        .inspectorFieldBox(focused: focused)
+        .inspectorFieldBox(focused: focused, onTap: { focusInspectorField($focused, selectAll: true) })
         .frame(maxWidth: .infinity)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
@@ -353,6 +427,36 @@ struct InspectorNumberField: View {
             .accessibilityLabel(title)
     }
 
+    /// The number fills the box. With an icon, the suffix stays next to the digits and clicks pass through it.
+    @ViewBuilder
+    private var valueArea: some View {
+        if icon == nil {
+            HStack(spacing: 0) {
+                textField
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                suffix
+            }
+        } else {
+            ZStack(alignment: .leading) {
+                textField
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                HStack(spacing: 0) {
+                    Text(draft.isEmpty ? "Mixed" : draft)
+                        .font(Inspector.valueFont)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .hidden()
+                        .accessibilityHidden(true)
+                    suffix
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
     @ViewBuilder
     private var suffix: some View {
         if !rules.suffix.isEmpty, !draft.isEmpty {
@@ -360,6 +464,7 @@ struct InspectorNumberField: View {
                 .font(Inspector.valueFont)
                 .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
     }
 

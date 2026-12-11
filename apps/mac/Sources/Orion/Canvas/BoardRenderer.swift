@@ -15,7 +15,6 @@ struct BoardRenderer {
 
     func draw(_ elements: [BoardElement], selection: Set<String>, marquee: CGRect?, editingTextID: String?,
               in context: inout GraphicsContext, size: CGSize) {
-        drawGrid(in: &context, size: size)
         let visible = camera.visibleSceneRect(viewSize: size).insetBy(dx: -64, dy: -64)
         var scene = context
         scene.scaleBy(x: camera.zoom, y: camera.zoom)
@@ -192,21 +191,6 @@ struct BoardRenderer {
     }
 
     // MARK: Chrome
-
-    private func drawGrid(in context: inout GraphicsContext, size: CGSize) {
-        let step = (camera.zoom >= 0.4 ? 24.0 : 120.0) * camera.zoom
-        guard step >= 6 else { return }
-        let origin = camera.toView(CGPoint.zero)
-        var y = origin.y.truncatingRemainder(dividingBy: step)
-        while y < size.height {
-            var x = origin.x.truncatingRemainder(dividingBy: step)
-            while x < size.width {
-                context.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)), with: .color(gridColor.opacity(0.5)))
-                x += step
-            }
-            y += step
-        }
-    }
 
     private func drawSelection(_ selected: [BoardElement], in context: inout GraphicsContext) {
         guard !selected.isEmpty else { return }

@@ -129,7 +129,7 @@ struct WalyControllerTests {
         let area = try #require(asked.last)
         #expect(area.midX == pointer.x && area.midY == pointer.y)
 
-        // Outside every pane (the dotted surface, the tool palette): nothing to name.
+        // Outside every pane (the plain surface, the tool palette): nothing to name.
         #expect(await WalyCapture.pointed(at: CGPoint(x: 5, y: 5), model: model) == nil)
         #expect(await WalyCapture.circles(for: [[CGPoint(x: 2, y: 2), CGPoint(x: 8, y: 8)]], model: model).isEmpty)
     }

@@ -218,6 +218,7 @@ struct InspectorColourField: View {
     /// Board colours show as the board draws them.
     var display: ColourDisplay = .asStored
     let onEvent: (ColourPickerEvent) -> Void
+    @FocusState private var hexFocused: Bool
 
     private var parsed: PickerRGBA? { InspectorColour.parseStored(value) }
 
@@ -225,7 +226,8 @@ struct InspectorColourField: View {
         HStack(spacing: OrionSpacing.xs) {
             ColourSwatchButton(title: title, value: value, isNone: isNone, alpha: alpha, enabled: enabled,
                                presets: presets, display: display, onEvent: onEvent)
-            ColourHexInput(title: "\(title) hex", colour: parsed.map(display.shown), placeholder: emptyLabel, enabled: enabled) { typed in
+            ColourHexInput(title: "\(title) hex", colour: parsed.map(display.shown), placeholder: emptyLabel,
+                           enabled: enabled, focused: $hexFocused) { typed in
                 let shownAlpha = PickerRGBA(red: typed.red, green: typed.green, blue: typed.blue, alpha: parsed?.alpha ?? 1)
                 commit(display.storedHex(forShown: shownAlpha, withAlpha: alpha))
             }
@@ -236,7 +238,7 @@ struct InspectorColourField: View {
                 }
             }
         }
-        .inspectorFieldBox()
+        .inspectorFieldBox(onTap: { focusInspectorField($hexFocused, selectAll: true) })
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
     }
@@ -333,40 +335,44 @@ private struct Checkerboard: View {
 }
 
 /// Six hex digits. Return or blur commits, anything that isn't a colour puts the field back.
+/// A click anywhere in the field selects the digits.
 struct ColourHexInput: View {
     let title: String
     let colour: PickerRGBA?
     var placeholder = ""
     var enabled = true
+    var focused: FocusState<Bool>.Binding
     let commit: (PickerRGBA) -> Void
     @State private var draft = ""
     @State private var base = ""
-    @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 0) {
             // No colour shows only the placeholder, such as None.
-            if colour != nil || focused || !draft.isEmpty {
+            if colour != nil || focused.wrappedValue || !draft.isEmpty {
                 Text("#")
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                     .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
             TextField(title, text: $draft, prompt: Text(placeholder))
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-                .focused($focused)
+                .focused(focused)
                 .onSubmit(submit)
                 .accessibilityLabel(title)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .font(Inspector.valueFont)
         .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .inspectorFieldTap(focused, selectAll: true)
         .onChange(of: shown, initial: true) { _, text in
-            if !focused || draft == base { draft = text }
+            if !focused.wrappedValue || draft == base { draft = text }
             base = text
         }
-        .onChange(of: focused) { _, isFocused in if !isFocused { submit() } }
+        .onChange(of: focused.wrappedValue) { _, isFocused in if !isFocused { submit() } }
     }
 
     private var shown: String { colour.map(InspectorColour.digits) ?? "" }
@@ -403,13 +409,17 @@ struct ColourPercentInput: View {
                 .focused($focused)
                 .onSubmit(submit)
                 .accessibilityLabel(title)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             Text("%")
                 .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
         .font(Inspector.valueFont)
         .monospacedDigit()
+        .frame(maxHeight: .infinity)
         .frame(width: OrionSpacing.xl + OrionSpacing.xs)
+        .inspectorFieldTap($focused, selectAll: true)
         .onChange(of: shown, initial: true) { _, text in
             if !focused || draft == base { draft = text }
             base = text
@@ -443,6 +453,7 @@ struct ColourPickerPanel: View {
     @State private var opacity = 1.0
     @State private var dragging = false
     @State private var lastSent: String?
+    @FocusState private var hexFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
     /// The colour as it appears.
@@ -457,7 +468,7 @@ struct ColourPickerPanel: View {
             if alpha { alphaTrack }
             HStack(spacing: OrionSpacing.xs) {
                 ColourSwatch(colour: current)
-                ColourHexInput(title: "\(title) hex", colour: current) { typed in
+                ColourHexInput(title: "\(title) hex", colour: current, focused: $hexFocused) { typed in
                     choose(PickerRGBA(red: typed.red, green: typed.green, blue: typed.blue, alpha: alpha ? opacity : 1))
                 }
                 if alpha {
@@ -466,7 +477,7 @@ struct ColourPickerPanel: View {
                     }
                 }
             }
-            .inspectorFieldBox()
+            .inspectorFieldBox(onTap: { focusInspectorField($hexFocused, selectAll: true) })
             if !presets.isEmpty { presetRow }
         }
         .padding(OrionSpacing.sm)
