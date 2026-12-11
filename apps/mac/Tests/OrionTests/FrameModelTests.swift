@@ -78,6 +78,18 @@ struct FrameModelTests {
         #expect(waly.reply?.text == "Added your drawing to Canvas")
     }
 
+    @Test func walyReadsLegacyDocumentsAndRejectsOversizedHTML() {
+        let legacy = ["title": "Plan", "markdown": "# Welcome"]
+        #expect(WalyDocStatus.parse(["status": "ready", "document": legacy] as [String: Any])
+                == .ready(.init(title: "Plan", body: "# Welcome")))
+        var oversized = legacy
+        oversized["html"] = String(repeating: "x", count: 30_001)
+        guard case .failed = WalyDocStatus.parse(["status": "ready", "document": oversized] as [String: Any]) else {
+            Issue.record("An oversized fragment should never replace a draft")
+            return
+        }
+    }
+
     @Test func walyWritesNewDocsAndUndoRestoresTheExactPreviousDraft() async throws {
         let frame = FrameModel()
         let commander = FakeFrameCommander()
@@ -96,8 +108,12 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        let generated = WorkspaceDoc(title: "Plan", body: "# Onboarding\n\nWelcome.")
-        commander.docReplies = [.queued("create"), .ready(generated)]
+        let html = "<h1>Onboarding</h1><p>Welcome.</p>"
+        let generated = WorkspaceDoc(title: "Plan", body: "Onboarding\n\nWelcome.", html: html)
+        commander.docReplies = [.queued("create"), .parse([
+            "status": "ready",
+            "document": ["title": generated.title, "markdown": generated.body, "html": html],
+        ] as [String: Any])]
         await WalyDocuments.write("Write an onboarding plan", edit: false, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect(commander.docCalls.first?["current"] is NSNull)
@@ -107,12 +123,14 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        commander.docReplies = [.queued("edit"), .ready(.init(title: "Unchanged title", body: "Revised"))]
-        await WalyDocuments.write("Revise the draft", edit: true, roomID: "main",
+        let formatted = #"<h1>Onboarding</h1><p><strong><span style="color: blue">Welcome.</span></strong></p>"#
+        commander.docReplies = [.queued("edit"), .ready(.init(title: "Ignored", body: generated.body, html: formatted))]
+        await WalyDocuments.write("Make Welcome bold and blue", edit: true, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect((commander.docCalls[2]["current"] as? [String: String])?["markdown"] == generated.body)
+        #expect((commander.docCalls[2]["current"] as? [String: String])?["html"] == generated.html)
         #expect(model.docs.current?.id == opened.id)
-        #expect(model.docs.current?.doc == .init(title: "Plan", body: "Revised"))
+        #expect(model.docs.current?.doc == .init(title: "Plan", body: generated.body, html: formatted))
         WalyDocuments.undo(model: model, waly: waly)
         #expect(model.docs.current == opened)
         #expect(store.loadDocuments(projectID: "p1").selected == opened)

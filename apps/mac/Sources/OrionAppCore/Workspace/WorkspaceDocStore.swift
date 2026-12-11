@@ -2,8 +2,17 @@ import Foundation
 
 public struct WorkspaceDoc: Codable, Equatable, Sendable {
     public var title: String
-    public var body: String
-    public init(title: String, body: String) { self.title = title; self.body = body }
+    /// Plain text for search and legacy clients, or Markdown before the first edit.
+    public var body: String {
+        didSet { if body != oldValue { html = nil } }
+    }
+    /// Authoritative formatted content. Older drafts decode without this field.
+    public var html: String?
+    public init(title: String, body: String, html: String? = nil) {
+        self.title = title
+        self.body = body
+        self.html = html
+    }
     public static let empty = WorkspaceDoc(title: "", body: "")
 }
 

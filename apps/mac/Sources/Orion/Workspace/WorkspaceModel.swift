@@ -55,7 +55,16 @@ final class WorkspaceModel {
     private(set) var flashing: WorkspaceTool?
     var waly: WalyMessage?
     /// File or text currently previewed in Docs.
-    var droppedFile: URL?
+    var droppedFile: URL? {
+        didSet {
+            // A newer drop or leaving the preview supersedes any pending import.
+            documentImport?.cancel()
+            documentImport = nil
+            documentImportMessage = nil
+        }
+    }
+    private(set) var documentImport: Task<Void, Never>?
+    private(set) var documentImportMessage: String?
     var droppedText: String?
     /// URL the Browser pane should show next.
     var browserURL: URL?
@@ -158,11 +167,31 @@ final class WorkspaceModel {
         }
     }
 
+    func importFile(_ url: URL) {
+        droppedFile = url
+        droppedText = nil
+        guard let format = WorkspaceDocumentImport(url: url) else { return }
+        documentImportMessage = format == .pdf ? "Extracting PDF text…" : "Opening document…"
+        documentImport = Task { [weak self] in
+            let draft = await format.extract(from: url)
+            guard let self, !Task.isCancelled else { return }
+            self.documentImport = nil
+            guard let draft else {
+                self.documentImportMessage = "Preview only. No readable text could be imported from this file."
+                return
+            }
+            guard self.docs.create(draft) else {
+                self.documentImportMessage = "Couldn’t save an editable copy. The original file is unchanged."
+                return
+            }
+            self.droppedFile = nil
+        }
+    }
+
     func receive(_ item: DroppedItem) {
         switch item {
         case .file(let url):
-            droppedFile = url
-            droppedText = nil
+            importFile(url)
         case .githubRepo(let owner, let repo, let url):
             dismissWalyActions()
             githubRepository = "\(owner)/\(repo.hasSuffix(".git") ? String(repo.dropLast(4)) : repo)"
@@ -177,7 +206,7 @@ final class WorkspaceModel {
         case .text(let text):
             guard !text.isEmpty else { return }
             droppedFile = nil
-            droppedText = text
+            droppedText = docs.create(WorkspaceDoc(title: "", body: text)) ? nil : text
         }
         if !panes.tools.contains(item.tool) { request(item.tool) }
         waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)

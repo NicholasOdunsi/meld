@@ -28,6 +28,19 @@ enum WalyDocuments {
             }
         }
 
+        if let original, let format = SelectionFormat(request),
+           let revised = await model.docs.editor?.formattedSelection(format, in: original) {
+            guard current() else { return }
+            guard model.droppedFile == nil, model.droppedText == nil, model.docs.current == original,
+                  model.docs.replace(original, with: revised) else {
+                fail(model.docs.saveError ?? "The open draft changed. Select the text and try again.")
+                return
+            }
+            model.walyDocUndo = .init(previous: original, applied: .init(id: original.id, doc: revised))
+            waly.apply(.needsYou)
+            return
+        }
+        guard current() else { return }
         waly.apply(.working)
         waly.say(.init(text: edit ? "Revising your doc…" : "Writing your doc…", style: .bubble))
         let start = await frame.startWalyDoc(roomID: roomID, request: request, current: original?.doc)
@@ -49,7 +62,7 @@ enum WalyDocuments {
                         fail("The open draft changed while I was writing. Ask me again to revise the latest draft.")
                         return
                     }
-                    let revised = WorkspaceDoc(title: original.doc.title, body: generated.body)
+                    let revised = WorkspaceDoc(title: original.doc.title, body: generated.body, html: generated.html)
                     guard model.docs.replace(original, with: revised) else {
                         fail(model.docs.saveError ?? "I couldn’t save the revision.")
                         return

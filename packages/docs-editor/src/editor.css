@@ -1,0 +1,160 @@
+/* OrionSpacing, OrionSize, OrionRadius and OrionColorRole in webview units. */
+:root {
+  color-scheme: light dark;
+  font: 100% -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --xxs: .25rem;
+  --xs: .5rem;
+  --sm: .75rem;
+  --md: 1rem;
+  --lg: 1.5rem;
+  --xl: 2rem;
+  --xxl: 3rem;
+  --radius-small: .375rem;
+  --radius-medium: .75rem;
+  --width: 45rem;
+  --hairline: .0625rem;
+  --bar: 2.75rem;
+  --hit: 1.875rem;
+  --gutter: clamp(var(--sm), 6vw, var(--xxl));
+  --black: rgb(9, 9, 9);
+  --white: rgb(249, 249, 249);
+  --canvas: light-dark(var(--white), var(--black));
+  --text: light-dark(var(--black), var(--white));
+  --secondary: color-mix(in srgb, var(--text) 76%, transparent);
+  --muted: color-mix(in srgb, var(--text) 47%, transparent);
+  --border: color-mix(in srgb, var(--text) 18%, transparent);
+  --surface: color-mix(in srgb, var(--text) 7%, transparent);
+  --accent: light-dark(rgb(81,81,252), rgb(0,225,243));
+  --selected: color-mix(in srgb, var(--accent) 13%, transparent);
+  --sheet: light-dark(white, rgb(34,34,35));
+  --shadow: 0 var(--xs) var(--xl) rgb(0 0 0 / .16), 0 var(--xxs) var(--xs) rgb(0 0 0 / .05);
+  --ink-1: rgb(121, 123, 128);
+  --ink-2: rgb(220, 65, 68);
+  --ink-3: rgb(215, 106, 32);
+  --ink-4: rgb(176, 135, 20);
+  --ink-5: rgb(0, 144, 108);
+  --ink-6: rgb(51, 119, 225);
+  --ink-7: rgb(142, 91, 210);
+  --ink-8: rgb(206, 73, 145);
+  color: var(--text);
+  background: var(--canvas);
+  accent-color: var(--accent);
+  scroll-padding-top: var(--bar);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+[hidden] { display: none !important }
+button, input { color: inherit; font: inherit }
+nav, aside { font-size: .8125rem; -webkit-user-select: none; user-select: none }
+nav, nav section, button, form, small { display: flex; align-items: center }
+nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-inline: auto;
+  width: min(100%, var(--width));
+  height: var(--bar);
+  padding-inline: var(--xs);
+  background: color-mix(in srgb, var(--canvas) 90%, transparent);
+  -webkit-backdrop-filter: blur(var(--md));
+  backdrop-filter: blur(var(--md));
+  border-bottom: var(--hairline) solid var(--border);
+  color: var(--secondary);
+}
+nav section { flex: none }
+nav section ~ section { border-left: var(--hairline) solid var(--border); margin-left: var(--xxs); padding-left: var(--xxs) }
+button {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-small);
+  padding: 0;
+  height: var(--hit);
+  min-width: var(--hit);
+  justify-content: center;
+  gap: var(--xxs);
+  cursor: pointer;
+  flex: none;
+}
+button:hover, button[aria-expanded=true], button.chosen { background: var(--surface); color: var(--text) }
+button:active { background: var(--border) }
+button:focus-visible, input:focus-visible { outline: var(--hairline) solid var(--accent) }
+button[aria-pressed=true] { color: var(--accent); background: var(--selected) }
+button:disabled { opacity: .35; cursor: default; background: transparent }
+svg { width: var(--md); height: var(--md); stroke-width: 1.85; flex: none }
+.block, .size { justify-content: space-between; padding: 0 var(--xxs) 0 var(--xs); font-weight: 500; white-space: nowrap }
+.block { width: 7.875rem }
+.size { min-width: var(--xxl); font-variant-numeric: tabular-nums }
+.block svg, .size svg, small svg { width: var(--sm); height: var(--sm); color: var(--secondary) }
+nav > button { margin-left: auto }
+aside {
+  position: fixed;
+  z-index: 3;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-width: calc(100vw - var(--md));
+  padding: var(--xxs);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow);
+  background: var(--sheet);
+}
+.commands { width: 14rem; height: fit-content }
+.commands button { width: 100%; padding-inline: var(--xs); justify-content: start; gap: var(--xs) }
+.commands svg { color: var(--secondary) }
+.commands svg:last-child, kbd { margin-left: auto; color: var(--muted); font: inherit; font-size: var(--sm) }
+small { font-size: var(--sm); color: var(--secondary); font-weight: 550; gap: var(--xxs); padding: var(--xs) }
+small input[type=color] { margin-left: auto; width: var(--lg); height: var(--md); border: none; padding: 0; background: transparent; cursor: pointer }
+.palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--xxs); padding: var(--xxs) }
+.palette button { font-weight: 600; border: var(--hairline) solid var(--border); min-width: 0; width: min(8vw, var(--hit)) }
+.palette button:hover { outline: var(--hairline) solid var(--accent) }
+form { padding: var(--xxs); gap: var(--xs) }
+form input { width: 14rem; min-width: 0; border: none; background: var(--surface); padding: var(--xs); border-radius: var(--radius-small) }
+.apply { color: var(--accent); padding-inline: var(--xs); font-weight: 600 }
+
+main { max-width: var(--width); margin: auto }
+.tiptap {
+  outline: none;
+  padding: var(--lg) var(--gutter) 30vh;
+  min-height: calc(100vh - var(--bar));
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+  caret-color: var(--accent);
+}
+.tiptap ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent) }
+.tiptap :where(p, ul, ol, blockquote, pre, .tableWrapper) { margin: .48em 0 }
+.tiptap :is(h1,h2,h3,h4,h5,h6) { line-height: 1.27; font-weight: 650; letter-spacing: -.02em; margin: 1.1em 0 .35em }
+.tiptap h1 { font-size: 1.875rem }
+.tiptap h2 { font-size: var(--lg) }
+.tiptap h3 { font-size: 1.25rem }
+.tiptap h4 { font-size: 1.125rem }
+.tiptap h5 { font-size: var(--md) }
+.tiptap h6 { font-size: .875rem; color: var(--secondary) }
+.tiptap > :first-child { margin-top: 0 }
+.tiptap > p.is-empty:only-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none }
+.tiptap :is(li, td, th, blockquote) p { margin: 0 }
+.tiptap :is(li, td, th) .is-empty::before { display: none }
+.tiptap :is(ul, ol) { padding-inline-start: var(--lg) }
+.tiptap li { margin-block: .16em }
+.tiptap li :is(ul, ol) { margin-block: 0 }
+.tiptap ul[data-type=taskList] { list-style: none; padding: 0 }
+.tiptap ul[data-type=taskList] > li { display: flex; gap: var(--xs) }
+.tiptap li > label { flex: none; user-select: none; -webkit-user-select: none }
+.tiptap li > label + * { flex: 1; min-width: 0 }
+.tiptap input[type=checkbox] { width: var(--md); height: var(--md); margin: 0; vertical-align: -.12em; cursor: pointer }
+.tiptap li[data-checked=true] > label + * > p { color: var(--muted); text-decoration: line-through }
+.tiptap blockquote { padding: var(--xxs) var(--md); border-left: .2em solid var(--secondary); color: var(--secondary) }
+.tiptap hr { border: none; border-top: var(--hairline) solid var(--border); margin: var(--lg) 0 }
+.tiptap a { color: var(--accent); text-decoration: underline; text-underline-offset: .16em; cursor: text }
+.tiptap mark { background: rgb(255 210 0 / .33); color: inherit; border-radius: .16em }
+.tiptap code { font: .9em ui-monospace, Menlo, monospace; background: var(--surface); padding: .14em .32em; border-radius: var(--radius-small); color: var(--ink-2) }
+.tiptap pre { padding: var(--md); background: var(--surface); border-radius: var(--radius-medium); tab-size: 2; white-space: pre-wrap }
+.tiptap pre code { background: none; color: inherit; padding: 0 }
+.tiptap img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-small); margin: var(--md) 0 }
+.tiptap .ProseMirror-selectednode { outline: .125rem solid var(--accent) }
+.tiptap .tableWrapper { overflow-x: auto }
+.tiptap table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: .9375rem }
+.tiptap :is(th, td) { position: relative; min-width: var(--xxl); border: var(--hairline) solid var(--border); padding: var(--xs) var(--sm); vertical-align: top; text-align: start }
+.tiptap th { font-weight: 600; background: var(--surface) }
+.tiptap .selectedCell::after { content: ''; position: absolute; inset: 0; background: var(--selected); pointer-events: none }
+.tiptap .column-resize-handle { position: absolute; inset: 0 -.125rem 0 auto; width: var(--xxs); background: var(--accent); pointer-events: none }
+.tiptap.resize-cursor { cursor: col-resize }

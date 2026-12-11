@@ -5,6 +5,7 @@ import OrionAppCore
 /// The writing pad and Waly edit the same project drafts on the main actor.
 @MainActor @Observable
 final class WorkspaceDocsModel {
+    @ObservationIgnored weak var editor: DocumentEditor.Coordinator?
     private let projectID: String
     private let store: WorkspaceDocStore
     private(set) var documents: WorkspaceDocuments

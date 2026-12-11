@@ -548,7 +548,8 @@ struct WorkspaceScreen: View {
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(docs: model.docs,
+            DocsPane(docs: model.docs, importDocument: { model.importFile($0) },
+                     isImportingDocument: model.documentImport != nil, documentImportMessage: model.documentImportMessage,
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:
