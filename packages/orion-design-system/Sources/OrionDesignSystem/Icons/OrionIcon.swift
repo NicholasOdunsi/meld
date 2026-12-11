@@ -17,7 +17,7 @@ public enum OrionIcon: String, CaseIterable, Sendable {
     case minus, magnifyingGlassPlus, magnifyingGlassMinus, copy, arrowLineUp, arrowLineDown
     case dropHalf, textAlignLeft, textAlignCenter, textAlignRight
     case arrowUUpLeft, arrowUUpRight, arrowsOutLineHorizontal, arrowsOutLineVertical, arrowsInLineHorizontal, boundingBox
-    case paperPlaneRight
+    case paperPlaneRight, play, stop
     /// Orion's own glyphs, drawn in Phosphor's style (see `ORION_GLYPHS` in the generator).
     case cornerRadius, strokeWeight
 
