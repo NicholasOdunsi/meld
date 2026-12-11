@@ -26,6 +26,7 @@ private struct LiveWire: Decodable {
     let editable: Bool?
     let fields: [String: FieldState]?
     let label: String?
+    let tag: String?
     let src: String?
     let canUndo: Bool?
     let canRedo: Bool?
@@ -68,9 +69,10 @@ public enum LiveOpenResult: Equatable, Sendable, Decodable {
     }
 }
 
-/// What `live.inspect` answers. `fields` is null when the element can't be read.
+/// What `live.inspect` answers. `fields` is null when the element can't be read. `tag` is the name the element
+/// is written with ("img", "div"); older pages leave it out.
 public enum LiveInspectResult: Equatable, Sendable, Decodable {
-    case ok(fields: [String: FieldState]?, label: String)
+    case ok(fields: [String: FieldState]?, label: String, tag: String? = nil)
     case error(String)
 
     public static func parse(_ json: String) -> Self { parseLive(json, fallback: .error(liveParseFailure)) }
@@ -80,7 +82,7 @@ public enum LiveInspectResult: Equatable, Sendable, Decodable {
         switch wire.status {
         case "ok":
             guard let label = wire.label else { throw LiveDecoding.bad }
-            self = .ok(fields: wire.fields, label: label)
+            self = .ok(fields: wire.fields, label: label, tag: wire.tag.map { String($0.prefix(64)) })
         case "error":
             self = .error(wire.message ?? "")
         default:

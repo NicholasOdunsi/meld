@@ -148,12 +148,23 @@ describe("createLiveEngine: tweak, inspect and history", () => {
     const inspected = await parse(engine.inspect({ session, src: HEADING }));
     expect(inspected).toMatchObject({ status: "ok", fields: { text: { editable: true, value: "Welcome" } } });
     expect(typeof inspected.label).toBe("string");
+    expect(inspected.tag).toBe("h1");
     const tweaked = await parse(engine.tweak({ session, src: HEADING, tweak: { field: "text", value: "Hello" } }));
     expect(tweaked.status).toBe("ok");
     expect(tweaked.document).toContain("Hello");
     expect(tweaked).toMatchObject({ canUndo: true, canRedo: false });
     const edited = CODE.replace("Welcome", '{"Hello"}');
     expect(tweaked.src).toBe(`App.tsx:${edited.indexOf("<h1>")}:${edited.indexOf("</h1>") + "</h1>".length}`);
+  });
+
+  it("names the picked element's tag, so the Mac can show image controls for an image", async () => {
+    const code = 'export default function App() { return <main><img src="/a.png" alt="" /></main>; }';
+    const { engine } = setup({ source: { ...REACT, files: { "App.tsx": code } } });
+    const session = await openScreen(engine);
+    const start = code.indexOf("<img");
+    const src = `App.tsx:${start}:${code.indexOf("/>") + 2}`;
+    expect(await parse(engine.inspect({ session, src }))).toMatchObject({ status: "ok", tag: "img" });
+    expect(await parse(engine.inspect({ session, src: "Missing.tsx:0:4" }))).toMatchObject({ status: "ok", tag: null });
   });
 
   it("blocks a tweak on a computed value as not-literal", async () => {

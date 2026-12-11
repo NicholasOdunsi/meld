@@ -14,7 +14,7 @@ import { detectScreenKind } from "@/features/canvas-excalidraw/paste/detect-kind
 import { buildPastedSource, tooLargeMessage } from "@/features/canvas-excalidraw/paste/paste-source";
 import type { readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
 import {
-  createSession, describeIssue, elementLabel, historyFlags, historyTarget, recordChange, sameFiles, stepHistory,
+  createSession, describeIssue, elementLabel, elementTagName, historyFlags, historyTarget, recordChange, sameFiles, stepHistory,
   type Files, type LiveSession,
 } from "./native-live-session";
 
@@ -28,10 +28,11 @@ export type LiveEngineHandlers = {
   //  → { status: "ok", session: string, document: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
   //  | { status: "error", message: string }
   inspect(input: { session: string; src: string }): Promise<string>;
-  //  → { status: "ok", fields: Record<Field, FieldState> | null, label: string }
+  //  → { status: "ok", fields: Record<Field, FieldState> | null, label: string, tag: string | null }
+  //    tag is the name the element is written with ("img", "div", "Card"), so the Mac shows the right controls.
   tweak(input: { session: string; src: string; tweak: { field: Field; value: string; index?: number } }): Promise<string>;
   //  → { status: "ok", document: string, canUndo: boolean, canRedo: boolean } | { status: "blocked", reason: "not-found" | "not-literal" }
-  history(input: { session: string; direction: "undo" | "redo" }): Promise<string>;
+  history(input: { session: string; direction: "undo" | "redo"; src?: string }): Promise<string>;
   //  → { status: "ok", document: string, canUndo: boolean, canRedo: boolean } | { status: "error", message: string }
   setCode(input: { session: string; files: Record<string, string> }): Promise<string>;
   //  → { status: "ok", document: string } | { status: "compile-error", errors: string[] }
@@ -223,7 +224,9 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
 
     inspect: handler(Schemas.inspect, (input) => withSession(input.session, (session) => session.ops(async () => {
       const fields = await compilerCall(() => deps.compiler.inspect(session.files, input.src));
-      return { status: "ok", fields, label: elementLabel(session.files, input.src, fields) };
+      return {
+        status: "ok", fields, label: elementLabel(session.files, input.src, fields), tag: elementTagName(session.files, input.src),
+      };
     }))),
 
     tweak: handler(Schemas.tweak, (input) => withSession(input.session, (session) => session.ops(async () => {

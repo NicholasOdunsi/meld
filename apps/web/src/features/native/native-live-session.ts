@@ -85,11 +85,16 @@ export function describeIssue(issue: CompileError): string {
   return `${issue.file}${issue.line ? `:${issue.line}` : ""}: ${issue.message}`;
 }
 
+// The tag name the element is written with in its source, such as "img" or "Card". Null when unreadable.
+export function elementTagName(files: Files, src: string): string | null {
+  const tag = parseElementTag(src);
+  if (!tag || !Object.hasOwn(files, tag.file)) return null;
+  return /^<([A-Za-z][\w.-]{0,63})/.exec(files[tag.file].slice(tag.start, tag.end))?.[1] ?? null;
+}
+
 // What the panel calls the element: its text, or else its tag name.
 export function elementLabel(files: Files, src: string, fields: Inspection): string {
   const text = fields?.text.value?.trim();
   if (text) return text.slice(0, 100);
-  const tag = parseElementTag(src);
-  const name = tag && Object.hasOwn(files, tag.file) ? /^<([A-Za-z][\w.-]*)/.exec(files[tag.file].slice(tag.start, tag.end))?.[1] : undefined;
-  return name ?? "Element";
+  return elementTagName(files, src) ?? "Element";
 }

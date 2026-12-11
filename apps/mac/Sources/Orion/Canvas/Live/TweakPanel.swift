@@ -2,95 +2,10 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// The rows a picked element offers, in the live field order.
-struct TweakPanelModel {
-    enum Row: Equatable {
-        case text(index: Int, value: String)
-        case colour(field: String, value: String?)
-        case number(field: String, value: String?, unit: String)
-        case weight(String?)
-        case family(String?)
-        case readOnly(field: String)
-
-        var field: String {
-            switch self {
-            case .text: "text"
-            case .colour(let field, _), .number(let field, _, _), .readOnly(let field): field
-            case .weight: "fontWeight"
-            case .family: "fontFamily"
-            }
-        }
-
-        var id: String {
-            if case .text(let index, _) = self { "text-\(index)" } else { field }
-        }
-    }
-
-    static let fieldOrder = [
-        "text", "color", "backgroundColor", "fontSize", "fontWeight", "fontFamily",
-        "padding", "gap", "borderRadius", "width", "height",
-    ]
-
-    let label: String
-    let rows: [Row]
-
-    init(fields: [String: FieldState]?, label: String) {
-        self.label = label
-        self.rows = Self.rows(from: fields)
-    }
-
-    private static let numberUnits = [
-        "fontSize": "px", "padding": "px", "gap": "px", "borderRadius": "px", "width": "px", "height": "px",
-    ]
-
-    private static func rows(from fields: [String: FieldState]?) -> [Row] {
-        guard let fields else { return [] }
-        var rows: [Row] = []
-        for field in fieldOrder {
-            guard let state = fields[field] else { continue }
-            if !state.editable {
-                rows.append(.readOnly(field: field))
-                continue
-            }
-            switch field {
-            case "text":
-                appendText(state, to: &rows)
-            case "color", "backgroundColor":
-                rows.append(.colour(field: field, value: state.value))
-            case "fontWeight":
-                rows.append(.weight(state.value))
-            case "fontFamily":
-                rows.append(.family(state.value))
-            default:
-                if let unit = numberUnits[field] {
-                    rows.append(.number(field: field, value: state.value, unit: unit))
-                }
-            }
-        }
-        return rows
-    }
-
-    /// One row per run, at most eight. A single value is the first run.
-    private static func appendText(_ state: FieldState, to rows: inout [Row]) {
-        let runs = state.runs ?? []
-        if runs.isEmpty {
-            rows.append(.text(index: 0, value: state.value ?? ""))
-            return
-        }
-        for (index, value) in runs.prefix(8).enumerated() {
-            rows.append(.text(index: index, value: value))
-        }
-    }
-}
-
-/// Native tweak controls for the one live screen. Sits in the inspector dock where the shape panel sits.
+/// Native tweak controls for the one live screen. Sits in the inspector dock where the shape panel sits, and
+/// looks like it: section headers, compact fields with icons, colour rows with the picker. Only the controls
+/// that matter for the picked element show, each filled with what the page drew.
 struct TweakPanel: View {
-    private static let textFields: Set<String> = ["text"]
-    private static let colourFields: Set<String> = ["color", "backgroundColor"]
-    private static let typeFields: Set<String> = ["fontSize", "fontWeight", "fontFamily"]
-    private static let spacingFields: Set<String> = ["padding", "gap"]
-    private static let shapeFields: Set<String> = ["borderRadius", "width", "height"]
-
     let session: LiveScreenSession
     var frame: FrameModel?
     var roomID: String = ""
@@ -119,30 +34,26 @@ struct TweakPanel: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                ZStack(alignment: .topLeading) {
-                    tweakControls
-                        .frame(maxWidth: .infinity, maxHeight: tab == .tweak ? .none : 0, alignment: .topLeading)
-                        .clipped()
-                        .opacity(tab == .tweak ? 1 : 0)
-                        .allowsHitTesting(tab == .tweak)
-                        .accessibilityHidden(tab != .tweak)
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ZStack(alignment: .top) {
+                tweakBody
+                    .opacity(tab == .tweak ? 1 : 0)
+                    .allowsHitTesting(tab == .tweak)
+                    .accessibilityHidden(tab != .tweak)
+                ScrollView {
                     CodePanel(session: session)
                         .id(ObjectIdentifier(session))
                         .padding(OrionSpacing.sm)
-                        .frame(maxWidth: .infinity, maxHeight: tab == .code ? .none : 0, alignment: .topLeading)
-                        .clipped()
-                        .opacity(tab == .code ? 1 : 0)
-                        .allowsHitTesting(tab == .code)
-                        .accessibilityHidden(tab != .code)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .opacity(tab == .code ? 1 : 0)
+                .allowsHitTesting(tab == .code)
+                .accessibilityHidden(tab != .code)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: Inspector.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
@@ -150,20 +61,33 @@ struct TweakPanel: View {
         .onChange(of: pickedSrc) { _, src in notePick(src) }
     }
 
-    /// The Tweak and Code switch, then the picked element's name.
+    // MARK: - Header
+
+    /// The Tweak and Code switch with undo and redo beside it, then the picked element's name.
     private var header: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            Picker("Panel", selection: $tab) {
-                Text("Tweak").tag(PanelTab.tweak)
-                Text("Code").tag(PanelTab.code)
+            HStack(spacing: OrionSpacing.xxs) {
+                Picker("Panel", selection: $tab) {
+                    Text("Tweak").tag(PanelTab.tweak)
+                    Text("Code").tag(PanelTab.code)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("Panel")
+                Spacer(minLength: OrionSpacing.xs)
+                if showsTweakControls {
+                    TweakIconButton(icon: .arrowUUpLeft, label: "Undo", enabled: session.canUndo, action: undo)
+                    TweakIconButton(icon: .arrowUUpRight, label: "Redo", enabled: session.canRedo, action: redo)
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .accessibilityLabel("Panel")
-            if tab == .tweak, !model.label.isEmpty {
-                Text(model.label)
-                    .font(OrionFont.ui(size: 13, weight: .semibold))
+            .frame(minHeight: Inspector.fieldHeight)
+            if showsTweakControls, !label.isEmpty {
+                Text(label)
+                    .font(Inspector.titleFont)
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -173,28 +97,167 @@ struct TweakPanel: View {
         .overlay(alignment: .bottom) { InspectorHairline() }
     }
 
+    // MARK: - Tweak tab
+
     @ViewBuilder
-    private var tweakControls: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if fullyLocked {
-                lockedNote
-                    .padding(OrionSpacing.sm)
-                    .overlay(alignment: .bottom) { InspectorHairline() }
-            } else {
-                section("Text", rows: rows(in: Self.textFields))
-                section("Colour", rows: rows(in: Self.colourFields))
-                section("Type", rows: rows(in: Self.typeFields))
-                section("Spacing", rows: rows(in: Self.spacingFields))
-                section("Shape", rows: rows(in: Self.shapeFields))
-            }
-            footer
+    private var tweakBody: some View {
+        if session.picked == nil {
+            Text("Click something in the screen to edit it.")
+                .font(Inspector.labelFont)
+                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(OrionSpacing.sm)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            VStack(spacing: 0) {
+                ScrollView {
+                    sections
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: .infinity, alignment: .top)
+                composer
+            }
         }
     }
 
-    private var lockedNote: some View {
+    @ViewBuilder
+    private var sections: some View {
+        let model = model
+        VStack(alignment: .leading, spacing: 0) {
+            if fullyLocked {
+                note("This one is built from code, so it can't be changed here.")
+            } else if showingFields != nil, model.isEmpty {
+                note("Nothing here can be changed directly.")
+            } else {
+                if model.showsContent {
+                    InspectorSection(title: "Content") { contentRows(model) }
+                }
+                if model.showsTypography {
+                    InspectorSection(title: "Typography") { typographyRows(model) }
+                }
+                if let color = model.color {
+                    InspectorSection(title: "Color") {
+                        TweakColourField(title: "Color", value: color, enabled: canTweak) { commit("color", $0) }
+                    }
+                }
+                if model.showsLayout {
+                    InspectorSection(title: "Layout") { layoutRows(model) }
+                }
+                if case .some(let fill) = model.fill {
+                    InspectorSection(title: "Fill") {
+                        TweakColourField(title: "Fill", value: fill, enabled: canTweak) { commit("backgroundColor", $0) }
+                    }
+                }
+                if let radius = model.radius {
+                    InspectorSection(title: "Appearance") {
+                        HStack(alignment: .top, spacing: OrionSpacing.xs) {
+                            InspectorCaptioned(caption: "Radius") {
+                                TweakNumberField(label: "Radius", icon: .cornerRadius, title: "Corner radius", value: radius,
+                                                 rules: Self.radiusRules, enabled: canTweak) { commit("borderRadius", $0) }
+                            }
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func contentRows(_ model: LiveTweakModel) -> some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            Text("This one is built from code, so it can't be changed here.")
+            ForEach(model.texts, id: \.index) { run in
+                TweakTextField(title: model.texts.count > 1 ? "Text \(run.index + 1)" : "Text",
+                               showsTitle: model.texts.count > 1, incoming: run.value, enabled: canTweak) { value in
+                    commit("text", value, index: run.index)
+                }
+            }
+        }
+    }
+
+    /// Font, then size and weight side by side.
+    private func typographyRows(_ model: LiveTweakModel) -> some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            if let font = model.font {
+                InspectorMenuField(title: "Font", options: LiveTweakModel.families.map(\.value),
+                                   selection: font.name == nil ? font.key : Self.namedFont,
+                                   name: Self.familyName, otherName: font.name) { key in
+                    commit("fontFamily", key)
+                }
+            }
+            if model.fontSize != nil || model.fontWeight != nil {
+                HStack(spacing: OrionSpacing.xs) {
+                    if let size = model.fontSize {
+                        TweakNumberField(label: "Size", icon: .textT, title: "Font size", value: size, rules: Self.fontSizeRules,
+                                         enabled: canTweak) { commit("fontSize", $0) }
+                            .help("Size")
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                    }
+                    if let weight = model.fontWeight {
+                        InspectorMenuField(title: "Weight", options: LiveTweakModel.weights.map(\.value), selection: weight,
+                                           name: Self.weightName) { value in
+                            guard value != weight else { return }
+                            commit("fontWeight", value)
+                        }
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                    }
+                }
+            }
+        }
+        .disabled(!canTweak)
+    }
+
+    /// Width and height, then padding and gap under small captions.
+    private func layoutRows(_ model: LiveTweakModel) -> some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            if model.width != nil || model.height != nil {
+                HStack(spacing: OrionSpacing.xs) {
+                    numberOrGap(model.width) { value in
+                        TweakNumberField(label: "W", title: "Width", value: value, rules: Self.sizeRules, enabled: canTweak) {
+                            commit("width", $0)
+                        }
+                    }
+                    numberOrGap(model.height) { value in
+                        TweakNumberField(label: "H", title: "Height", value: value, rules: Self.sizeRules, enabled: canTweak) {
+                            commit("height", $0)
+                        }
+                    }
+                }
+            }
+            if model.padding != nil || model.gap != nil {
+                HStack(alignment: .top, spacing: OrionSpacing.xs) {
+                    numberOrGap(model.padding) { value in
+                        InspectorCaptioned(caption: "Padding") {
+                            TweakNumberField(label: "Padding", icon: .boundingBox, title: "Padding", value: value,
+                                             rules: Self.spaceRules, enabled: canTweak) { commit("padding", $0) }
+                        }
+                    }
+                    numberOrGap(model.gap) { value in
+                        InspectorCaptioned(caption: "Gap") {
+                            TweakNumberField(label: "Gap", icon: .arrowsInLineHorizontal, title: "Gap", value: value,
+                                             rules: Self.spaceRules, enabled: canTweak) { commit("gap", $0) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Keeps half-width fields half wide when their partner is hidden.
+    @ViewBuilder
+    private func numberOrGap<Field: View>(_ value: Double?, @ViewBuilder field: (Double) -> Field) -> some View {
+        if let value {
+            field(value)
+        } else {
+            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            Text(text)
                 .font(Inspector.labelFont)
                 .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                 .fixedSize(horizontal: false, vertical: true)
@@ -202,52 +265,60 @@ struct TweakPanel: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(OrionColorRole.accent.resolve(in: scheme))
         }
+        .padding(OrionSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { InspectorHairline() }
     }
 
-    private var footer: some View {
+    /// "Tell Orion what to change", pinned to the bottom of the panel.
+    private var composer: some View {
         VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            HStack(spacing: OrionSpacing.xs) {
-                Button("Undo", action: undo)
-                    .disabled(!session.canUndo)
-                Button("Redo", action: redo)
-                    .disabled(!session.canRedo)
-                Spacer(minLength: 0)
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            HStack(spacing: OrionSpacing.xs) {
-                TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: $instructionFocused, onSubmit: send)
-                    .disabled(sending)
-                Button("Send", action: send)
-                    .disabled(!canSend)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
             if showSent {
                 Text("Sent to Orion")
-                    .font(Inspector.labelFont)
-                    .padding(.horizontal, OrionSpacing.sm)
+                    .font(Inspector.captionFont)
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            }
+            HStack(alignment: .bottom, spacing: OrionSpacing.xxs) {
+                TextField("Tell Orion what to change", text: $instruction, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(Inspector.valueFont)
+                    .lineLimit(1...4)
+                    .focused($instructionFocused)
+                    .onSubmit(send)
+                    .disabled(sending)
                     .padding(.vertical, OrionSpacing.xxs)
-                    .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+                    .accessibilityLabel("Tell Orion what to change")
+                TweakIconButton(icon: .paperPlaneRight, label: "Send", enabled: canSend, action: send)
             }
+            .inspectorFieldBox(focused: instructionFocused)
         }
+        .padding(OrionSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { InspectorHairline() }
     }
 
-    @ViewBuilder
-    private func section(_ title: String, rows: [TweakPanelModel.Row]) -> some View {
-        if !rows.isEmpty {
-            InspectorSection(title: title) {
-                ForEach(rows, id: \.id) { row in
-                    TweakFieldRow(row: row, enabled: canTweak, detail: detail(for: row)) { value in
-                        commit(row, value)
-                    }
-                }
-            }
-        }
+    // MARK: - Values
+
+    private static let namedFont = "named"
+    private static let fontSizeRules = InspectorNumberRules(range: 1...400, suffix: "px")
+    private static let sizeRules = InspectorNumberRules(range: 0...10_000)
+    private static let spaceRules = InspectorNumberRules(range: 0...1_000)
+    private static let radiusRules = InspectorNumberRules(range: 0...1_000)
+
+    private static func familyName(_ key: String) -> String {
+        LiveTweakModel.families.first { $0.value == key }?.label ?? key
     }
 
-    private var model: TweakPanelModel {
-        TweakPanelModel(fields: fullyLocked ? nil : showingFields, label: session.picked?.label ?? "")
+    private static func weightName(_ value: String) -> String {
+        LiveTweakModel.weights.first { $0.value == value }?.label ?? value
+    }
+
+    private var label: String { LiveTweakModel.displayName(label: session.picked?.label ?? "", tag: session.tag) }
+
+    private var showsTweakControls: Bool { tab == .tweak && session.picked != nil }
+
+    private var model: LiveTweakModel {
+        LiveTweakModel(fields: fullyLocked ? nil : showingFields, computed: session.computed, tag: session.tag)
     }
 
     private var showingFields: [String: FieldState]? {
@@ -273,15 +344,6 @@ struct TweakPanel: View {
     }
 
     private var pickedSrc: String? { session.picked?.src }
-
-    private func rows(in fields: Set<String>) -> [TweakPanelModel.Row] {
-        model.rows.filter { fields.contains($0.field) }
-    }
-
-    private func detail(for row: TweakPanelModel.Row) -> String? {
-        guard case .readOnly(let field) = row else { return nil }
-        return showingFields?[field]?.value
-    }
 
     /// Keeps the last fields while a tweak's new byte range is inspected, so the panel does not blank.
     private func absorbFields(_ fields: [String: FieldState]?) {
@@ -310,29 +372,14 @@ struct TweakPanel: View {
         }
     }
 
-    private func commit(_ row: TweakPanelModel.Row, _ value: String) {
+    // MARK: - Actions
+
+    private func commit(_ field: String, _ value: Double) {
+        commit(field, LiveTweakModel.numberText(value))
+    }
+
+    private func commit(_ field: String, _ value: String, index: Int? = nil) {
         guard canTweak else { return }
-        let field: String
-        let index: Int?
-        switch row {
-        case .text(let run, _):
-            field = "text"
-            index = run
-        case .colour(let name, _):
-            field = name
-            index = nil
-        case .number(let name, _, _):
-            field = name
-            index = nil
-        case .weight:
-            field = "fontWeight"
-            index = nil
-        case .family:
-            field = "fontFamily"
-            index = nil
-        case .readOnly:
-            return
-        }
         Task { await session.tweak(field: field, value: value, index: index) }
     }
 

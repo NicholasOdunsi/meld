@@ -39,6 +39,10 @@ final class LiveScreenSession {
     private(set) var editable = false
     private(set) var picked: (src: String, label: String)?
     private(set) var fields: [String: FieldState]?
+    /// What the page drew for the picked element: its font, colours and box. Nil until the frame says.
+    private(set) var computed: LiveComputed?
+    /// The name the picked element is written with, such as "img". Nil until inspected, or on older pages.
+    private(set) var tag: String?
     private(set) var canUndo = false
     private(set) var canRedo = false
     private(set) var state: State = .opening
@@ -110,17 +114,25 @@ final class LiveScreenSession {
                 selectOnReady = nil
                 sendSelect(src)
             }
-        case .picked(let src, let label, let epoch):
+        case .picked(let src, let label, let epoch, let computed):
             guard !closed, epoch >= lastPickEpoch else { return }
             lastPickEpoch = epoch
             let solicited = solicitedSrc == src
             if solicited { solicitedSrc = nil }
             guard !usingIt || solicited else { return }
+            if let computed {
+                self.computed = computed
+            } else if picked?.src != src {
+                self.computed = nil
+            }
+            if picked?.src != src, !solicited { tag = nil }
             picked = (src, label)
             track { await self.inspect(src: src) }
         case .deselected:
             picked = nil
             fields = nil
+            computed = nil
+            tag = nil
             selectOnReady = nil
             solicitedSrc = nil
         case .stuck:
@@ -176,6 +188,8 @@ final class LiveScreenSession {
             self.files = files
             picked = nil
             fields = nil
+            computed = nil
+            tag = nil
             selectOnReady = nil
             solicitedSrc = nil
             self.document = document
@@ -200,6 +214,8 @@ final class LiveScreenSession {
         session = ""
         picked = nil
         fields = nil
+        computed = nil
+        tag = nil
         selectOnReady = nil
         solicitedSrc = nil
         document = ""
@@ -227,8 +243,9 @@ final class LiveScreenSession {
         let token = inspectID
         let result = await engine.liveInspect(session: session, src: src)
         guard token == inspectID, !closed, picked?.src == src else { return }
-        guard case .ok(let fields, let label) = result else { return }
+        guard case .ok(let fields, let label, let tag) = result else { return }
         self.fields = fields
+        self.tag = tag
         picked = (src, label)
     }
 
@@ -246,6 +263,8 @@ final class LiveScreenSession {
         } else {
             picked = nil
             fields = nil
+            computed = nil
+            tag = nil
             selectOnReady = nil
             solicitedSrc = nil
             sendClear()

@@ -24,6 +24,26 @@ struct LiveScreenSessionTests {
         #expect(session.fields?["text"]?.value == "Hi")
     }
 
+    @Test func pickKeepsWhatThePageDrewAndTheTag() async {
+        let engine = FakeLiveEngine()
+        engine.inspected = .ok(fields: ["width": FieldState(editable: true, value: nil)], label: "Photo", tag: "img")
+        let session = session(engine)
+        await session.open()
+        let drawn = LiveComputed(fontSize: "16", width: "320", height: "200", borderRadius: "8", display: "block")
+        session.receive(.picked(src: "App.tsx:0:2", label: "Photo", epoch: 1, computed: drawn))
+        await session.settled()
+        #expect(session.computed == drawn)
+        #expect(session.tag == "img")
+        // A pick without computed values (Waly's) of the same element keeps them; another element drops them.
+        session.receive(.picked(src: "App.tsx:0:2", label: "Photo", epoch: 2))
+        #expect(session.computed == drawn)
+        session.receive(.picked(src: "App.tsx:3:5", label: "Other", epoch: 3))
+        #expect(session.computed == nil)
+        session.receive(.deselected)
+        #expect(session.computed == nil)
+        #expect(session.tag == nil)
+    }
+
     @Test func tweakReplacesDocumentAndSetsCanUndo() async {
         let engine = FakeLiveEngine()
         let session = session(engine)

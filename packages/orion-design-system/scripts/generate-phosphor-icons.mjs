@@ -93,6 +93,13 @@ export const ICONS = {
   textAlignLeft: "text-align-left",
   textAlignCenter: "text-align-center",
   textAlignRight: "text-align-right",
+  arrowUUpLeft: "arrow-u-up-left",
+  arrowUUpRight: "arrow-u-up-right",
+  arrowsOutLineHorizontal: "arrows-out-line-horizontal",
+  arrowsOutLineVertical: "arrows-out-line-vertical",
+  arrowsInLineHorizontal: "arrows-in-line-horizontal",
+  boundingBox: "bounding-box",
+  paperPlaneRight: "paper-plane-right",
 };
 
 // Glyphs Phosphor doesn't have, drawn in its style on the same 256×256 grid:

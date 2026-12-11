@@ -5,7 +5,8 @@ import Foundation
 /// web board; this enum is the set the Mac board acts on.
 public enum LiveFrameMessage: Equatable, Sendable {
     case ready
-    case picked(src: String, label: String, epoch: Int)
+    /// `computed` is what the page drew for the element (its font, colours, box), when the frame sent it.
+    case picked(src: String, label: String, epoch: Int, computed: LiveComputed? = nil)
     case deselected
     case stuck
     case escape
@@ -27,7 +28,7 @@ public enum LiveFrameMessage: Equatable, Sendable {
                   let src = Self.text(fields["src"], min: 1, max: 155),
                   let label = Self.text(fields["label"], max: 100),
                   Self.computedOK(fields["computed"]) else { return nil }
-            self = .picked(src: src, label: label, epoch: epoch)
+            self = .picked(src: src, label: label, epoch: epoch, computed: Self.computed(fields["computed"]))
         case "deselected":
             guard Self.only(fields, ["source", "type"]) else { return nil }
             self = .deselected
@@ -101,10 +102,43 @@ public enum LiveFrameMessage: Equatable, Sendable {
         return nil
     }
 
+    private static func computed(_ value: Any?) -> LiveComputed? {
+        guard let value, let fields = dictionary(value) else { return nil }
+        func read(_ key: String) -> String { fields[key] as? String ?? "" }
+        return LiveComputed(
+            fontFamily: read("fontFamily"), fontSize: read("fontSize"), fontWeight: read("fontWeight"),
+            color: read("color"), backgroundColor: read("backgroundColor"), width: read("width"), height: read("height"),
+            padding: read("padding"), gap: read("gap"), borderRadius: read("borderRadius"), display: read("display"))
+    }
+
     /// `computed` is optional. When the frame sends it, it has to match the web schema or the pick is dropped.
     private static func computedOK(_ value: Any?) -> Bool {
         guard let value else { return true }
         guard let fields = dictionary(value), Set(fields.keys) == Set(computedLimits.keys) else { return false }
         return computedLimits.allSatisfy { key, limit in text(fields[key], max: limit) != nil }
+    }
+}
+
+/// What the page drew for a picked element, read with `getComputedStyle` in the frame. Numbers are plain
+/// CSS pixels ("16", "12.5"), colours are `rgb(…)`/`rgba(…)`, and `display` is the CSS display value.
+public struct LiveComputed: Equatable, Sendable {
+    public var fontFamily: String
+    public var fontSize: String
+    public var fontWeight: String
+    public var color: String
+    public var backgroundColor: String
+    public var width: String
+    public var height: String
+    public var padding: String
+    public var gap: String
+    public var borderRadius: String
+    public var display: String
+
+    public init(fontFamily: String = "", fontSize: String = "", fontWeight: String = "", color: String = "",
+                backgroundColor: String = "", width: String = "", height: String = "", padding: String = "",
+                gap: String = "", borderRadius: String = "", display: String = "") {
+        self.fontFamily = fontFamily; self.fontSize = fontSize; self.fontWeight = fontWeight; self.color = color
+        self.backgroundColor = backgroundColor; self.width = width; self.height = height; self.padding = padding
+        self.gap = gap; self.borderRadius = borderRadius; self.display = display
     }
 }

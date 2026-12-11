@@ -17,7 +17,10 @@ struct LiveFrameMessageTests {
         #expect(LiveFrameMessage(body: picked) == .picked(src: "a.tsx:0:10", label: "Hi", epoch: 1))
         var withComputed = picked
         withComputed["computed"] = Self.computed
-        #expect(LiveFrameMessage(body: withComputed) == .picked(src: "a.tsx:0:10", label: "Hi", epoch: 1))
+        #expect(LiveFrameMessage(body: withComputed) == .picked(src: "a.tsx:0:10", label: "Hi", epoch: 1, computed: LiveComputed(
+            fontFamily: "Inter", fontSize: "16px", fontWeight: "400", color: "rgb(0, 0, 0)",
+            backgroundColor: "rgb(255, 255, 255)", width: "100px", height: "40px", padding: "8px",
+            gap: "4px", borderRadius: "6px", display: "flex")))
     }
 
     @Test func wrongSourceIsNil() {
@@ -71,6 +74,8 @@ struct LiveResultsTests {
         #expect(LiveInspectResult.parse(ok) == .ok(
             fields: ["text": FieldState(editable: true, value: "Hi", runs: ["Hi", "there"])], label: "Button"))
         #expect(LiveInspectResult.parse(#"{"status":"ok","fields":null,"label":"Box"}"#) == .ok(fields: nil, label: "Box"))
+        #expect(LiveInspectResult.parse(#"{"status":"ok","fields":null,"label":"Photo","tag":"img"}"#)
+            == .ok(fields: nil, label: "Photo", tag: "img"))
         #expect(LiveInspectResult.parse(#"{"status":"error","message":"This screen isn't open any more."}"#)
             == .error("This screen isn't open any more."))
     }
