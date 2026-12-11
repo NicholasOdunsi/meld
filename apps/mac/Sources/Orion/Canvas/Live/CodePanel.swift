@@ -171,6 +171,8 @@ final class CodePanelModel {
 /// Source for the live screen. Shown from the Tweak | Code switch.
 struct CodePanel: View {
     @State private var model: CodePanelModel
+    /// Height that reaches the bottom of the dock. Nil until the panel is on screen.
+    @State private var fillHeight: CGFloat?
     @Environment(\.colorScheme) private var scheme
 
     init(session: LiveScreenSession) {
@@ -178,32 +180,9 @@ struct CodePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.sm) {
-            if model.showsTabs {
-                CodeFileTabs(model: model)
-            }
-            HStack(spacing: OrionSpacing.xs) {
-                Button("Copy", action: model.copyCurrent)
-                Button("Download", action: model.download)
-                Spacer(minLength: 0)
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            let path = model.currentPath
-            CodeTextView(
-                text: model.text(for: path),
-                file: path,
-                kind: model.highlightKind,
-                editable: model.canEdit,
-                palette: CodePalette(scheme: scheme),
-                onType: { model.noteTyping(path: path, text: $0) }
-            )
-            .frame(height: 220)
-            .clipShape(.rect(cornerRadius: OrionRadius.small))
-            .overlay {
-                RoundedRectangle(cornerRadius: OrionRadius.small)
-                    .strokeBorder(OrionColorRole.border.resolve(in: scheme))
-            }
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            toolbar
+            editor
             if let problem = model.problem {
                 Text(problem)
                     .font(OrionFont.ui(size: 12))
@@ -217,9 +196,78 @@ struct CodePanel: View {
                     .padding(.horizontal, OrionSpacing.md)
                     .padding(.vertical, OrionSpacing.xs)
                     .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(height: fillHeight, alignment: .topLeading)
+        .background {
+            CodePanelFillProbe { height in
+                guard fillHeight.map({ abs($0 - height) > 0.5 }) ?? true else { return }
+                fillHeight = height
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// File tabs on the left when a screen has several files. Copy and Download stay on the right.
+    private var toolbar: some View {
+        HStack(spacing: OrionSpacing.xxs) {
+            if model.showsTabs {
+                CodeFileTabs(model: model)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: Inspector.fieldHeight, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
+            CodePanelIconButton(icon: .copy, label: "Copy", action: model.copyCurrent)
+            CodePanelIconButton(icon: .arrowLineDown, label: "Download", action: model.download)
+        }
+        .frame(minHeight: Inspector.fieldHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var editor: some View {
+        let path = model.currentPath
+        return CodeTextView(
+            text: model.text(for: path),
+            file: path,
+            kind: model.highlightKind,
+            editable: model.canEdit,
+            palette: CodePalette(scheme: scheme),
+            onType: { model.noteTyping(path: path, text: $0) }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .layoutPriority(1)
+        .clipShape(.rect(cornerRadius: OrionRadius.small))
+        .overlay {
+            RoundedRectangle(cornerRadius: OrionRadius.small)
+                .strokeBorder(OrionColorRole.border.resolve(in: scheme))
+        }
+    }
+}
+
+/// A compact inspector icon button. The label is the tooltip and the accessibility name.
+private struct CodePanelIconButton: View {
+    let icon: OrionIcon
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label {
+                Text(label)
+            } icon: {
+                OrionIconView(icon)
+            }
+            .labelStyle(.iconOnly)
+            .frame(width: Inspector.fieldHeight, height: Inspector.fieldHeight)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .layoutPriority(1)
     }
 }
 
@@ -252,5 +300,127 @@ private struct CodeFileTabs: View {
             }
         }
         .accessibilityLabel("Files")
+    }
+}
+
+/// The code tab sits in a scroll view that sizes to its contents, so a flexible frame never
+/// hears how tall the dock is. This reads the visible area and stretches the panel to it.
+private struct CodePanelFillProbe: NSViewRepresentable {
+    var onHeight: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onHeight = onHeight
+        return view
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        view.onHeight = onHeight
+        view.schedule()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProbeView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite else { return CGSize(width: 0, height: 0) }
+        return CGSize(width: max(0, width), height: max(0, height))
+    }
+
+    final class ProbeView: NSView {
+        var onHeight: ((CGFloat) -> Void)?
+        private var lastHeight: CGFloat = -1
+        private var lastVisible: CGFloat = -1
+        private var queued = false
+        private var watching = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch()
+            schedule()
+        }
+
+        override func layout() {
+            super.layout()
+            if !watching { watch() }
+            schedule()
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        func schedule() {
+            guard !queued else { return }
+            queued = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.queued = false
+                self.publish()
+            }
+        }
+
+        private func watch() {
+            guard let scroll = inspectorScrollView() else { return }
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            scroll.contentView.postsBoundsChangedNotifications = true
+            center.addObserver(self, selector: #selector(ancestorChanged(_:)), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+            if let window {
+                center.addObserver(self, selector: #selector(ancestorChanged(_:)), name: NSWindow.didResizeNotification, object: window)
+            }
+            watching = true
+        }
+
+        /// The dock's scroll view, skipping the code editor's own scroller.
+        private func inspectorScrollView() -> NSScrollView? {
+            var view: NSView? = superview
+            while let current = view {
+                if let scroll = current as? NSScrollView, !(scroll.documentView is NSTextView) {
+                    return scroll
+                }
+                view = current.superview
+            }
+            return nil
+        }
+
+        @objc private func ancestorChanged(_ notification: Notification) {
+            if notification.name == NSView.boundsDidChangeNotification || notification.name == NSWindow.didResizeNotification {
+                schedule()
+            }
+        }
+
+        private func publish() {
+            guard window != nil, bounds.height > 1, let reading = Self.reading(of: self) else { return }
+            let visibleChanged = abs(reading.visible - lastVisible) > 0.5
+            let heightChanged = abs(reading.height - lastHeight) > 0.5
+            guard heightChanged else { return }
+            // A dock resize always applies. A tiny change with the dock still the same size is
+            // this panel's own layout settling, and applying it would bounce.
+            if !visibleChanged, lastHeight > 0, abs(reading.height - lastHeight) < 24 { return }
+            lastHeight = reading.height
+            lastVisible = reading.visible
+            onHeight?(reading.height)
+        }
+
+        /// The dock's visible height and the panel height that meets its bottom edge.
+        static func reading(of view: ProbeView) -> (height: CGFloat, visible: CGFloat)? {
+            guard let scroll = view.inspectorScrollView() else { return nil }
+            let clip = scroll.contentView
+            let panel = view.convert(view.bounds, to: clip)
+            let visible = clip.bounds
+            guard panel.width > 1, visible.height > 1, visible.width <= Inspector.width + 8 else { return nil }
+            guard let height = Self.height(visible: visible, panel: panel, flipped: clip.isFlipped, bottomInset: OrionSpacing.sm) else { return nil }
+            return (height, visible.height)
+        }
+
+        /// Height from the panel's top to the visible bottom, leaving the container's padding.
+        static func height(visible: CGRect, panel: CGRect, flipped: Bool, bottomInset: CGFloat) -> CGFloat? {
+            let top = flipped ? panel.minY - visible.minY : visible.maxY - panel.maxY
+            guard top.isFinite, top >= -1 else { return nil }
+            let height = visible.height - max(0, top) - bottomInset
+            guard height.isFinite, height > 1 else { return nil }
+            return height
+        }
     }
 }
