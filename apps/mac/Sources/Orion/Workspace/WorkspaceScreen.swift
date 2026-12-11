@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// A project's workspace: up to three tool panes over a dotted surface, the
+/// A project's workspace: up to three tool panes over a plain surface, the
 /// pixel toolbox, and Waly. Replaces the chat screen (Classic view keeps it).
 struct WorkspaceScreen: View {
     @Bindable var frame: FrameModel
@@ -43,7 +43,7 @@ struct WorkspaceScreen: View {
                     .accessibilityHidden(true)
                     .transition(.identity)
             }
-            DottedBackground()
+            WorkspaceSurface()
                 .contentShape(.rect)
                 .onTapGesture { model.clearFocus(); rootFocused = true }
             paneArea(model, projectID: projectID)
@@ -675,23 +675,11 @@ private struct CanvasSnapshotAnchor: NSViewRepresentable {
     }
 }
 
-/// The dotted surface from the mockups (22 pt grid, faint dots). Colour only, no shadows.
-struct DottedBackground: View {
+/// The plain surface behind the workspace panes. Colour only, no shadows.
+struct WorkspaceSurface: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Canvas { context, size in
-            let dot = OrionColorRole.border.resolve(in: scheme).opacity(0.5)
-            var y: CGFloat = OrionSpacing.xs
-            while y < size.height {
-                var x: CGFloat = OrionSpacing.xs
-                while x < size.width {
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2, height: 2)), with: .color(dot))
-                    x += 22
-                }
-                y += 22
-            }
-        }
-        .background(OrionColorRole.canvas.resolve(in: scheme))
-        .accessibilityHidden(true)
+        OrionColorRole.canvas.resolve(in: scheme)
+            .accessibilityHidden(true)
     }
 }

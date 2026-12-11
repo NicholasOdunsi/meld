@@ -81,11 +81,13 @@ struct TweakFieldRow: View {
 }
 
 /// A plain text box. Return submits.
+/// A click anywhere in the box focuses it. Number rows select the whole value.
 struct TweakTextInput: View {
     let title: String
     @Binding var text: String
     var alignment: TextAlignment = .leading
     var expands: Bool = true
+    var selectAllOnFocus = false
     var focused: FocusState<Bool>.Binding
     var onSubmit: () -> Void
 
@@ -98,8 +100,12 @@ struct TweakTextInput: View {
             // The box adds its own side padding, so the outer width matches the old 48–72pt.
             .frame(minWidth: expands ? 0 : OrionSpacing.xl,
                    maxWidth: expands ? .infinity : OrionSpacing.xxl + OrionSpacing.xs,
+                   maxHeight: .infinity,
                    alignment: alignment == .trailing ? .trailing : .leading)
-            .inspectorFieldBox(focused: focused.wrappedValue)
+            .inspectorFieldBox(focused: focused.wrappedValue, onTap: {
+                focusInspectorField(focused, selectAll: selectAllOnFocus)
+            })
+            .inspectorFieldTap(focused, selectAll: selectAllOnFocus)
             .focused(focused)
             .onSubmit(onSubmit)
             .accessibilityLabel(title)
@@ -113,6 +119,7 @@ private struct TweakValueRow: View {
     let enabled: Bool
     var alignment: TextAlignment = .leading
     var expands: Bool = true
+    var selectAllOnFocus = false
     let accept: (String) -> String?
     let onCommit: (String) -> Void
     @State private var draft: String
@@ -121,12 +128,13 @@ private struct TweakValueRow: View {
     @Environment(\.colorScheme) private var scheme
 
     init(title: String, incoming: String, enabled: Bool, alignment: TextAlignment = .leading, expands: Bool = true,
-         accept: @escaping (String) -> String?, onCommit: @escaping (String) -> Void) {
+         selectAllOnFocus: Bool = false, accept: @escaping (String) -> String?, onCommit: @escaping (String) -> Void) {
         self.title = title
         self.incoming = incoming
         self.enabled = enabled
         self.alignment = alignment
         self.expands = expands
+        self.selectAllOnFocus = selectAllOnFocus
         self.accept = accept
         self.onCommit = onCommit
         _draft = State(initialValue: incoming)
@@ -140,7 +148,8 @@ private struct TweakValueRow: View {
                     .font(Inspector.labelFont)
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
-            TweakTextInput(title: title, text: $draft, alignment: alignment, expands: expands, focused: $focused, onSubmit: commit)
+            TweakTextInput(title: title, text: $draft, alignment: alignment, expands: expands,
+                           selectAllOnFocus: selectAllOnFocus, focused: $focused, onSubmit: commit)
         }
         .disabled(!enabled)
         .onChange(of: incoming) { _, newValue in
@@ -183,7 +192,7 @@ private struct TweakNumberRow: View {
     var body: some View {
         InspectorRow(title: title) {
             TweakValueRow(title: title, incoming: shown, enabled: enabled, alignment: .trailing, expands: false,
-                          accept: TweakNumber.canonical, onCommit: onCommit)
+                          selectAllOnFocus: true, accept: TweakNumber.canonical, onCommit: onCommit)
                 .monospacedDigit()
             if TweakNumber.canonical(shown) != nil || shown.isEmpty {
                 Text(unit).font(Inspector.labelFont).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
