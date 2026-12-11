@@ -1,0 +1,169 @@
+import CoreGraphics
+import OrionAppCore
+import Testing
+@testable import Orion
+
+@MainActor
+struct ScreenPlayTests {
+    private struct Fixture {
+        let store: BoardStore
+        let host: LiveScreenHost
+        let engine: FakeLiveEngine
+        let source: FakeBoardSource
+        let frameID: String
+        let otherID: String
+    }
+
+    private func fixture() async -> Fixture {
+        let source = FakeBoardSource()
+        let store = BoardStore(roomID: "room", source: source, ids: .counting(now: 1), clock: { 0 })
+        await store.open()
+        let frame = BoardFactory.screenFrame(screenID: "ds-1", rect: CGRect(x: 0, y: 0, width: 390, height: 844), ids: store.ids)
+        let other = BoardFactory.screenFrame(screenID: "ds-2", rect: CGRect(x: 500, y: 0, width: 390, height: 844), ids: store.ids)
+        store.edit { $0.append(frame); $0.append(other) }
+        let engine = FakeLiveEngine()
+        return Fixture(store: store, host: LiveScreenHost(store: store, engine: engine), engine: engine, source: source,
+                       frameID: frame.id, otherID: other.id)
+    }
+
+    private func awake(_ host: LiveScreenHost) async -> LiveScreenSession? {
+        guard let session = host.session else { return nil }
+        for _ in 0..<200 where session.state != .live { try? await Task.sleep(for: .milliseconds(10)) }
+        return session
+    }
+
+    @Test func aSleepingScreenShowsPlay() async {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        #expect(f.host.playState(of: f.frameID) == .play)
+    }
+
+    @Test func playOnASleepingScreenWakesItStraightIntoUseItMode() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.host.togglePlay(f.frameID)
+        let session = try #require(await awake(f.host))
+        #expect(session.elementID == f.frameID)
+        #expect(session.usingIt)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        // The tweak panel follows the screen.
+        #expect(f.store.selection == [f.frameID])
+    }
+
+    @Test func playWakesEvenWhenAnotherToolIsActive() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.store.tool = .rectangle
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        #expect(f.store.tool == .select)
+    }
+
+    @Test func pressingAgainReturnsToTweakModeAndAgainToUseIt() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.host.togglePlay(f.frameID)
+        let session = try #require(await awake(f.host))
+        f.host.togglePlay(f.frameID)
+        #expect(f.host.session === session, "the same awake screen, not a new one")
+        #expect(session.usingIt == false)
+        #expect(f.host.playState(of: f.frameID) == .play)
+        f.host.togglePlay(f.frameID)
+        #expect(session.usingIt)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+    }
+
+    @Test func doubleClickStillWakesInTweakMode() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.host.open(f.frameID)
+        let session = try #require(await awake(f.host))
+        #expect(session.usingIt == false)
+        #expect(f.host.playState(of: f.frameID) == .play)
+        // Play on an already-awake tweak-mode screen switches it to use-it.
+        f.host.togglePlay(f.frameID)
+        #expect(session.usingIt)
+    }
+
+    @Test func escapePutsTheScreenToSleepAndItWakesInTweakModeNextTime() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.host.togglePlay(f.frameID)
+        let session = try #require(await awake(f.host))
+        session.receive(.escape)
+        for _ in 0..<200 where f.host.session != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.session == nil)
+        #expect(f.host.playState(of: f.frameID) == .play)
+        f.host.open(f.frameID)
+        let again = try #require(await awake(f.host))
+        #expect(again !== session)
+        #expect(again.usingIt == false)
+    }
+
+    @Test func theButtonOnlyShowsStopOnItsOwnScreen() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        #expect(f.host.playState(of: f.otherID) == .play)
+        // Play on the other screen wakes it into use-it mode and the first one goes to sleep.
+        f.host.togglePlay(f.otherID)
+        let second = try #require(await awake(f.host))
+        #expect(second.elementID == f.otherID)
+        #expect(second.usingIt)
+        #expect(f.host.playState(of: f.frameID) == .play)
+        #expect(f.host.playState(of: f.otherID) == .stop)
+    }
+
+    @Test func aFailedScreenWakesAgainOnPlay() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.engine.opened = .error("boom")
+        f.host.togglePlay(f.frameID)
+        let failed = try #require(f.host.session)
+        for _ in 0..<200 where !failed.isFailed { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.playState(of: f.frameID) == .play)
+        f.engine.opened = .ok(session: "abc", document: "<html>Hi</html>", kind: "react", files: [:], entry: "App.tsx", editable: true)
+        f.host.togglePlay(f.frameID)
+        let retry = try #require(await awake(f.host))
+        #expect(retry !== failed)
+        #expect(retry.usingIt)
+    }
+
+    // MARK: Placement
+
+    private let view = CGSize(width: 1000, height: 700)
+
+    @Test func theButtonSitsAboveTheTopRightCorner() throws {
+        let box = CGRect(x: 100, y: 200, width: 300, height: 400)
+        let button = try #require(ScreenPlayPlacement.frame(forScreen: box, in: view))
+        #expect(button.maxX == box.maxX)
+        #expect(button.maxY < box.minY)
+        #expect(button.width == ScreenPlayPlacement.side)
+        #expect(button.height == ScreenPlayPlacement.side)
+    }
+
+    @Test func theButtonKeepsItsSizeAtEveryZoom() throws {
+        for scale in [0.2, 0.5, 1, 2, 4] {
+            let box = CGRect(x: 100, y: 200, width: 390 * scale, height: 844 * scale)
+            guard let button = ScreenPlayPlacement.frame(forScreen: box, in: view) else { continue }
+            #expect(button.size == CGSize(width: ScreenPlayPlacement.side, height: ScreenPlayPlacement.side), "scale \(scale)")
+        }
+    }
+
+    @Test func aFrameTooSmallOnScreenHidesTheButton() {
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 30, height: 60), in: view) == nil)
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 400, height: 10), in: view) == nil)
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 60, height: 60), in: view) != nil)
+    }
+
+    @Test func aFrameOutOfViewHidesTheButton() {
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 2000, y: 200, width: 300, height: 400), in: view) == nil)
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: -900, y: 200, width: 300, height: 400), in: view) == nil)
+    }
+
+    @Test func theTooltipAndLabelNameTheNextAction() {
+        #expect(ScreenPlayPlacement.label(for: .play) == "Use it")
+        #expect(ScreenPlayPlacement.label(for: .stop) == "Stop using it")
+    }
+}

@@ -60,6 +60,11 @@ final class LiveScreenSession {
         }
     }
 
+    var isFailed: Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
     /// The frame asked to go back to sleep. The canvas drops this session; `close` already ran.
     var onSleep: (@MainActor () -> Void)?
     /// Gets the page's own scriptless copy of what it shows now. The web view supplies it.
@@ -360,6 +365,14 @@ final class LiveScreenSession {
     }
 }
 
+/// What a screen's play button shows.
+enum ScreenPlayState: Equatable {
+    /// Asleep, or awake and picking elements to tweak. Pressing it uses the screen.
+    case play
+    /// Awake and being used. Pressing it goes back to tweaking.
+    case stop
+}
+
 /// The live screen Waly can tweak. The canvas view sets this while that screen is on the board.
 @MainActor
 enum LiveScreenRegistry {
@@ -381,20 +394,40 @@ final class LiveScreenHost {
         self.engine = engine
     }
 
+    /// Double-click: wakes the screen so a click picks an element to tweak. Only while Select is the tool.
     func open(_ elementID: String) {
-        guard store.tool == .select,
-              let element = store.document.element(id: elementID), !element.isDeleted,
-              let screenID = BoardFactory.screenID(fromLink: element.link) else { return }
-        if let session, session.elementID == elementID {
-            switch session.state {
-            case .opening, .live, .stuck: return
-            case .failed: break
-            }
+        guard store.tool == .select else { return }
+        wake(elementID, usingIt: false)
+    }
+
+    /// What a screen's play button shows: play until the screen is awake and being used, then stop.
+    func playState(of elementID: String) -> ScreenPlayState {
+        guard let session, session.elementID == elementID, !session.isFailed else { return .play }
+        return session.usingIt ? .stop : .play
+    }
+
+    /// The play button. A sleeping screen wakes straight into use-it mode; an awake one flips between
+    /// use-it and tweak mode. The screen is selected so its tweak panel follows, and Select becomes the tool.
+    func togglePlay(_ elementID: String) {
+        if let session, session.elementID == elementID, !session.isFailed {
+            session.usingIt.toggle()
+            return
         }
+        store.tool = .select
+        store.select([elementID])
+        wake(elementID, usingIt: true)
+    }
+
+    private func wake(_ elementID: String, usingIt: Bool) {
+        guard let element = store.document.element(id: elementID), !element.isDeleted,
+              let screenID = BoardFactory.screenID(fromLink: element.link) else { return }
+        if let session, session.elementID == elementID, !session.isFailed { return }
         let previous = session
         let next = LiveScreenSession(
             elementID: elementID, roomID: store.roomID, boardScreenID: screenID,
             boardHTML: store.document.screens.first { $0.id == screenID }?.html, engine: engine)
+        // Set before opening, so the page's first "ready" already asks for the right mode.
+        next.usingIt = usingIt
         next.onSleep = { [weak self, weak next] in
             guard let self, let next, self.session === next else { return }
             self.session = nil

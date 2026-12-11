@@ -5,7 +5,7 @@ import SwiftUI
 import WebKit
 
 /// The live screen's page, placed over its frame. The root view covers the board and only accepts
-/// clicks inside the frame (and the pill above it), so the rest of the board still receives them.
+/// clicks inside the frame, so the rest of the board still receives them.
 struct LiveScreenView: NSViewRepresentable {
     var document: String
     var loadID: Int
@@ -15,7 +15,6 @@ struct LiveScreenView: NSViewRepresentable {
     var state: LiveScreenSession.State
     /// False while the sleeping picture should stay in front: the page is loaded but hasn't painted yet.
     var showsPage = true
-    var usingIt: Bool
     var focus: NSColor
     var session: LiveScreenSession
     /// Board resize handles over the page. Pointer and clicks pass through them to the board.
@@ -72,20 +71,13 @@ struct LiveScreenView: NSViewRepresentable {
             if !document.isEmpty { view.webView.loadHTMLString(document, baseURL: nil) }
         }
 
-        let signature = "\(Self.describe(state))|\(usingIt)|\(document.isEmpty)"
+        let signature = "\(Self.describe(state))|\(document.isEmpty)"
         if coordinator.signature != signature {
             coordinator.signature = signature
             view.install(session: session, state: state)
         }
         var hot = [CGRect]()
         if !document.isEmpty { hot.append(box) }
-        if let pill = view.pill, !pill.isHidden {
-            pill.layoutSubtreeIfNeeded()
-            let size = pill.fittingSize
-            let frame = CGRect(x: box.midX - size.width / 2, y: box.minY - OrionSpacing.xs - size.height, width: size.width, height: size.height)
-            pill.frame = frame
-            if size.width > 1, size.height > 1 { hot.append(frame) }
-        }
         if let error = view.error, !error.isHidden {
             error.layoutSubtreeIfNeeded()
             let size = error.fittingSize
@@ -218,7 +210,6 @@ final class LiveScreenContainer: NSView {
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
-    var pill: NSHostingView<LivePill>?
     var stopped: NSHostingView<LiveStoppedOverlay>?
     var error: NSHostingView<LiveErrorPill>?
 
@@ -246,7 +237,6 @@ final class LiveScreenContainer: NSView {
     }
 
     func install(session: LiveScreenSession, state: LiveScreenSession.State) {
-        pill = show(pill, when: state == .live, in: self, content: LivePill(session: session))
         stopped = show(stopped, when: state == .stuck, in: self, content: LiveStoppedOverlay { Task { await session.reload() } })
         let message = if case .failed(let text) = state { text } else { "" }
         error = show(error, when: !message.isEmpty, in: self, content: LiveErrorPill(message: message))
@@ -269,25 +259,6 @@ final class LiveScreenContainer: NSView {
 final class ClickThroughView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-struct LivePill: View {
-    @Bindable var session: LiveScreenSession
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(spacing: OrionSpacing.sm) {
-            Text("Live · click something to tweak it")
-            Toggle("Use it", isOn: $session.usingIt)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-        .font(OrionFont.ui(size: 13))
-        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-        .padding(.horizontal, OrionSpacing.md)
-        .padding(.vertical, OrionSpacing.xs)
-        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
-    }
 }
 
 /// Over the sleeping picture while the screen wakes, so a slow open reads as working, not as broken.

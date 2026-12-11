@@ -75,7 +75,7 @@ struct NativeCanvasView: View {
                 LiveScreenView(
                     document: session.document, loadID: session.loadID, zoom: CGFloat(store.camera.zoom),
                     commands: session.hostCommands, box: box, state: session.state, showsPage: stage.showsLivePage,
-                    usingIt: session.usingIt, focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
+                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
                     session: session, passThrough: interaction.handleZones())
                     // A new screen gets a new web view, never the last one's page.
                     .id(ObjectIdentifier(session))
@@ -85,6 +85,7 @@ struct NativeCanvasView: View {
                         .allowsHitTesting(false)
                 }
             }
+            ScreenPlayLayer(store: store, live: live)
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame)
             StarPreviewLayer(store: store, frame: frame)

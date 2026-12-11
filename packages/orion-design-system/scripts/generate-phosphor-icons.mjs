@@ -100,6 +100,8 @@ export const ICONS = {
   arrowsInLineHorizontal: "arrows-in-line-horizontal",
   boundingBox: "bounding-box",
   paperPlaneRight: "paper-plane-right",
+  play: "play",
+  stop: "stop",
 };
 
 // Glyphs Phosphor doesn't have, drawn in its style on the same 256×256 grid:
