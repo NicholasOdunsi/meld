@@ -7,30 +7,15 @@ import SwiftUI
 /// that matter for the picked element show, each filled with what the page drew.
 struct TweakPanel: View {
     let session: LiveScreenSession
-    var frame: FrameModel?
-    var roomID: String = ""
-    var screenID: String?
 
-    @State private var instruction = ""
-    @State private var sending = false
-    @State private var showSent = false
-    @State private var sentToken = 0
     @State private var keptFields: [String: FieldState]?
     @State private var keptSrc: String?
     @State private var pendingNewPick = false
     @State private var tab: PanelTab = .tweak
-    @FocusState private var instructionFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
     private enum PanelTab: Hashable {
         case tweak, code
-    }
-
-    init(session: LiveScreenSession, frame: FrameModel? = nil, roomID: String = "", screenID: String? = nil) {
-        self.session = session
-        self.frame = frame
-        self.roomID = roomID
-        self.screenID = screenID
     }
 
     var body: some View {
@@ -109,15 +94,12 @@ struct TweakPanel: View {
                 .padding(OrionSpacing.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            VStack(spacing: 0) {
-                ScrollView {
-                    sections
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: .infinity, alignment: .top)
-                composer
+            ScrollView {
+                sections
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -256,45 +238,13 @@ struct TweakPanel: View {
     }
 
     private func note(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            Text(text)
-                .font(Inspector.labelFont)
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Describe to Orion", action: describe)
-                .buttonStyle(.borderless)
-                .foregroundStyle(OrionColorRole.accent.resolve(in: scheme))
-        }
-        .padding(OrionSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { InspectorHairline() }
-    }
-
-    /// "Tell Orion what to change", pinned to the bottom of the panel.
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            if showSent {
-                Text("Sent to Orion")
-                    .font(Inspector.captionFont)
-                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-            }
-            HStack(alignment: .bottom, spacing: OrionSpacing.xxs) {
-                TextField("Tell Orion what to change", text: $instruction, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(Inspector.valueFont)
-                    .lineLimit(1...4)
-                    .focused($instructionFocused)
-                    .onSubmit(send)
-                    .disabled(sending)
-                    .padding(.vertical, OrionSpacing.xxs)
-                    .accessibilityLabel("Tell Orion what to change")
-                TweakIconButton(icon: .paperPlaneRight, label: "Send", enabled: canSend, action: send)
-            }
-            .inspectorFieldBox(focused: instructionFocused)
-        }
-        .padding(OrionSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { InspectorHairline() }
+        Text(text)
+            .font(Inspector.labelFont)
+            .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(OrionSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { InspectorHairline() }
     }
 
     // MARK: - Values
@@ -339,10 +289,6 @@ struct TweakPanel: View {
         session.editable && session.state == .live && !fullyLocked
     }
 
-    private var canSend: Bool {
-        frame != nil && !sending && !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     private var pickedSrc: String? { session.picked?.src }
 
     /// Keeps the last fields while a tweak's new byte range is inspected, so the panel does not blank.
@@ -385,29 +331,4 @@ struct TweakPanel: View {
 
     private func undo() { Task { await session.undo() } }
     private func redo() { Task { await session.redo() } }
-    private func describe() { instructionFocused = true }
-
-    private func send() {
-        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending, let frame else { return }
-        sending = true
-        let message = String(text.prefix(4_000))
-        instruction = ""
-        sentToken += 1
-        let token = sentToken
-        let roomID = roomID
-        let screenID = screenID
-        Task { @MainActor in
-            let status = await frame.startWalyDesign(roomID: roomID, instruction: message, name: nil, screenID: screenID)
-            sending = false
-            switch status {
-            case .queued, .pending, .ready:
-                showSent = true
-                try? await Task.sleep(for: .seconds(2))
-                if sentToken == token { showSent = false }
-            case .failed:
-                instruction = message
-            }
-        }
-    }
 }

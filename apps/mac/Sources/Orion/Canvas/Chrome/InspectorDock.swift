@@ -57,21 +57,10 @@ struct InspectorDock: View {
             }
         case .tweak:
             if let liveSession {
-                TweakPanel(session: liveSession, frame: frame, roomID: store.roomID, screenID: designScreenID(for: liveSession))
+                TweakPanel(session: liveSession)
             }
         case .shape:
             ShapePanel(store: store, interaction: interaction)
         }
-    }
-
-    /// Design screens are `ds-<uuid>` on the board. The design route wants the uuid.
-    private func designScreenID(for session: LiveScreenSession) -> String? {
-        guard let element = store.document.element(id: session.elementID),
-              let boardID = BoardFactory.screenID(fromLink: element.link) else { return nil }
-        let prefix = "ds-"
-        let lowered = boardID.lowercased()
-        guard lowered.hasPrefix(prefix) else { return nil }
-        let id = String(lowered.dropFirst(prefix.count))
-        return id.isEmpty ? nil : id
     }
 }

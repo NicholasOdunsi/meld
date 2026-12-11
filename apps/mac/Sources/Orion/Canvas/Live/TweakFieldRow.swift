@@ -80,7 +80,7 @@ struct TweakFieldRow: View {
     }
 }
 
-/// A plain text box. Return submits. The "Tell Orion" line uses it too.
+/// A plain text box. Return submits.
 struct TweakTextInput: View {
     let title: String
     @Binding var text: String

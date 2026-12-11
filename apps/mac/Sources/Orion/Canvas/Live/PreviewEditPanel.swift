@@ -9,8 +9,6 @@ struct PreviewEditPanel: View {
     var locked: (String) -> String? = { _ in nil }
     private let seed: [LayerNode]
     @State private var tab: PreviewEditTab
-    @State private var instruction = ""
-    @FocusState private var instructionFocused: Bool
     @FocusState private var panelFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
@@ -63,13 +61,8 @@ struct PreviewEditPanel: View {
                     PreviewEditFooter(
                         canUndo: canUndo,
                         canRedo: canRedo,
-                        canType: controlsEnabled,
-                        canSend: canSend,
-                        instruction: $instruction,
-                        instructionFocused: $instructionFocused,
                         onUndo: { send(.undo) },
                         onRedo: { send(.redo) },
-                        onSend: describe,
                         onClose: { send(.close) }
                     )
                     .padding(OrionSpacing.sm)
@@ -113,9 +106,6 @@ struct PreviewEditPanel: View {
 
     private var canUndo: Bool { controlsEnabled && editor.selection?.canUndo == true }
     private var canRedo: Bool { controlsEnabled && editor.selection?.canRedo == true }
-    private var canSend: Bool {
-        controlsEnabled && !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 
     private var structureEnabled: Bool { controlsEnabled && editor.hasSource }
 
@@ -162,13 +152,6 @@ struct PreviewEditPanel: View {
         }
     }
 
-    private func describe() {
-        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend else { return }
-        instruction = ""
-        send(.describe(String(text.prefix(8_000))))
-    }
-
     private func insertSnippet(_ snippet: String, _ position: String) {
         guard structureEnabled else { return }
         send(.insert(snippet: snippet, position: position))
@@ -180,7 +163,7 @@ struct PreviewEditPanel: View {
     }
 
     private func deletePressed() -> KeyPress.Result {
-        guard !instructionFocused, structureEnabled else { return .ignored }
+        guard structureEnabled else { return .ignored }
         send(.remove)
         return .handled
     }
@@ -242,35 +225,20 @@ private struct PreviewEditFields: View {
 private struct PreviewEditFooter: View {
     let canUndo: Bool
     let canRedo: Bool
-    let canType: Bool
-    let canSend: Bool
-    @Binding var instruction: String
-    var instructionFocused: FocusState<Bool>.Binding
     let onUndo: () -> Void
     let onRedo: () -> Void
-    let onSend: () -> Void
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            HStack(spacing: OrionSpacing.xs) {
-                Button("Undo", action: onUndo)
-                    .disabled(!canUndo)
-                Button("Redo", action: onRedo)
-                    .disabled(!canRedo)
-                Spacer(minLength: 0)
-                Button("Close", action: onClose)
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            HStack(spacing: OrionSpacing.xs) {
-                TweakTextInput(title: "Tell Orion what to change", text: $instruction, focused: instructionFocused, onSubmit: onSend)
-                    .disabled(!canType)
-                Button("Send", action: onSend)
-                    .disabled(!canSend)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
+        HStack(spacing: OrionSpacing.xs) {
+            Button("Undo", action: onUndo)
+                .disabled(!canUndo)
+            Button("Redo", action: onRedo)
+                .disabled(!canRedo)
+            Spacer(minLength: 0)
+            Button("Close", action: onClose)
         }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
     }
 }
