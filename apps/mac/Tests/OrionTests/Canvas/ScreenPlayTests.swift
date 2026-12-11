@@ -166,4 +166,29 @@ struct ScreenPlayTests {
         #expect(ScreenPlayPlacement.label(for: .play) == "Use it")
         #expect(ScreenPlayPlacement.label(for: .stop) == "Stop using it")
     }
+
+    // MARK: Names
+
+    @Test func aShortNameIsKeptAsWritten() {
+        #expect(ScreenLabel.text("Profile", onScreenWidth: 300) == "Profile")
+        #expect(ScreenLabel.text("  Sign   in \n page ", onScreenWidth: 300) == "Sign in page")
+    }
+
+    @Test func aLongNameIsCutShortWithADot() throws {
+        let text = try #require(ScreenLabel.text("The settings screen where you change your account details", onScreenWidth: 600))
+        #expect(text.count <= ScreenLabel.maxCharacters)
+        #expect(text.hasSuffix("…"))
+        #expect(text.hasPrefix("The settings"))
+    }
+
+    @Test func aNarrowFrameShortensTheNameAndATinyOneDropsIt() throws {
+        let narrow = try #require(ScreenLabel.text("Checkout confirmation", onScreenWidth: 110))
+        #expect(narrow.count < "Checkout confirmation".count)
+        #expect(ScreenLabel.text("Checkout", onScreenWidth: 40) == nil)
+    }
+
+    @Test func anEmptyNameDrawsNothing() {
+        #expect(ScreenLabel.text("   ", onScreenWidth: 300) == nil)
+        #expect(ScreenLabel.text("", onScreenWidth: 300) == nil)
+    }
 }

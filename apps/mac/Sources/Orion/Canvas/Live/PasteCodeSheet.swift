@@ -47,7 +47,7 @@ final class PasteCodeModel {
         guard !Task.isCancelled else { return false }
         switch result {
         case .created(let boardScreenID, let width, let height):
-            return place(boardScreenID: boardScreenID, width: width, height: height, in: store, openScreen: openScreen)
+            return place(boardScreenID: boardScreenID, name: pastedName, width: width, height: height, in: store, openScreen: openScreen)
         case .error(let text):
             message = text
             return false
@@ -64,10 +64,12 @@ final class PasteCodeModel {
     }
 
     private func place(
-        boardScreenID: String, width: Double, height: Double, in store: BoardStore, openScreen: (String) -> Void
+        boardScreenID: String, name: String, width: Double, height: Double, in store: BoardStore, openScreen: (String) -> Void
     ) -> Bool {
         let rect = Self.frameRect(width: width, height: height, elements: store.elements)
-        let element = BoardFactory.screenFrame(screenID: boardScreenID, rect: rect, ids: store.ids)
+        var element = BoardFactory.screenFrame(screenID: boardScreenID, rect: rect, ids: store.ids)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { element.name = String(trimmed.prefix(60)) }
         let count = store.elements.count
         store.edit { $0.append(element) }
         guard store.elements.count == count + 1 else { return false }

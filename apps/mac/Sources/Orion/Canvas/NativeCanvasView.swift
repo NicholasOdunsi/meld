@@ -20,6 +20,8 @@ struct NativeCanvasView: View {
     let images: BoardImages
     /// A sleeping screen's picture, by the screen's id and its frame's size on the board.
     let screenPicture: (String, CGSize) -> SleepingScreen
+    /// A screen frame's name for the label row, by the screen's id.
+    let screenName: (String) -> String?
     /// Changes whenever a sleeping picture does, so reading it in `body` makes the board redraw.
     let picturesVersion: () -> Int
     /// The same frame the host already owns. Send and build previews both use it.
@@ -30,12 +32,14 @@ struct NativeCanvasView: View {
 
     init(
         store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel,
-        screenPicture: @escaping (String, CGSize) -> SleepingScreen, picturesVersion: @escaping () -> Int,
+        screenPicture: @escaping (String, CGSize) -> SleepingScreen, screenName: @escaping (String) -> String? = { _ in nil },
+        picturesVersion: @escaping () -> Int,
         onStill: @escaping @MainActor (_ boardScreenID: String, _ html: String) -> Void = { _, _ in }
     ) {
         self.store = store
         self.images = images
         self.screenPicture = screenPicture
+        self.screenName = screenName
         self.picturesVersion = picturesVersion
         self.frame = frame
         let live = LiveScreenHost(store: store, engine: engine)
@@ -142,7 +146,8 @@ struct NativeCanvasView: View {
             camera: store.camera, dark: scheme == .dark, screenPicture: screenPicture, libraryImage: images.image(for:),
             textColor: OrionColorRole.textPrimary.resolve(in: scheme),
             gridColor: OrionColorRole.border.resolve(in: scheme),
-            selectionColor: OrionColorRole.selection.resolve(in: scheme)
+            selectionColor: OrionColorRole.selection.resolve(in: scheme),
+            screenName: screenName
         )
     }
 

@@ -6,7 +6,7 @@ import SwiftUI
 /// Where a screen frame's play button sits, in view points. It is the same size at every zoom.
 enum ScreenPlayPlacement {
     /// The button's square.
-    static let side = OrionSpacing.lg
+    static let side = OrionSpacing.md
     /// Between the button and the frame's top edge. A frame's name label uses the same gap.
     static let gap = OrionSpacing.xxs + 2
     /// A frame narrower than this on screen has no room for the button, so it hides.
@@ -26,6 +26,27 @@ enum ScreenPlayPlacement {
         case .play: "Use it"
         case .stop: "Stop using it"
         }
+    }
+}
+
+/// The short name drawn above a screen frame's top-left corner, beside the play button.
+enum ScreenLabel {
+    /// Most characters a name keeps. A screen's name is a glance, not a sentence.
+    static let maxCharacters = 24
+    /// The label's 12 point semibold text, on average.
+    private static let characterWidth: CGFloat = 7
+
+    /// The name tidied and cut to fit the frame's width on screen, leaving the play button its room.
+    /// Nil when it's empty or too little room is left to read.
+    static func text(_ name: String, onScreenWidth width: CGFloat) -> String? {
+        guard width.isFinite else { return nil }
+        let words = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !words.isEmpty else { return nil }
+        let room = Int((width - ScreenPlayPlacement.side - OrionSpacing.xs) / characterWidth)
+        let limit = min(maxCharacters, room)
+        guard limit >= 4 else { return nil }
+        guard words.count > limit else { return words }
+        return String(words.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -65,6 +86,7 @@ struct ScreenPlayButton: View {
         let label = ScreenPlayPlacement.label(for: state)
         Button(action: action) {
             OrionIconView(state == .play ? .play : .stop, weight: .fill)
+                .scaleEffect(0.75)
                 .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme).opacity(hovering ? 1 : 0.7))
                 .frame(width: ScreenPlayPlacement.side, height: ScreenPlayPlacement.side)
                 .background(

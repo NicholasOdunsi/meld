@@ -12,6 +12,8 @@ struct BoardRenderer {
     let textColor: Color
     let gridColor: Color
     let selectionColor: Color
+    /// A screen frame's short name for the label row, by the screen's id. Nil when it has none.
+    var screenName: (String) -> String? = { _ in nil }
 
     func draw(_ elements: [BoardElement], selection: Set<String>, marquee: CGRect?, editingTextID: String?,
               in context: inout GraphicsContext, size: CGSize) {
@@ -74,6 +76,7 @@ struct BoardRenderer {
         case .embeddable:
             let screen = BoardFactory.screenID(fromLink: element.link).map { screenPicture($0, box.size) }
             drawSleepingScreen(screen ?? .unavailable, in: box, context: context)
+            drawScreenName(of: element, box: box, in: context)
         case .frame:
             drawFrame(element, box: box, in: context)
         case .other:
@@ -187,7 +190,20 @@ struct BoardRenderer {
         let border = element.strokeColor == "#bbb" ? gridColor : (colour(element.strokeColor) ?? gridColor)
         context.stroke(Path(roundedRect: box, cornerRadius: 8 / camera.zoom), with: .color(border), lineWidth: 1.5 / camera.zoom)
         guard let name = element.name, !name.isEmpty else { return }
-        let label = Text(name).font(.system(size: 12 / camera.zoom, weight: .semibold)).foregroundStyle(textColor.opacity(0.7))
+        drawLabel(name, above: box, in: context)
+    }
+
+    /// A screen's name sits on the label row above its top-left corner, so the play button above the
+    /// top-right corner has the row to itself. The name shortens to leave that room, and hides when none is left.
+    private func drawScreenName(of element: BoardElement, box: CGRect, in context: GraphicsContext) {
+        let screenID = BoardFactory.screenID(fromLink: element.link)
+        let name = element.name ?? screenID.flatMap(screenName)
+        guard let name, let text = ScreenLabel.text(name, onScreenWidth: box.width * camera.zoom) else { return }
+        drawLabel(text, above: box, in: context)
+    }
+
+    private func drawLabel(_ text: String, above box: CGRect, in context: GraphicsContext) {
+        let label = Text(text).font(.system(size: 12 / camera.zoom, weight: .semibold)).foregroundStyle(textColor.opacity(0.7))
         context.draw(label, at: CGPoint(x: box.minX, y: box.minY - 6 / camera.zoom), anchor: .bottomLeading)
     }
 

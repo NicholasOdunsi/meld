@@ -38,6 +38,7 @@ struct NativeCanvasHost: View {
             NativeCanvasView(
                 store: store, images: frame.boardImages, engine: frame, frame: frame,
                 screenPicture: { screenPicture(for: $0, size: $1, in: store) },
+                screenName: { screenName(for: $0) },
                 picturesVersion: { screenPictures.version &+ ScreenCardStore.shared.images.count },
                 onStill: { keepStill($1, for: $0, in: store) }
             )
@@ -50,6 +51,11 @@ struct NativeCanvasHost: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(OrionColorRole.canvas.resolve(in: scheme))
         }
+    }
+
+    /// A screen's name from the stream, by its board id ("ds-" and the stream id, lowercased).
+    private func screenName(for boardID: String) -> String? {
+        frame.visibleStream?.screens.first { "ds-" + $0.id.lowercased() == boardID }?.name
     }
 
     /// Changes when a built design appears, so a screen Waly just finished gets a frame.
