@@ -50,16 +50,30 @@ struct CodeTextView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        let width = proposal.width ?? Self.idealSize.width
+        guard width.isFinite, width > 0 else { return nil }
+        // A proposed height is the dock slot. Without one, stay a short editor so the file
+        // itself does not become the panel's height; the panel then stretches to the dock.
+        guard let height = proposal.height, height.isFinite, height > 0, height < 8_000 else {
+            return CGSize(width: width, height: Self.idealSize.height)
+        }
+        return CGSize(width: width, height: height)
+    }
+
     func makeNSView(context: Context) -> NSScrollView {
         let textView = Self.makeTextView()
         textView.delegate = context.coordinator
-        let scroll = NSScrollView()
+        let scroll = CodeScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = textView
+        scroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return scroll
     }
 
@@ -67,16 +81,15 @@ struct CodeTextView: NSViewRepresentable {
         guard let textView = scroll.documentView as? NSTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
-        let width = scroll.contentSize.width
-        if width > 1, abs(textView.frame.width - width) > 0.5 {
-            textView.frame.size.width = width
-        }
+        (scroll as? CodeScrollView)?.fitDocument()
         textView.isEditable = editable
         textView.font = Self.font
         textView.textColor = palette.text
         textView.insertionPointColor = palette.text
         textView.backgroundColor = palette.background
         textView.typingAttributes = [.font: Self.font, .foregroundColor: palette.text]
+        scroll.drawsBackground = true
+        scroll.backgroundColor = palette.background
         let label = file.isEmpty ? "Code" : "Source for \(file)"
         textView.setAccessibilityLabel(label)
         if coordinator.file != file || textView.string != text {
@@ -88,6 +101,8 @@ struct CodeTextView: NSViewRepresentable {
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let keywordFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+    /// The size before the panel has stretched the editor to the dock.
+    private static let idealSize = CGSize(width: 240, height: 220)
 
     /// Shared by the Paste code sheet and the Code panel. Nothing here may rewrite what is typed or pasted.
     static func makeTextView() -> NSTextView {
@@ -97,7 +112,7 @@ struct CodeTextView: NSViewRepresentable {
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layout.addTextContainer(container)
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 220), textContainer: container)
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: idealSize), textContainer: container)
         textView.isRichText = false
         textView.isEditable = true
         textView.isSelectable = true
@@ -175,5 +190,28 @@ struct CodeTextView: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+/// Sizes the text to the visible editor: lines wrap, and a long file scrolls inside the box.
+private final class CodeScrollView: NSScrollView {
+    private var fitting = false
+
+    override func layout() {
+        super.layout()
+        fitDocument()
+    }
+
+    func fitDocument() {
+        guard !fitting, let textView = documentView as? NSTextView else { return }
+        let visible = contentSize
+        guard visible.width > 1, visible.height > 1 else { return }
+        let widthOff = abs(textView.frame.width - visible.width) > 0.5
+        let heightOff = abs(textView.minSize.height - visible.height) > 0.5
+        guard widthOff || heightOff else { return }
+        fitting = true
+        if widthOff { textView.frame.size.width = visible.width }
+        if heightOff { textView.minSize = NSSize(width: 0, height: visible.height) }
+        fitting = false
     }
 }
