@@ -19,6 +19,10 @@ enum WalyDocuments {
             fail("Close a pane to make room for Docs.")
             return
         }
+        guard await model.docs.flush(), current() else {
+            fail("Couldn’t save the open document. Try again.")
+            return
+        }
         let original = edit ? model.docs.current : nil
         if edit {
             guard let original, original.doc != .empty, model.panes.tools.contains(.docs),
@@ -57,6 +61,10 @@ enum WalyDocuments {
             guard current() else { return }
             switch status {
             case .ready(let generated):
+                guard await model.docs.flush(), current() else {
+                    fail("Couldn’t save the open document. Try again.")
+                    return
+                }
                 if let original {
                     guard model.docs.current == original, model.droppedFile == nil, model.droppedText == nil else {
                         fail("The open draft changed while I was writing. Ask me again to revise the latest draft.")
@@ -96,7 +104,7 @@ enum WalyDocuments {
     static func undo(model: WorkspaceModel, waly: WalyController) {
         guard let undo = model.walyDocUndo else { return }
         model.walyDocUndo = nil
-        let restored = model.docs.replace(undo.applied, with: undo.previous.doc)
+        let restored = model.docs.current == undo.applied && model.docs.replace(undo.applied, with: undo.previous.doc)
         if restored {
             waly.say(.pill("Restored the previous draft"))
             waly.apply(.done)

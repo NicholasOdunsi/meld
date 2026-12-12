@@ -46,6 +46,11 @@ final class WorkspaceModel {
 
     let docs: WorkspaceDocsModel
 
+    var acceptsDocumentShortcuts: Bool {
+        panes.tools.contains(.docs) && (focused == .docs || (focused == nil && panes.tools.count == 1))
+            && droppedFile == nil && droppedText == nil
+    }
+
     init(projectID: String = "", docStore: WorkspaceDocStore = .standard) {
         self.docs = WorkspaceDocsModel(projectID: projectID, store: docStore)
     }
@@ -96,7 +101,11 @@ final class WorkspaceModel {
         let previous: WorkspaceDocuments.Entry
         let applied: WorkspaceDocuments.Entry
     }
-    var walyDocUndo: DocUndo?
+    private var lastDocUndo: DocUndo?
+    var walyDocUndo: DocUndo? {
+        get { lastDocUndo?.applied.id == docs.current?.id ? lastDocUndo : nil }
+        set { lastDocUndo = newValue }
+    }
     var developmentSetup: DevelopmentSetup?
     var developmentSetupID: UUID?
     var setupStarID: String?
@@ -180,6 +189,10 @@ final class WorkspaceModel {
     }
 
     func importFile(_ url: URL) {
+        docs.afterFlush { [self] in beginImport(url) }
+    }
+
+    private func beginImport(_ url: URL) {
         droppedFile = url
         droppedText = nil
         guard let format = WorkspaceDocumentImport(url: url) else { return }
@@ -193,15 +206,22 @@ final class WorkspaceModel {
                 self.documentImportMessage = "Couldn’t save an editable copy. The original file is unchanged."
                 return
             }
-            self.docs.focusRequest = self.docs.current?.id
             self.droppedFile = nil
         }
     }
 
     func receive(_ item: DroppedItem) {
+        if item.tool == .docs {
+            docs.afterFlush { [self] in applyDrop(item) }
+        } else {
+            applyDrop(item)
+        }
+    }
+
+    private func applyDrop(_ item: DroppedItem) {
         switch item {
         case .file(let url):
-            importFile(url)
+            beginImport(url)
         case .githubRepo(let owner, let repo, let url):
             dismissWalyActions()
             githubRepository = "\(owner)/\(repo.hasSuffix(".git") ? String(repo.dropLast(4)) : repo)"

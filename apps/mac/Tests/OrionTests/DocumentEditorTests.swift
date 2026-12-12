@@ -15,6 +15,30 @@ struct DocumentEditorTests {
         #expect(SelectionFormat("Make this bold and italic") == nil)
     }
 
+    @Test func unreadableImportUsesAnEmptyEditorPlaceholder() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let docs = WorkspaceDocsModel(projectID: "test", store: WorkspaceDocStore(root: root))
+        var draft = WorkspaceDoc(title: "Scan", body: "")
+        draft.importFailed = true
+        #expect(docs.create(draft))
+        let entry = try #require(docs.current)
+        let host = DocumentEditor(docs: docs, entry: entry, failed: .constant(false))
+        let coordinator = host.makeCoordinator()
+        let view = host.makeWebView(coordinator: coordinator)
+        defer { DocumentEditor.dismantleNSView(view, coordinator: coordinator) }
+        let probe = "document.querySelector('main p.is-empty')?.dataset.placeholder"
+        let message = "No readable text was found. You can type here."
+        let deadline = ContinuousClock.now + .seconds(30)
+        while ContinuousClock.now < deadline {
+            if (try? await view.evaluateJavaScript(probe) as? String) == message { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let placeholder = try await view.evaluateJavaScript(probe) as? String
+        #expect(placeholder == message)
+        #expect(docs.current?.doc.body.isEmpty == true)
+    }
+
     @Test func bundledEditorRendersEditsAndRestoresRichDrafts() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,5 +87,18 @@ struct DocumentEditorTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(store.load(projectID: "test").html?.contains("Updated") == true)
+
+        // Simulate switching before the next autosave message reaches Swift.
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "docs")
+        _ = try await view.evaluateJavaScript("""
+            document.querySelector("main h1").firstChild.replaceData(0, 7, "Last edit")
+            """)
+        docs.newDocument()
+        for _ in 0..<100 where docs.current?.id == entry.id {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let reopened = WorkspaceDocsModel(projectID: "test", store: store)
+        #expect(reopened.current?.id != entry.id)
+        #expect(reopened.documents.entries.first?.doc.html?.contains("Last edit") == true)
     }
 }

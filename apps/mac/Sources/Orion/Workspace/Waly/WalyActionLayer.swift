@@ -138,7 +138,9 @@ struct WalyActionLayer: View {
                 .buttonStyle(.bordered)
             }
         } else if model.walyDocUndo != nil {
-            Button("Undo") { WalyDocuments.undo(model: model, waly: waly) }.buttonStyle(.bordered)
+            Button("Undo") {
+                model.docs.afterFlush { WalyDocuments.undo(model: model, waly: waly) }
+            }.buttonStyle(.bordered)
         } else if let star = setupStar ?? editStar, let approval = star.build?.approval {
             if model.sentApprovalID == approval.id {
                 Text("Waiting for the connected Mac…").font(.caption)

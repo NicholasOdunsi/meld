@@ -2,7 +2,7 @@ import Foundation
 import OrionAppCore
 
 enum WorkspaceDocumentImport: Sendable {
-    case pdf, markdown, richText
+    case pdf, markdown, richText, attachment
 
     init?(url: URL) {
         guard url.isFileURL else { return nil }
@@ -10,8 +10,7 @@ enum WorkspaceDocumentImport: Sendable {
         case "pdf": self = .pdf
         case "md", "markdown", "mdown", "mkd": self = .markdown
         default:
-            guard RichFileImport.supports(url) else { return nil }
-            self = .richText
+            self = RichFileImport.supports(url) ? .richText : .attachment
         }
     }
 
@@ -43,6 +42,7 @@ enum WorkspaceDocumentImport: Sendable {
 
     private func extract(from url: URL) async -> WorkspaceDoc? {
         switch self {
+        case .attachment: return nil
         case .richText: return await RichFileImport.extract(from: url)
         case .pdf: return await WorkspacePDFImport.extract(from: url)
         case .markdown:

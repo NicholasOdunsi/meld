@@ -50,6 +50,13 @@ function start() {
     editor?.destroy()
     main.replaceChildren()
     window.scrollTo(0, 0)
+    const pending = new Set()
+    let latest = null
+    // Leave untouched Markdown alone. Only return content after a real edit.
+    window.flushDocument = async () => {
+      while (pending.size) await Promise.all(pending)
+      return latest
+    }
     const instance = new Editor({
       element: main,
       content,
@@ -64,7 +71,11 @@ function start() {
         TableKit.configure({ table: { resizable: true, lastColumnResizable: false } }),
         TaskList, TaskItem.configure({ nested: true }),
         Placeholder.configure({
-          placeholder: ({ node }) => node.type.name === 'paragraph' ? "Start typing, or press ‘/’ for commands" : '',
+          placeholder: ({ node, editor }) => {
+            if (node.type.name !== 'paragraph') return ''
+            if (data.placeholder && editor.isEmpty) return data.placeholder
+            return "Start typing, or press ‘/’ for commands"
+          },
         }),
         // Disable the image Markdown input rule, which otherwise accepts remote URLs.
         Image.extend({ addInputRules: () => [] }).configure({ allowBase64: true }),
@@ -90,7 +101,8 @@ function start() {
         },
       },
       onUpdate({ editor }) {
-        post({ type: 'change', body: editor.getText(), html: editor.getHTML() })
+        latest = { body: editor.getText(), html: editor.getHTML() }
+        post({ type: 'change', ...latest })
       },
     })
     editor = instance
@@ -104,13 +116,14 @@ function start() {
         })
         reader.readAsDataURL(file)
       }))
-      Promise.all(reads).then(results => {
+      const insertion = Promise.all(reads).then(results => {
         const nodes = results.filter(Boolean)
         if (instance.isDestroyed || !nodes.length) return
         const chain = instance.chain().focus()
         if (position != null) chain.setTextSelection(position)
         chain.insertContent(nodes).run()
-      })
+      }).finally(() => pending.delete(insertion))
+      pending.add(insertion)
       return true
     }
     dispose = controls(editor, bar, popup, () => {

@@ -133,3 +133,28 @@ struct WorkspaceDocumentImportTests {
         #expect(model.docs.current?.doc.body == "New preview")
     }
 }
+
+extension WorkspaceDocumentImportTests {
+    @Test func dropKeepsExplicitBlankAndReopensSelectedDocument() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceDocStore(root: root)
+        let model = WorkspaceModel(projectID: "test", docStore: store)
+        model.docs.newDocument()
+        let blank = try #require(model.docs.current)
+        let file = root.appending(path: "Mockup.bin")
+        try Data([1, 2, 3]).write(to: file)
+        model.receive(.file(file))
+        await model.documentImport?.value
+        let imported = try #require(model.docs.current)
+        #expect(imported.id != blank.id)
+        #expect(imported.doc.originalFile?.lastPathComponent == "Mockup.bin")
+        #expect(model.docs.documents.entries.contains(blank))
+        model.docs.select(blank.id)
+        model.docs.rename(blank.id, to: "Notes")
+        model.docs.delete(imported.id)
+        let reopened = WorkspaceModel(projectID: "test", docStore: store)
+        #expect(reopened.docs.current?.id == blank.id)
+        #expect(reopened.docs.current?.title == "Notes")
+        #expect(!reopened.docs.documents.entries.contains(imported))
+    }
+}

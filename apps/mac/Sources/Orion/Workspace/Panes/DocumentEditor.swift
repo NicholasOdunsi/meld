@@ -26,7 +26,7 @@ struct DocumentEditor: NSViewRepresentable {
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         view.setValue(false, forKey: "drawsBackground")
-        docs.editor = coordinator
+        docs.attach(coordinator)
         coordinator.open(in: view)
         return view
     }
@@ -36,6 +36,7 @@ struct DocumentEditor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.detach()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "docs")
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -49,6 +50,7 @@ struct DocumentEditor: NSViewRepresentable {
         private let failed: Binding<Bool>
         private let page = WorkspaceArt.resource("editor", extension: "html")
         private weak var webView: WKWebView?
+        var window: NSWindow? { webView?.window }
         private var ready = false
         private var loading = false
         private var revision = 0
@@ -67,6 +69,31 @@ struct DocumentEditor: NSViewRepresentable {
                 return
             }
             view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        }
+
+        func detach() {
+            if docs.editor === self { docs.editor = nil }
+            webView = nil
+        }
+
+        /// Cross the WebKit process boundary before tearing down the old editor.
+        /// The last change message may still be in flight, or its disk write may have failed.
+        func flush() async throws -> Bool {
+            guard ready, !loading, let webView, docs.current?.id == displayed.id else { return true }
+            let generation = revision
+            let result = try await webView.callAsyncJavaScript(
+                "return await window.flushDocument()", arguments: [:], in: nil, contentWorld: .page
+            )
+            guard docs.editor === self, generation == revision, let current = docs.current,
+                  current.id == displayed.id else { return false }
+            guard let content = result as? [String: String],
+                  let body = content["body"], let html = content["html"] else { return true }
+            guard current.doc.body == displayed.doc.body, current.doc.html == displayed.doc.html else { return false }
+            let updated = current.doc.updatingContent(body: body, html: html)
+            if updated == current.doc { return true }
+            guard docs.replace(current, with: updated) else { return false }
+            displayed = .init(id: current.id, doc: updated)
+            return true
         }
 
         func formattedSelection(_ format: SelectionFormat, in entry: WorkspaceDocuments.Entry) async -> WorkspaceDoc? {
@@ -92,6 +119,9 @@ struct DocumentEditor: NSViewRepresentable {
             let doc = displayed.doc
             var payload = ["body": doc.body]
             payload["html"] = doc.html
+            if doc.importFailed == true {
+                payload["placeholder"] = "No readable text was found. You can type here."
+            }
             revision += 1
             let generation = revision
             Task { @MainActor [weak self] in

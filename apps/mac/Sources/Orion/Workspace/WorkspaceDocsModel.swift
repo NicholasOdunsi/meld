@@ -6,6 +6,8 @@ import OrionAppCore
 @MainActor @Observable
 final class WorkspaceDocsModel {
     @ObservationIgnored weak var editor: DocumentEditor.Coordinator?
+    // An untouched startup pad is only a placeholder until shown or saved.
+    private var placeholderID: UUID?
     private let projectID: String
     private let store: WorkspaceDocStore
     var originalsDirectory: URL { store.root.appending(path: "Originals") }
@@ -19,7 +21,7 @@ final class WorkspaceDocsModel {
         self.projectID = projectID
         self.store = store
         var loaded = projectID.isEmpty ? WorkspaceDocuments() : store.loadDocuments(projectID: projectID)
-        if loaded.entries.isEmpty { loaded.append(.empty) }
+        if loaded.entries.isEmpty { placeholderID = loaded.append(.empty).id }
         Self.restoreFormatting(in: &loaded)
         documents = loaded
     }
@@ -36,18 +38,75 @@ final class WorkspaceDocsModel {
         _ = drafts.replace(entry, with: doc)
     }
 
-    func select(_ id: UUID) {
-        var next = documents
-        next.select(id)
-        Self.restoreFormatting(in: &next)
-        if next != documents { _ = save(next) }
+    func attach(_ coordinator: DocumentEditor.Coordinator) {
+        editor = coordinator
+        placeholderID = nil
     }
 
+    func flush() async -> Bool {
+        do {
+            return try await editor?.flush() ?? true
+        } catch {
+            saveError = "Couldn’t finish saving this document. Try again."
+            return false
+        }
+    }
+
+    func afterFlush(_ action: @escaping @MainActor () -> Void) {
+        guard editor != nil else {
+            action()
+            return
+        }
+        Task {
+            guard await flush() else { return }
+            action()
+        }
+    }
+
+    func select(_ id: UUID) {
+        guard id != current?.id else { return }
+        afterFlush { [self] in
+            var next = documents
+            next.select(id)
+            if next != documents { _ = save(next) }
+        }
+    }
+
+    func cycle(_ direction: WorkspaceDocuments.Direction) {
+        if let entry = documents.neighbor(direction) { select(entry.id) }
+    }
+
+    func newDocument() {
+        afterFlush { [self] in
+            var next = documents
+            next.newDocument()
+            _ = save(next)
+        }
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        afterFlush { [self] in
+            var next = documents
+            if next.rename(id, to: name) { _ = save(next) }
+        }
+    }
+
+    func delete(_ id: UUID) {
+        afterFlush { [self] in
+            var next = documents
+            if next.delete(id) { _ = save(next) }
+        }
+    }
+
+    /// Called after flushing the editor, or when no editor is mounted.
     @discardableResult
     func create(_ document: WorkspaceDoc) -> Bool {
-        let isBlankPad = documents.entries.count == 1 && documents.selected?.doc == .empty
-        var next = isBlankPad ? WorkspaceDocuments() : documents
-        next.append(document)
+        var next = placeholderID == current?.id ? WorkspaceDocuments() : documents
+        if document.title.isEmpty {
+            next.newDocument(document)
+        } else {
+            next.append(document)
+        }
         return save(next)
     }
 
@@ -58,10 +117,15 @@ final class WorkspaceDocsModel {
         return save(next)
     }
 
-    private func save(_ next: WorkspaceDocuments) -> Bool {
+    private func save(_ updated: WorkspaceDocuments) -> Bool {
+        var next = updated
+        let switching = next.selectedID != documents.selectedID
+        if switching { Self.restoreFormatting(in: &next) }
         guard !projectID.isEmpty else { return false }
         do {
             try store.saveDocuments(next, projectID: projectID)
+            if switching { focusRequest = next.selectedID }
+            placeholderID = nil
             documents = next
             saveError = nil
             return true
