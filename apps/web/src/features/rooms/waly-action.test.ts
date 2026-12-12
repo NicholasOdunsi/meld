@@ -70,14 +70,34 @@ it("keeps edit on an edit_element result", async () => {
   expect(await routeWalyAction(input)).toEqual(result);
 });
 
+// A coding bot on the owner's Mac (Codex, Claude) takes 10–20 s to start and answer,
+// so the routing wait must outlast that or Waly can never act.
+it("waits long enough for a coding bot that answers after 15 seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const result = { action: "write_doc", confidence: 0.9, title: "Onboarding plan" };
+    let answered = false;
+    setTimeout(() => { answered = true; }, 15_000);
+    rpc.mockImplementation((name: string) => Promise.resolve(
+      name === "create_ai_task" ? { data: { id: taskId } } : { data: answered ? result : null },
+    ));
+    const choice = routeWalyAction(input);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(await choice).toEqual(result);
+    expect(mocks.cancelAITask).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("returns at the deadline and cancels a task queued late", async () => {
   vi.useFakeTimers();
   try {
     rpc.mockImplementation(() => new Promise((resolve) => {
-      setTimeout(() => resolve({ data: { id: taskId } }), 3_100);
+      setTimeout(() => resolve({ data: { id: taskId } }), 30_100);
     }));
     const choice = routeWalyAction(input);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(await choice).toBe("fallback");
     await vi.advanceTimersByTimeAsync(100);
     expect(mocks.cancelAITask).toHaveBeenCalledWith({ rpc }, taskId);
