@@ -5,9 +5,12 @@ import OrionAppCore
 enum WalyDocuments {
     static func write(_ request: String, edit: Bool, roomID: String, frame: FrameModel,
                       model: WorkspaceModel, waly: WalyController, session: Int) async {
-        func current() -> Bool {
-            !Task.isCancelled && waly.isCurrent(session) && frame.visibleStream?.roomID == roomID
-        }
+        let cancels = waly.cancels
+        /// The job is still wanted: no esc, same project. A new summon doesn't stop it.
+        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
+        /// Waly's bubble still belongs to this job (nothing newer was asked).
+        func owns() -> Bool { waly.isCurrent(session) }
+        func current() -> Bool { wanted() && owns() }
         func fail(_ text: String) {
             guard current() else { return }
             waly.say(.init(text: text, style: .bubble))
@@ -60,12 +63,12 @@ enum WalyDocuments {
         }
 
         let deadline = ContinuousClock.now + .seconds(180)
-        while current(), ContinuousClock.now < deadline {
+        while wanted(), ContinuousClock.now < deadline {
             let status = await frame.walyDocStatus(roomID: roomID, taskID: taskID)
-            guard current() else { return }
+            guard wanted() else { return }
             switch status {
             case .ready(let generated):
-                guard await model.docs.flush(), current() else {
+                guard await model.docs.flush(), wanted() else {
                     fail("Couldn’t save the open document. Try again.")
                     return
                 }
@@ -74,14 +77,14 @@ enum WalyDocuments {
                         fail("The open draft changed while I was writing. Ask me again to revise the latest draft.")
                         return
                     }
-                    let revised = original.doc.updatingContent(body: generated.body, html: generated.html)
+                    let revised = original.doc.revised(by: generated)
                     guard model.docs.replace(original, with: revised) else {
                         fail(model.docs.saveError ?? "I couldn’t save the revision.")
                         return
                     }
                     model.walyDocUndo = .init(previous: original, applied: .init(id: original.id, doc: revised))
                     model.request(.docs)
-                    waly.apply(.needsYou)
+                    if owns() { waly.apply(.needsYou) } else { quietlyAnnounce("Updated “\(revised.title)” in Docs") }
                 } else {
                     guard model.docs.create(generated) else {
                         fail(model.docs.saveError ?? "I couldn’t save the new document.")
@@ -91,8 +94,13 @@ enum WalyDocuments {
                     model.droppedText = nil
                     model.request(.docs)
                     let opened = model.panes.tools.contains(.docs)
-                    waly.say(.pill(opened ? "Wrote “\(generated.title)” in Docs" : "Saved “\(generated.title)”. Open Docs to read it."))
-                    waly.apply(.done)
+                    let note = opened ? "Wrote “\(generated.title)” in Docs" : "Saved “\(generated.title)”. Open Docs to read it."
+                    if owns() {
+                        waly.say(.pill(note))
+                        waly.apply(.done)
+                    } else {
+                        quietlyAnnounce(note)
+                    }
                 }
                 return
             case .failed(let message):
@@ -104,6 +112,10 @@ enum WalyDocuments {
             }
         }
         fail("The document took too long to finish. Try again.")
+        /// A job finished after you asked Waly something else: a short note, only if Waly is free.
+        func quietlyAnnounce(_ text: String) {
+            if waly.state == .resting { waly.say(.pill(text)) }
+        }
     }
 
     static func undo(model: WorkspaceModel, waly: WalyController) {

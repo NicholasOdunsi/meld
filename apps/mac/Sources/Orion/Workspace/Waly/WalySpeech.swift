@@ -7,6 +7,16 @@ struct WalyBubble: View {
     let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = 0
+    /// The text `shown` counts into, so an update can keep what's already on screen.
+    @State private var typed = ""
+
+    /// How much of `new` to show at once. An update to a finished bubble (a timer tick: same
+    /// start, new ending) appears whole; a different reply types itself out from the start.
+    static func keep(shown: Int, of old: String, for new: String) -> Int {
+        let prefix = zip(old, new).prefix { $0 == $1 }.count
+        guard !old.isEmpty, prefix >= min(8, new.count) else { return 0 } // a different reply
+        return shown >= old.count ? new.count : min(shown, prefix)
+    }
 
     var body: some View {
         Text(String(text.prefix(reduceMotion ? text.count : shown)))
@@ -17,7 +27,8 @@ struct WalyBubble: View {
             .walySpeechBackground()
             .accessibilityLabel(text)
             .task(id: text) {
-                shown = 0
+                shown = Self.keep(shown: shown, of: typed, for: text)
+                typed = text
                 while shown < text.count, !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(25))
                     shown += 1

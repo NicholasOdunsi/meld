@@ -237,6 +237,29 @@ struct WalyControllerTests {
                 == "Writing your doc… 10:05\nThis usually takes about a minute. You can keep working.")
     }
 
+    /// Each timer tick re-typed the whole bubble from the first letter.
+    @Test func aTimerTickDoesNotRetypeTheBubble() {
+        let a = "Writing your doc… 0:20\nThis usually takes under a minute."
+        let b = "Writing your doc… 0:21\nThis usually takes under a minute."
+        #expect(WalyBubble.keep(shown: a.count, of: a, for: b) == b.count)
+        #expect(WalyBubble.keep(shown: 5, of: a, for: b) == 5) // still typing: carry on
+        #expect(WalyBubble.keep(shown: a.count, of: a, for: "Which plan do you mean?") == 0)
+        #expect(WalyBubble.keep(shown: 0, of: "", for: a) == 0)
+    }
+
+    /// Asking Waly something new mid-job used to throw the running doc away.
+    @Test func aNewSummonKeepsRunningJobsButEscStopsThem() async {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap); waly.apply(.working)
+        let cancels = waly.cancels
+        let session = waly.session
+        waly.tap(); await waly.settle() // ask for something else
+        #expect(waly.cancels == cancels)
+        #expect(!waly.isCurrent(session)) // the bubble is the new request's now
+        waly.cancel() // esc
+        #expect(waly.cancels == cancels + 1)
+    }
+
     @Test func progressUpdatesAreNotReadAloud() {
         let (waly, _, _) = make()
         var spoken: [String] = []

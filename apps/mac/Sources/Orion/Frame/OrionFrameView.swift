@@ -438,17 +438,10 @@ private struct FullScreenChromeProbe: NSViewRepresentable {
         /// or the full-screen traffic-light window, whichever reaches lower.
         static func chrome(in window: NSWindow?) -> CGFloat {
             guard let window, let screen = window.screen else { return 0 }
-            let windowTop = window.frame.maxY
-            var covered = windowTop - screen.visibleFrame.maxY
-            if covered < 0 { covered = 0 }
-            for other in NSApp.windows where other !== window && isFullScreenToolbarWindow(other) {
-                let frame = other.frame
-                let topGap = windowTop - frame.maxY
-                let overlap = windowTop - frame.minY
-                guard topGap < 80, topGap > -2, overlap > covered else { continue }
-                covered = overlap
-            }
-            return max(0, covered)
+            return WorkspaceTopBarLayout.chromeCover(
+                windowTop: window.frame.maxY, usableTop: screen.visibleFrame.maxY,
+                isFullScreen: window.styleMask.contains(.fullScreen),
+                overlays: NSApp.windows.filter { $0 !== window && isFullScreenToolbarWindow($0) }.map(\.frame))
         }
     }
 }

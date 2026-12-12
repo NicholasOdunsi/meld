@@ -194,7 +194,7 @@ const TASK_CONFIG = {
     timeoutMs: 90_000,
   },
   waly_doc: {
-    promptVersion: "waly-doc-v2",
+    promptVersion: "waly-doc-v3",
     systemPrompt: WALY_DOC_SYSTEM_PROMPT,
     responseSchema: () => WALY_DOC_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyDocResultSchema.parse(result),
@@ -202,7 +202,7 @@ const TASK_CONFIG = {
     timeoutMs: 120_000,
   },
   waly_action: {
-    promptVersion: "waly-action-v2",
+    promptVersion: "waly-action-v3",
     systemPrompt: WALY_ACTION_SYSTEM_PROMPT,
     responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),

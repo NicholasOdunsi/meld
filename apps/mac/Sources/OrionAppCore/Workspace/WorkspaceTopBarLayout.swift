@@ -18,6 +18,22 @@ public struct WorkspaceTopBarLayout: Equatable, Sendable {
         self.contentPadding = contentPadding
     }
 
+    /// How far the menu bar and the full-screen title-bar window cover a window, from its top.
+    /// In full screen only the sliding title-bar window counts: the screen's usable area keeps
+    /// reserving the menu bar even while it's hidden, which left an empty band above the tabs.
+    /// `overlays` are the full-screen title-bar windows' frames (bottom-left origin).
+    public static func chromeCover(windowTop: CGFloat, usableTop: CGFloat, isFullScreen: Bool,
+                                   overlays: [CGRect]) -> CGFloat {
+        var covered = isFullScreen ? 0 : max(0, windowTop - usableTop)
+        for frame in overlays {
+            let topGap = windowTop - frame.maxY
+            let overlap = windowTop - frame.minY
+            guard topGap < 80, topGap > -2, overlap > covered else { continue }
+            covered = overlap
+        }
+        return max(0, covered)
+    }
+
     /// `fullscreenChrome` is how far the menu bar and the traffic-light bar
     /// cover a full-screen window, measured from its top. It is 0 while that
     /// chrome is hidden. A windowed title bar is transparent, so the strip
