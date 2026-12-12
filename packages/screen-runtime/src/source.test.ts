@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ScreenSourceSchema } from "./source";
+import { MAX_SCREEN_SOURCE_BYTES, ScreenSourceSchema, screenFilesBytes } from "./source";
 
 const ok = { kind: "react", files: { "App.tsx": "export default () => null" }, entry: "App.tsx" };
 
@@ -22,5 +22,12 @@ describe("ScreenSourceSchema", () => {
   });
   it("rejects unknown kinds", () => {
     expect(ScreenSourceSchema.safeParse({ ...ok, kind: "vue" }).success).toBe(false);
+  });
+  it("measures the files as JSON in UTF-8 bytes, and accepts exactly the limit", () => {
+    expect(screenFilesBytes({ "a.html": "é\n" })).toBe(new TextEncoder().encode('{"a.html":"é\\n"}').length);
+    const overhead = screenFilesBytes({ "App.tsx": "" });
+    const files = { "App.tsx": "x".repeat(MAX_SCREEN_SOURCE_BYTES - overhead) };
+    expect(screenFilesBytes(files)).toBe(MAX_SCREEN_SOURCE_BYTES);
+    expect(ScreenSourceSchema.safeParse({ ...ok, files }).success).toBe(true);
   });
 });

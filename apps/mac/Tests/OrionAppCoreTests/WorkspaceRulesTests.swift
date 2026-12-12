@@ -13,6 +13,33 @@ struct WorkspaceRulesTests {
         #expect(WorkspaceTool(key: "x") == nil)
     }
 
+    @Test func topBarStaysBelowTheMenuBarAndAboveThePanes() {
+        let bar: CGFloat = 32
+        // A taller title bar already clears the strip, which shares that band.
+        let windowed = WorkspaceTopBarLayout.make(safeAreaTop: 52, barHeight: bar, isFullScreen: false)
+        #expect(windowed == WorkspaceTopBarLayout(barTop: 0, contentPadding: 0))
+        #expect(windowed.contentTop(safeAreaTop: 52) >= windowed.barTop + bar)
+
+        // A shorter title bar: the strip hangs past it, so the panes move down.
+        let short = WorkspaceTopBarLayout.make(safeAreaTop: 28, barHeight: bar, isFullScreen: false)
+        #expect(short == WorkspaceTopBarLayout(barTop: 0, contentPadding: 4))
+        #expect(short.contentTop(safeAreaTop: 28) == bar)
+
+        // Full screen, menu bar hidden: the strip takes its own row.
+        let full = WorkspaceTopBarLayout.make(safeAreaTop: 0, barHeight: bar, isFullScreen: true)
+        #expect(full == WorkspaceTopBarLayout(barTop: 0, contentPadding: bar))
+        #expect(full.contentTop(safeAreaTop: 0) == full.barTop + bar)
+
+        // Full screen, menu bar and traffic lights showing: the strip sits
+        // under that chrome, and the panes start under the strip. SwiftUI may
+        // already be inset by part of the chrome.
+        let menu = WorkspaceTopBarLayout.make(safeAreaTop: 30, barHeight: bar, isFullScreen: true, fullscreenChrome: 62)
+        #expect(menu.barTop == 62)
+        #expect(menu.contentTop(safeAreaTop: 30) == 62 + bar)
+        let uncovered = WorkspaceTopBarLayout.make(safeAreaTop: 0, barHeight: bar, isFullScreen: true, fullscreenChrome: 62)
+        #expect(uncovered == WorkspaceTopBarLayout(barTop: 62, contentPadding: 62 + bar))
+    }
+
     @Test func shortcutOnlyWhenNothingFocusedAndNoCommandOrControl() {
         #expect(WorkspacePanes.shortcut(key: "d", commandOrControl: false, focusedPane: nil) == .docs)
         #expect(WorkspacePanes.shortcut(key: "d", commandOrControl: false, focusedPane: .docs) == nil)

@@ -29,6 +29,9 @@ struct SettingsView: View {
             Section("Waly") {
                 WalyReadAloudToggle()
             }
+            Section("Canvas") {
+                NativeCanvasToggle()
+            }
             Section("Waiting images") {
                 Button("Open outbox folder", systemImage: "folder", action: appModel.openOutboxFolder)
                     .pointerStyle(.link)
@@ -44,5 +47,16 @@ struct WalyReadAloudToggle: View {
 
     var body: some View {
         Toggle("Read Waly's replies aloud", isOn: $speakWaly)
+    }
+}
+
+struct NativeCanvasToggle: View {
+    @AppStorage(NativeCanvas.defaultsKey) private var usesNativeCanvas = false
+
+    var body: some View {
+        Toggle(isOn: $usesNativeCanvas) {
+            Text("Use the new Canvas")
+            Text("The new Canvas is drawn by the Mac app. Turn it off to go back to the old one.")
+        }
     }
 }

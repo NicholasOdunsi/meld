@@ -46,9 +46,15 @@ struct OrionRootView: View {
                 WebViewHost(webView: webView)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if frame.destination == .settings {
-                            GroupBox("Waly") {
-                                WalyReadAloudToggle()
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(spacing: OrionSpacing.sm) {
+                                GroupBox("Waly") {
+                                    WalyReadAloudToggle()
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                GroupBox("Canvas") {
+                                    NativeCanvasToggle()
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                             }
                             .padding(OrionSpacing.md)
                         }

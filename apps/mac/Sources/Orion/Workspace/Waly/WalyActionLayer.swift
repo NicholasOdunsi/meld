@@ -88,7 +88,14 @@ struct WalyActionLayer: View {
     }
 
     private var message: String {
-        if let question = model.walyQuestion { return question.message }
+        if let question = model.walyQuestion {
+            // A refused element edit keeps the reason in the bubble, then asks this question.
+            if question.message == WalyElementEditor.askOrion,
+               let reply = waly.reply, reply.style == .bubble, !reply.text.isEmpty {
+                return "\(reply.text)\n\n\(question.message)"
+            }
+            return question.message
+        }
         if let undo = model.walyDocUndo {
             let title = undo.applied.doc.title
             return title.isEmpty ? "Updated your doc." : "Updated “\(title)”."
@@ -124,14 +131,16 @@ struct WalyActionLayer: View {
                     waly.beginSetup(question.accept)
                 }
                 .buttonStyle(.borderedProminent)
-                Button("Just answer") {
+                Button(question.decline) {
                     model.walyQuestion = nil
                     waly.beginSetup(question.answer)
                 }
                 .buttonStyle(.bordered)
             }
         } else if model.walyDocUndo != nil {
-            Button("Undo") { WalyDocuments.undo(model: model, waly: waly) }.buttonStyle(.bordered)
+            Button("Undo") {
+                model.docs.afterFlush { WalyDocuments.undo(model: model, waly: waly) }
+            }.buttonStyle(.bordered)
         } else if let star = setupStar ?? editStar, let approval = star.build?.approval {
             if model.sentApprovalID == approval.id {
                 Text("Waiting for the connected Mac…").font(.caption)

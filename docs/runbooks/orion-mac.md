@@ -167,3 +167,53 @@ Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project
 1. Say “Sketch the sign-up flow with a decision for a valid email.” Waly should open Canvas and focus the new drawing after it saves.
 2. Move a box and check that its arrow stays attached. Edit the text or move a note as you would with any Canvas shape.
 3. With other content near the viewport, ask for a second sketch. It should appear in clear space. Reload the project and confirm both sketches are still on Canvas.
+
+## Native Canvas, Part 1 (board)
+
+Turn on Settings → "Use the new Canvas". Open a project with an existing web board.
+
+1. Every shape from the web board shows in the same place (rectangles, ellipses, diamonds, triangles, lines, arrows, pen, text, frames, Star areas, screens).
+2. Trackpad: two-finger pan, pinch zoom, ⌘-scroll zoom. Zoom reaches 1% and 3000%.
+3. Each dock tool draws; shortcuts V H F P R O Y D L A T 9 E switch tools.
+4. Select, ⇧-select, marquee, move, resize (⇧ keeps shape), delete, ⌘D, ⌘Z, ⇧⌘Z, arrows nudge.
+5. Shape panel changes fill, stroke, thickness, style, corners, opacity and text size; each is one undo step.
+6. Drop a PNG from Finder, paste a copied image, and use the Image tool. All three land and survive a relaunch.
+7. Wait 2 s, quit Orion, open the same project on the website: every change is there and the web can edit it.
+8. Edit on the website, then edit on the Mac without reloading: the Mac shows "This Canvas changed somewhere else." Reload fixes it.
+9. Turn the switch off: the old Canvas is back with the same content.
+
+## Native Canvas, Part 2 (live frames)
+
+1. Double-click a design screen: it goes live with a blue outline; clicking selects an element; "Use it" makes buttons work.
+2. Tweak text, colour, size, spacing and corners. The page updates each time; Undo and Redo work.
+3. Leave it for 2 s, reopen it on the website: the change is there as one new version.
+4. Code tab: edit, pause, and the page updates. Break the code: "Can't run this yet:" shows and the page keeps the last good version.
+5. Paste a React component (Phone): it lands to the right, opens live, and survives relaunch.
+6. A screen with an endless loop shows "This screen stopped responding" with Reload, and the board stays usable.
+7. Build Star with a running preview: the app shows inside its Star area and follows pan and zoom.
+8. Edit preview: pick a heading, change text and colour; the file changes on disk; Undo works.
+9. Sizes: phone, tablet and desktop show next to the Star area, each with the right layout; Sizes off removes them.
+
+## Native Canvas, Part 3 (visual editing)
+
+On a Next.js + Tailwind Build Star with its preview running and Edit preview on:
+
+1. Layers lists the page; hovering a row outlines the element; clicking selects it.
+2. Drag a card above its sibling: the page and the file both change; Undo puts it back.
+3. Drag an element out of a .map() list: the "built by code" message shows and nothing changes.
+4. Add a Button after a heading; Remove it; Undo brings it back.
+5. Styles: remove a class and add one; the page updates once per pause.
+6. Brand: change the primary colour; every place using it changes.
+7. Pages: every page is listed; clicking one navigates the preview.
+8. History: an edit and a build each left a checkpoint; Go back restores the files and keeps a "Before going back" checkpoint; going back to that restores the newer state.
+9. `git status` and `git log` in the build's worktree show no commits or staged files from Orion.
+
+## Native Canvas, Part 4 (Waly) and default switch
+
+1. A fresh install opens the new Canvas without touching Settings.
+2. "Draw the onboarding flow" adds a labelled flow chart near the middle of the view, once, and the website shows it too.
+3. Circle a rectangle and say "what is this?": Waly's request lists the rectangle and its label.
+4. On a Build preview: circle a button, "make this red" → it turns red, Done pill, ⌘Z / Undo in the panel reverts.
+5. Circle a card then the header, "move this under the header" → the card moves; the file changed.
+6. Circle something inside a .map() list, "remove this" → Waly explains it can't and offers to ask Orion.
+7. Settings → turn "Use the new Canvas" off → the old Canvas comes back; on again → the new one.

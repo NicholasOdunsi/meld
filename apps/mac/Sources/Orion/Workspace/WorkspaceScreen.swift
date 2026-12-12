@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// A project's workspace: up to three tool panes over a dotted surface, the
+/// A project's workspace: up to three tool panes over a plain surface, the
 /// pixel toolbox, and Waly. Replaces the chat screen (Classic view keeps it).
 struct WorkspaceScreen: View {
     @Bindable var frame: FrameModel
@@ -19,6 +19,7 @@ struct WorkspaceScreen: View {
     @State private var paneBounds: CGRect = .zero
     @State private var paletteBounds: CGRect = .zero
     @State private var canvasFrame = WalyFrameBox()
+    @AppStorage(NativeCanvas.defaultsKey) private var usesNativeCanvas = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -32,8 +33,9 @@ struct WorkspaceScreen: View {
         let showsWalyActions = model.stagedLink != nil || model.developmentSetup != nil
             || model.websiteBuild != nil || model.walyQuestion != nil || model.walyDocUndo != nil
         return ZStack(alignment: .bottom) {
-            // Keeps the app's one web view mounted: its frame bridge feeds the sidebar.
-            if !model.panes.tools.contains(.canvas) {
+            // Keeps the app's one web view mounted: its frame bridge feeds the sidebar
+            // (and reads and saves the native board).
+            if !model.panes.tools.contains(.canvas) || usesNativeCanvas {
                 WebViewHost(webView: webView)
                     .frame(width: 0, height: 0)
                     .opacity(0)
@@ -41,7 +43,7 @@ struct WorkspaceScreen: View {
                     .accessibilityHidden(true)
                     .transition(.identity)
             }
-            DottedBackground()
+            WorkspaceSurface()
                 .contentShape(.rect)
                 .onTapGesture { model.clearFocus(); rootFocused = true }
             paneArea(model, projectID: projectID)
@@ -174,6 +176,10 @@ struct WorkspaceScreen: View {
                 }
                 let captured = await WalyCapture.circles(for: strokes, model: model)
                 let circles = captured.map(\.circle)
+                let marks = captured.compactMap { item -> WalyElementEditor.Mark? in
+                    guard let thing = item.things.first else { return nil }
+                    return .init(thing: thing, taskID: item.taskID, live: item.live)
+                }
                 // No circle (none drawn, or it missed): "make this blue" means what the wand was on at the second tap.
                 let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
                     ? await WalyCapture.pointed(at: controller.anchor, model: model) : nil
@@ -190,7 +196,7 @@ struct WorkspaceScreen: View {
                 if let roomID, !spoken.isEmpty, controller.isCurrent(session) {
                     let preview = model.activeDevelopmentPreview(roomID: roomID)
                     let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
-                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title, circles: circles,
+                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
                                                 previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
                                                 stagedLink: model.stagedLink, pointedAt: pointed?.circle)
                     let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
@@ -242,6 +248,20 @@ struct WorkspaceScreen: View {
                                                             answer: { await send($0, true) })
                             controller.apply(.needsYou)
                         } else { await design(session) }
+                        return
+                    case .editElement(let edit, let confirm):
+                        let change: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyElementEditor.perform(edit, marks: marks, session: nextSession, frame: frame,
+                                                            model: model, waly: controller, describe: { await send($0, false) })
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(
+                                message: "Would you like me to change this?",
+                                button: "Change it", accept: change, answer: { await send($0, true) }
+                            )
+                            controller.apply(.needsYou)
+                        } else { await change(session) }
                         return
                     case .document(let edit, let confirm):
                         let write: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
@@ -311,6 +331,10 @@ struct WorkspaceScreen: View {
         }
         .onChange(of: model.panes.tools.contains(.canvas)) { _, visible in
             frame.setWorkspaceCanvas(visible)
+        }
+        // The page's tab depends on the switch: only the web Canvas needs "user-flows".
+        .onChange(of: usesNativeCanvas) {
+            frame.setWorkspaceCanvas(model.panes.tools.contains(.canvas))
         }
         .onKeyPress(phases: .down) { press in
             if press.key == .escape {
@@ -397,7 +421,7 @@ struct WorkspaceScreen: View {
         }
         let previewPath = preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) }
         let body = WalyRequest.body(transcript: edit ?? rest, openTools: model.panes.tools,
-                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title,
+                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title,
                                     circles: circles, previewPath: previewPath, stagedLink: model.stagedLink,
                                     pointedAt: pointedAt)
         WalyDebugLog.write("sending build=\(edit != nil) preview=\(activePreview != nil) body=\"\(body)\"")
@@ -438,6 +462,7 @@ struct WorkspaceScreen: View {
         model.clearFocus()
         rootFocused = true
         model.request(tool)
+        if tool == .docs, model.panes.tools.contains(tool) { model.focused = .docs }
     }
 
     private func paneArea(_ model: WorkspaceModel, projectID: String) -> some View {
@@ -468,7 +493,19 @@ struct WorkspaceScreen: View {
                         model.paneRects[tool] = $0
                     }
                     .background {
-                        PanePointerObserver {
+                        PaneInputObserver(onKey: { event in
+                            guard tool == .docs, !frame.isShowingDialog, model.acceptsDocumentShortcuts else { return false }
+                            let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+                            let key = event.characters(byApplyingModifiers: [])
+                            if flags == .control, key == "\t" {
+                                model.docs.cycle(.next)
+                            } else if flags == [.command, .shift], key == "]" || key == "[" {
+                                model.docs.cycle(key == "]" ? .next : .previous)
+                            } else {
+                                return false
+                            }
+                            return true
+                        }) {
                             if !frame.isShowingDialog, model.panes.tools.contains(tool) {
                                 model.focused = tool
                             }
@@ -528,11 +565,13 @@ struct WorkspaceScreen: View {
                     if item.tool == .browser, frame.currentProject?.id == projectID {
                         waly.anchor = waly.pointer
                     }
-                    if case .file(let url) = item,
-                       frame.currentProject?.id == projectID,
+                    // Imported documents already have a local original. Avoid uploading
+                    // them to chat or reading them again on the main actor.
+                    guard case .file(let url) = item, model.documentImport == nil, model.droppedFile == url else { return }
+                    if frame.currentProject?.id == projectID,
                        let id = await frame.stageStreamAttachment(url) {
                         model.pendingAttachmentIDs.append(id)
-                    } else if case .file = item {
+                    } else {
                         // The file is already open in Docs. A failed chat upload
                         // should not cover that preview with an error.
                         frame.errorMessage = nil
@@ -548,7 +587,8 @@ struct WorkspaceScreen: View {
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(docs: model.docs,
+            DocsPane(frame: frame, docs: model.docs, importDocument: { model.importFile($0) },
+                     isImportingDocument: model.documentImport != nil, documentImportMessage: model.documentImportMessage,
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:
@@ -560,25 +600,39 @@ struct WorkspaceScreen: View {
                         register: { [weak model] in model?.captures[.browser] = $0 })
         case .canvas:
             // CanvasBoard lays the web view out to fill the pane, so its frame is the web view's.
-            CanvasBoard(frame: frame, webView: webView, focusesWorkspaceScreen: true)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
-                    canvasFrame.rect = $0
+            Group {
+                if usesNativeCanvas {
+                    NativeCanvasHost(frame: frame)
+                } else {
+                    CanvasBoard(frame: frame, webView: webView, focusesWorkspaceScreen: true)
                 }
-                .onAppear {
-                    // Captures only the web view and the frame box, never `self`.
-                    let webView = webView
-                    let box = canvasFrame
-                    model.captures[.canvas] = WalyPaneCapture(screenID: { point in
-                        try? await webView.callAsyncJavaScript(
-                            "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
-                            arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
-                            in: nil, contentWorld: .page
-                        ) as? String
-                    }) { rect in
-                        let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
-                        return (await WalyCapture.snapshot(webView, local: local), nil)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorkspaceToolDrag.coordinateSpace)) } action: {
+                canvasFrame.rect = $0
+            }
+            .background { CanvasSnapshotAnchor(box: canvasFrame) }
+            .onAppear {
+                // Captures the web view (or the native board) and the frame box, never `self`.
+                let webView = webView
+                let box = canvasFrame
+                let frame = frame
+                model.captures[.canvas] = WalyPaneCapture(screenID: { point in
+                    if NativeCanvas.isOn {
+                        return WalyCapture.nativeScreenID(at: point, pane: box.rect, frame: frame)
                     }
+                    return try? await webView.callAsyncJavaScript(
+                        "return window.__orionBoard?.screenAt?.(x, y) ?? null;",
+                        arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
+                        in: nil, contentWorld: .page
+                    ) as? String
+                }) { rect in
+                    if NativeCanvas.isOn {
+                        return await WalyCapture.nativeCircle(in: rect, pane: box.rect, frame: frame, anchor: box.view)
+                    }
+                    let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
+                    return (await WalyCapture.snapshot(webView, local: local), nil)
                 }
+            }
         case .terminal:
             TerminalPane(directory: FileManager.default.homeDirectoryForCurrentUser)
         }
@@ -587,15 +641,20 @@ struct WorkspaceScreen: View {
 
 /// Native pane contents handle mouse events directly. Observe the click without
 /// consuming it so SwiftUI and AppKit panes use the same focus outline.
-private struct PanePointerObserver: NSViewRepresentable {
+private struct PaneInputObserver: NSViewRepresentable {
+    let onKey: (NSEvent) -> Bool
     let onClick: () -> Void
 
     func makeNSView(context: Context) -> ObserverView { ObserverView() }
 
-    func updateNSView(_ view: ObserverView, context: Context) { view.onClick = onClick }
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onClick = onClick
+        view.onKey = onKey
+    }
 
     final class ObserverView: NSView {
         var onClick: (() -> Void)?
+        var onKey: ((NSEvent) -> Bool)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -605,9 +664,12 @@ private struct PanePointerObserver: NSViewRepresentable {
                 self.monitor = nil
             }
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                if let self, event.window === window, !isHiddenOrHasHiddenAncestor,
-                   bounds.contains(convert(event.locationInWindow, from: nil)) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+                guard let self, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
+                if event.type == .keyDown {
+                    return window?.isKeyWindow == true && onKey?(event) == true ? nil : event
+                }
+                if bounds.contains(convert(event.locationInWindow, from: nil)) {
                     onClick?()
                 }
                 return event
@@ -616,23 +678,30 @@ private struct PanePointerObserver: NSViewRepresentable {
     }
 }
 
-/// The dotted surface from the mockups (22 pt grid, faint dots). Colour only, no shadows.
-struct DottedBackground: View {
+/// A click-through view the size of the canvas pane, so a native circle can photograph that spot.
+private struct CanvasSnapshotAnchor: NSViewRepresentable {
+    let box: WalyFrameBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassThroughView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        box.view = view
+    }
+
+    final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// The plain surface behind the workspace panes. Colour only, no shadows.
+struct WorkspaceSurface: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Canvas { context, size in
-            let dot = OrionColorRole.border.resolve(in: scheme).opacity(0.5)
-            var y: CGFloat = OrionSpacing.xs
-            while y < size.height {
-                var x: CGFloat = OrionSpacing.xs
-                while x < size.width {
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2, height: 2)), with: .color(dot))
-                    x += 22
-                }
-                y += 22
-            }
-        }
-        .background(OrionColorRole.canvas.resolve(in: scheme))
-        .accessibilityHidden(true)
+        OrionColorRole.canvas.resolve(in: scheme)
+            .accessibilityHidden(true)
     }
 }

@@ -14,16 +14,23 @@ final class FrameModel {
     private(set) var snapshot: FrameSnapshot?
     private(set) var stream: StreamSnapshot?
     let buildPreview = BuildPreview()
+    /// One store for every Star. The canvas host is recreated with the view, so the store lives here.
+    let checkpoints = CheckpointStore()
+    let checkpointing: CheckpointCoordinator
     @ObservationIgnored private(set) lazy var previewEditor = PreviewEditor(
         helper: PreviewEditHelper(node: buildPreview.nodeURL),
         root: { [weak self] starID in self?.buildPreview.worktree(for: starID) },
         lockReason: { [weak self] starID in self?.previewEditLockReason(starID) },
         send: { [weak self] body, starID in
             guard let self, self.previewEditLockReason(starID) == nil else { return false }
+            await self.checkpointing.beforeBuild(starID)
             let choice = self.selectedStreamModel
             let usesBuildProvider = choice.provider == "codex" || choice.provider == "claude"
             return await self.sendStream(body, provider: usesBuildProvider ? choice.provider : nil,
                                          model: usesBuildProvider ? choice.model : nil, starTaskID: starID, build: true)
+        },
+        beforeWrite: { [weak self] starID in
+            await self?.checkpointing.beforeEdit(starID)
         })
 
     func previewEditLockReason(_ starID: String) -> String? {
@@ -126,6 +133,16 @@ final class FrameModel {
     func startWalyDoc(roomID: String, request: String, current: WorkspaceDoc?) async -> WalyDocStatus {
         guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
         let project = String((currentProject?.name ?? "").prefix(200))
+        var draft: any Sendable = NSNull()
+        if let current {
+            // Avoid copying large imports through WebKit. The server checks the complete encoded request.
+            guard current.title.utf16.count + current.body.utf16.count + (current.html?.utf16.count ?? 0) <= 20_000 else {
+                return .failed("This draft is too long for Waly to revise in one pass.")
+            }
+            var fields = ["title": current.title, "markdown": current.body]
+            fields["html"] = current.html
+            draft = fields
+        }
         return await commander.callWalyDoc(
             """
             return await window.__orionStream?.walyDoc?.({
@@ -133,7 +150,7 @@ final class FrameModel {
             });
             """,
             arguments: ["roomId": roomID, "request": request, "project": project,
-                        "current": current.map { ["title": $0.title, "markdown": $0.body] } ?? NSNull()]
+                        "current": draft]
         )
     }
 
@@ -227,10 +244,11 @@ final class FrameModel {
     var logoRevision = 0
     /// Project the Delete dialog is open for.
     var deletingProject: FrameProject?
+    var documentAction: DocumentAction?
 
     /// Whether one of Orion's dialogs is over the window.
     var isShowingDialog: Bool {
-        isCreatingProject || editingProject != nil || deletingProject != nil
+        isCreatingProject || editingProject != nil || deletingProject != nil || documentAction != nil
     }
     /// Whether the person wants the sidebar open (the toggle by the traffic
     /// lights, View ▸ Hide Sidebar, ⌃⌘S).
@@ -273,7 +291,7 @@ final class FrameModel {
                     isSidebarOpen = false
                 }
                 if let room = snapshot.currentRoomID {
-                    let tab = projectPanel == .canvas ? "user-flows" : "conversation"
+                    let tab = canvasTab(visible: projectPanel == .canvas)
                     navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)")
                 }
             } else {
@@ -293,6 +311,13 @@ final class FrameModel {
     @ObservationIgnored private var timeZoneObserver: (any NSObjectProtocol)?
 
     init() {
+        let store = checkpoints
+        let preview = buildPreview
+        checkpointing = CheckpointCoordinator(
+            store: store,
+            worktree: { preview.worktree(for: $0) },
+            clock: { Date.now }
+        )
         classicProjectIDs = Set(UserDefaults.standard.stringArray(forKey: Self.classicProjectsKey) ?? [])
         timeZoneObserver = NotificationCenter.default.addObserver(
             forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main
@@ -365,8 +390,35 @@ final class FrameModel {
     /// The workspace pane shares the board's web route while Classic keeps its own panel state.
     func setWorkspaceCanvas(_ visible: Bool) {
         guard let workspaceID = snapshot?.workspaceID, let room = workspaceCanvasRoomID else { return }
-        let tab = visible ? "user-flows" : "conversation"
+        let tab = canvasTab(visible: visible)
         navigate(to: "/\(workspaceID)/rooms/\(room)?tab=\(tab)")
+    }
+
+    /// The page's tab while a Canvas is shown or hidden. "user-flows" mounts the web
+    /// Canvas, so with the native board on the page stays on the conversation and the
+    /// two never save the same board.
+    func canvasTab(visible: Bool) -> String {
+        visible && !NativeCanvas.isOn ? "user-flows" : "conversation"
+    }
+
+    /// The switch flipped while the classic Canvas panel is open: keep the panel, its
+    /// Star and its screen, and move the page to the tab that board needs.
+    func rerouteProjectCanvas() {
+        guard projectPanel == .canvas, let snapshot, let room = snapshot.currentRoomID else { return }
+        navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(canvasTab(visible: true))")
+    }
+
+    /// Board pictures go to the Inspiration library. The app hands in its uploader at
+    /// launch; until then (and in tests) nothing uploads or loads.
+    @ObservationIgnored var boardImages = BoardImages(upload: { _, _ in nil }, fetch: { _ in nil })
+    @ObservationIgnored private var boardStores: [String: BoardStore] = [:]
+
+    /// One native board per chat, kept while the app runs so undo and the camera survive switching away.
+    func boardStore(for roomID: String) -> BoardStore {
+        if let store = boardStores[roomID] { return store }
+        let store = BoardStore(roomID: roomID, source: self)
+        boardStores[roomID] = store
+        return store
     }
 
     /// Opens `panel`, or closes it when it's already open. A Star lives inside
@@ -393,11 +445,7 @@ final class FrameModel {
             if next != .star { starByProject[projectID] = nil }
         }
         guard let snapshot else { return }
-        let tab = switch projectPanel {
-        case .canvas: "user-flows"
-        case .artifacts: "conversation"
-        default: "conversation"
-        }
+        let tab = canvasTab(visible: projectPanel == .canvas)
         if let room = snapshot.currentRoomID { navigate(to: "/\(snapshot.workspaceID)/rooms/\(room)?tab=\(tab)") }
     }
 
@@ -741,11 +789,20 @@ final class FrameModel {
         // A project address is a server redirect to its first chat (creating
         // Main if needed). WKWebView can leave a client-side navigation to a
         // redirect blank, so load those as a full page.
+        let leavingRoom = snapshot?.currentRoomID
+        let destinationRoom = Self.roomID(in: path)
+        let flushFirst = leavingRoom != nil && leavingRoom != destinationRoom
         if FrameDestination.pathComponents(path).dropFirst().first == "projects" {
-            commander?.load(path: path)
+            Task {
+                if flushFirst { await flushBoard(of: leavingRoom) }
+                commander?.load(path: path)
+            }
             return
         }
         Task {
+            // The save is debounced. Moving the page first makes that save look at the
+            // new chat and the edit is refused, so write it while this chat is still open.
+            if flushFirst { await flushBoard(of: leavingRoom) }
             let result = await commander?.callFrame(
                 "const f = window.__orionFrame; return f ? f.navigate(path) : null;",
                 arguments: ["path": path]
@@ -753,6 +810,18 @@ final class FrameModel {
             // No page to ask (it's mid-load or failed): load the address itself.
             if result == nil || result == .unavailable { commander?.load(path: path) }
         }
+    }
+
+    /// The chat id in a `/workspace/rooms/<id>` address, if this path is one.
+    private static func roomID(in path: String) -> String? {
+        let parts = FrameDestination.pathComponents(path)
+        guard parts.count > 2, parts[1] == "rooms" else { return nil }
+        return parts[2]
+    }
+
+    private func flushBoard(of roomID: String?) async {
+        guard let roomID, let store = boardStores[roomID] else { return }
+        await store.flushSave()
     }
 
     @discardableResult

@@ -45,9 +45,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.tasteModel = taste
         self.isPreview = isPreview
         super.init()
+        let thumbnails = inspiration.thumbnails
+        frameModel.boardImages = BoardImages(
+            upload: { [appModel] data, _ in await appModel.uploadBoardPicture(data) },
+            fetch: { id in await Self.boardPicture(id, library: libraryStore, thumbnails: thumbnails) }
+        )
+    }
+
+    /// A Canvas picture from the Inspiration library, through the wall's own thumbnail cache.
+    private static func boardPicture(_ id: UUID, library: LibraryStore, thumbnails: ThumbnailCache) async -> NSImage? {
+        if !library.items.contains(where: { $0.id == id }) { await library.reload() }
+        // Older pictures sit on later pages. Keep going until this one shows up or the library ends.
+        var pages = 0
+        while library.hasMore, !library.items.contains(where: { $0.id == id }), pages < 200 {
+            let before = library.items.count
+            await library.loadMore()
+            pages += 1
+            if library.items.count == before { break }
+        }
+        guard let item = library.items.first(where: { $0.id == id }),
+              let picture = await thumbnails.thumbnail(for: item, maxPixels: 1600) else { return nil }
+        return NSImage(cgImage: picture, size: .zero)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before any view reads the switch. register does not overwrite a value already saved.
+        UserDefaults.standard.register(defaults: [NativeCanvas.defaultsKey: true])
         let baseURL = AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let windowModel = WindowModel(defaults: .standard, appOrigin: baseURL)

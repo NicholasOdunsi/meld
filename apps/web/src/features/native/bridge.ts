@@ -1,5 +1,6 @@
 import type { WalyDocStatus } from "@/features/rooms/waly-doc";
 import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent, WalyActionResult } from "@meld/contracts";
+import type { LiveEngineHandlers } from "./native-live-engine";
 
 export type NativeMessage =
   | { v: 1; type: "ready"; workspaceId: string | null }
@@ -154,7 +155,11 @@ export type WalyDrawingStatus =
 
 export type StreamHandlers = {
   startDrawing?: (input: { roomId: string; instruction: string }) => Promise<WalyDrawingStatus>;
-  walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string } }) => Promise<WalyDocStatus>;
+  readBoard?: (input: { roomId: string }) => Promise<string>;
+  saveBoard?: (input: { roomId: string; expectedRevision: number; document: string }) => Promise<string>;
+  walyDrawingResult?: (input: { roomId: string; taskId: string }) => Promise<string>;
+  live?: LiveEngineHandlers;
+  walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string; html?: string } }) => Promise<WalyDocStatus>;
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
   designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string }) => Promise<WalyDesignStatus>;
   designStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDesignStatus>;

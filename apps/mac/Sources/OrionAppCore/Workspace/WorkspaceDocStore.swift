@@ -2,13 +2,44 @@ import Foundation
 
 public struct WorkspaceDoc: Codable, Equatable, Sendable {
     public var title: String
-    public var body: String
-    public init(title: String, body: String) { self.title = title; self.body = body }
+    /// Plain text for search and legacy clients, or Markdown before the first edit.
+    public var body: String {
+        didSet {
+            if body != oldValue {
+                html = nil
+                richText = nil
+            }
+        }
+    }
+    /// Authoritative formatted content. Older drafts decode without this field.
+    public var html: String?
+    /// RTF from drafts saved by the former Mac editor, retained until opened.
+    package var richText: Data?
+    public var originalFile: URL?
+    public var importFailed: Bool?
+
+    public func updatingContent(body: String, html: String?) -> WorkspaceDoc {
+        var updated = self
+        updated.body = body
+        updated.html = html
+        return updated
+    }
+
+    public init(title: String, body: String, html: String? = nil) {
+        self.title = title
+        self.body = body
+        self.html = html
+    }
     public static let empty = WorkspaceDoc(title: "", body: "")
 }
 
 public struct WorkspaceDocuments: Codable, Equatable, Sendable {
     public struct Entry: Codable, Equatable, Identifiable, Sendable {
+        public var title: String {
+            let name = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? "Untitled" : name
+        }
+
         public let id: UUID
         public var doc: WorkspaceDoc
         public init(id: UUID = UUID(), doc: WorkspaceDoc) { self.id = id; self.doc = doc }
@@ -32,6 +63,52 @@ public struct WorkspaceDocuments: Codable, Equatable, Sendable {
         entries.append(entry)
         selectedID = entry.id
         return entry
+    }
+
+    /// The switcher and keyboard navigation both follow creation order.
+    public enum Direction { case next, previous }
+
+    public func neighbor(_ direction: Direction) -> Entry? {
+        guard let id = selected?.id, let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let offset = direction == .next ? 1 : -1
+        return entries[(index + offset + entries.count) % entries.count]
+    }
+
+    public func matching(_ query: String) -> [Entry] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty ? entries : entries.filter { $0.title.localizedStandardContains(term) }
+    }
+
+    public mutating func newDocument(_ draft: WorkspaceDoc = .empty) {
+        let names = Set(entries.map { $0.title.lowercased() })
+        var title = "Untitled"
+        var suffix = 2
+        while names.contains(title.lowercased()) {
+            title = "Untitled \(suffix)"
+            suffix += 1
+        }
+        var named = draft
+        named.title = title
+        append(named)
+    }
+
+    public mutating func rename(_ id: UUID, to title: String) -> Bool {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        entries[index].doc.title = name
+        return true
+    }
+
+    public mutating func delete(_ id: UUID) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        let wasSelected = selected?.id == id
+        entries.remove(at: index)
+        if entries.isEmpty {
+            newDocument()
+        } else if wasSelected {
+            selectedID = entries[min(index, entries.count - 1)].id
+        }
+        return true
     }
 
     public mutating func select(_ id: UUID) {

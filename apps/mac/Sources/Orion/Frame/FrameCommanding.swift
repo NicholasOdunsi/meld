@@ -10,6 +10,8 @@ protocol FrameCommanding: AnyObject {
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus
+    /// Runs page code that answers with a string (used for JSON the app decodes itself).
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String?
     func load(path: String)
 }
 
@@ -17,6 +19,7 @@ enum WalyActionChoice {
     case siteToCanvas, ask, fallback
     case prototype(title: String?, confirm: Bool)
     case editScreen(confirm: Bool)
+    case editElement(WalyElementEdit, confirm: Bool)
     case document(edit: Bool, confirm: Bool)
     case draw(confirm: Bool)
 
@@ -30,6 +33,9 @@ enum WalyActionChoice {
         switch fields["action"] as? String {
         case "prototype": return .prototype(title: fields["title"] as? String, confirm: confidence < 0.7)
         case "edit_screen": return .editScreen(confirm: confidence < 0.7)
+        case "edit_element":
+            guard let editFields = fields["edit"] as? [String: Any], let edit = WalyElementEdit.parse(editFields) else { return .fallback }
+            return .editElement(edit, confirm: confidence < 0.7)
         case "write_doc": return .document(edit: false, confirm: confidence < 0.7)
         case "edit_doc": return .document(edit: true, confirm: confidence < 0.7)
         case "draw": return .draw(confirm: confidence < 0.7)
@@ -68,8 +74,11 @@ enum WalyDocStatus: Equatable {
         case "pending": return .pending
         case "ready":
             guard let doc = fields["document"] as? [String: String],
-                  let title = doc["title"], let markdown = doc["markdown"] else { return failure }
-            return .ready(.init(title: title, body: markdown))
+                  let title = doc["title"], (1...120).contains(title.utf16.count),
+                  let markdown = doc["markdown"], markdown.utf16.count <= 30_000 else { return failure }
+            let html = doc["html"]
+            if let html, !(1...30_000).contains(html.utf16.count) { return failure }
+            return .ready(.init(title: title, body: markdown, html: html))
         case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
         default: return failure
         }
@@ -97,4 +106,5 @@ extension FrameCommanding {
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus { .parse(nil) }
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus { .parse(nil) }
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus { .parse(nil) }
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? { nil }
 }

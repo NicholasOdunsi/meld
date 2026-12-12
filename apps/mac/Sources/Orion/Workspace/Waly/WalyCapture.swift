@@ -14,6 +14,8 @@ struct WalyPaneCapture {
 @MainActor
 final class WalyFrameBox {
     var rect: CGRect = .zero
+    /// The pane's anchor view, used to photograph the native board.
+    weak var view: NSView?
 }
 
 enum WalyCapture {
@@ -43,8 +45,8 @@ enum WalyCapture {
 
     /// One circle per stroke: the pane under the stroke's centre, its picture and detail.
     @MainActor
-    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?)] {
-        var result: [(circle: WalyCircle, png: Data?)] = []
+    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] {
+        var result: [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] = []
         for stroke in strokes {
             let rect = bounds(of: stroke)
             let centre = CGPoint(x: rect.midX, y: rect.midY)
@@ -52,11 +54,14 @@ enum WalyCapture {
                 WalyDebugLog.write("circle missed every pane: stroke=\(describe(rect)) panes=\(describe(model))")
                 continue
             }
+            WalyCircleContext.current = ([], nil, false)
             let screenID = await model.captures[tool]?.screenID?(centre)
             let captured = await model.captures[tool]?.capture(rect) ?? (png: nil, detail: nil)
+            let context = WalyCircleContext.current
             WalyDebugLog.write("circle on \(tool.rawValue): stroke=\(describe(rect)) registered=\(model.captures[tool] != nil) detail=\(captured.detail ?? "none") picture=\(captured.png?.count ?? 0)B")
-            result.append((WalyCircle(tool: tool, detail: captured.detail ?? (screenID == nil ? nil : "design screen"),
-                                      screenID: screenID), captured.png))
+            result.append((circle: WalyCircle(tool: tool, detail: captured.detail ?? (screenID == nil ? nil : "design screen"),
+                                              screenID: screenID),
+                           png: captured.png, things: context.things, taskID: context.taskID, live: context.live))
         }
         return result
     }
@@ -129,4 +134,193 @@ enum WalyCapture {
         .trim().replace(/\\s+/g, ' ').slice(0, 60);
     return label ? `${kind} “${label}”` : kind;
     """
+
+    /// The design screen under a workspace point, matching the web `screenAt` (the id after `ds-`).
+    @MainActor
+    static func nativeScreenID(at point: CGPoint, pane: CGRect, frame: FrameModel) -> String? {
+        guard let store = board(in: frame) else { return nil }
+        let scene = store.camera.toScene(CGPoint(x: point.x - pane.minX, y: point.y - pane.minY))
+        for element in store.elements.reversed() where !element.isDeleted && element.kind == .embeddable {
+            let box = BoardGeometry.box(of: element)
+            guard contains(scene, box), let id = BoardFactory.screenID(fromLink: element.link), id.hasPrefix("ds-") else { continue }
+            return String(id.dropFirst(3))
+        }
+        return nil
+    }
+
+    /// Names what a circle on the native board covers, and photographs that spot.
+    @MainActor
+    static func nativeCircle(in workspace: CGRect, pane: CGRect, frame: FrameModel, anchor: NSView?) async -> (png: Data?, detail: String?) {
+        let local = workspace.offsetBy(dx: -pane.minX, dy: -pane.minY)
+        guard let store = board(in: frame) else {
+            WalyCircleContext.current = ([], nil, false)
+            return (anchor.flatMap { snapshotVisible($0, local: local) }, nil)
+        }
+        let elements = store.elements
+        let scene = sceneRect(local, camera: store.camera)
+        var things = BoardCircle.shapes(in: scene, elements: elements)
+        var pageShot: Data?
+        var taskID: String?
+        var live = false
+        if let page = CanvasCirclePages.hit(at: CGPoint(x: local.midX, y: local.midY)) {
+            let css = scaled(local, from: page.frame, by: page.cssZoom)
+            if let top = await pageHits(in: page.webView, rect: css).first {
+                let located = await sourceText(for: top.path, webView: page.webView, taskID: page.taskID, frame: frame)
+                let src = located ?? top.src.flatMap { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+                let words = pageWords(tag: top.tag, label: top.label)
+                things.removeAll {
+                    drops($0, elementID: page.elementID, taskID: page.taskID,
+                          closesStarPreview: page.closesStarPreview, elements: elements)
+                }
+                things.insert(CircledThing(kind: .pageElement(path: top.path, src: src), description: words), at: 0)
+                taskID = page.taskID
+                live = page.taskID == nil
+            }
+            let shot = scaled(local, from: page.frame, by: page.snapshotScale)
+            pageShot = await snapshot(page.webView, local: shot)
+        }
+        let detail = detail(of: things, screens: frame.visibleStream?.screens ?? [])
+        let png = pageShot ?? anchor.flatMap { snapshotVisible($0, local: local) }
+        WalyCircleContext.current = (things, taskID, live)
+        return (png, detail)
+    }
+
+    @MainActor
+    private static func board(in frame: FrameModel) -> BoardStore? {
+        guard let roomID = frame.visibleStream?.roomID else { return nil }
+        return frame.boardStore(for: roomID)
+    }
+
+    private static func sceneRect(_ view: CGRect, camera: BoardCamera) -> CGRect {
+        let origin = camera.toScene(view.origin)
+        let zoom = camera.zoom
+        guard zoom > 0 else { return .null }
+        return CGRect(x: origin.x, y: origin.y, width: Double(view.width) / zoom, height: Double(view.height) / zoom)
+    }
+
+    /// View points of `view` with `frame`'s origin removed, then divided by `zoom` (page CSS pixels when `zoom` is the camera zoom).
+    private static func scaled(_ view: CGRect, from frame: CGRect, by zoom: Double) -> CGRect {
+        let scale = max(zoom, 0.01)
+        return CGRect(
+            x: (view.minX - frame.minX) / scale, y: (view.minY - frame.minY) / scale,
+            width: view.width / scale, height: view.height / scale
+        )
+    }
+
+    private static func contains(_ point: CGPoint, _ rect: CGRect) -> Bool {
+        rect.width > 0 && rect.height > 0 && point.x >= rect.minX && point.x <= rect.maxX
+            && point.y >= rect.minY && point.y <= rect.maxY
+    }
+
+    @MainActor
+    private static func pageHits(in webView: WKWebView, rect: CGRect) async -> [PageHit] {
+        guard rect.width > 0, rect.height > 0, rect.minX.isFinite, rect.minY.isFinite else { return [] }
+        let payload: [String: Double] = [
+            "x": Double(rect.minX), "y": Double(rect.minY), "width": Double(rect.width), "height": Double(rect.height),
+        ]
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return [] }
+        let script = """
+        (() => {
+          const rect = \(json);
+          const bridge = window.__orionPreviewEdit;
+          const hits = bridge && bridge.elementsIn ? bridge.elementsIn(rect) : [];
+          const root = document.body;
+          const at = (path) => {
+            let node = root;
+            for (const index of path) node = node && node.children ? node.children[index] : null;
+            return node;
+          };
+          return JSON.stringify(hits.map((hit) => {
+            const node = at(hit.path);
+            const src = node && node.getAttribute ? node.getAttribute("data-orion-src") : null;
+            return Object.assign({}, hit, { src: src || null });
+          }));
+        })()
+        """
+        guard let text = try? await webView.evaluateJavaScript(script) as? String,
+              let raw = text.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([PageHit].self, from: raw)) ?? []
+    }
+
+    /// Selects the element on the build preview that is already being edited, so its source can be named.
+    @MainActor
+    private static func sourceText(for path: [Int], webView: WKWebView, taskID: String?, frame: FrameModel) async -> String? {
+        guard let taskID, frame.previewEditor.starID?.lowercased() == taskID.lowercased(),
+              let current = PreviewPageRegistry.current as? CanvasLivePreview.Navigation,
+              current.webView === webView,
+              let source = await frame.previewEditor.source(forPath: path) else { return nil }
+        return "\(source.file):\(source.line):\(source.column)"
+    }
+
+    private static func pageWords(tag: String, label: String) -> String {
+        let text = String(label.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+        let kind = String(tag.prefix(40))
+        guard !text.isEmpty else { return kind.isEmpty ? "element" : kind }
+        return "\(kind) \u{201C}\(text)\u{201D}"
+    }
+
+    private static func drops(
+        _ thing: CircledThing, elementID: String, taskID: String?, closesStarPreview: Bool, elements: [BoardElement]
+    ) -> Bool {
+        switch thing.kind {
+        case .shape(let id): return id == elementID
+        case .screen(let id):
+            guard let element = elements.first(where: { $0.id == elementID }) else { return false }
+            return BoardFactory.screenID(fromLink: element.link) == id
+        case .starPreview(let starred):
+            guard closesStarPreview, let taskID else { return false }
+            return starred.lowercased() == taskID.lowercased()
+        case .pageElement: return false
+        }
+    }
+
+    /// Up to three descriptions. A screen uses its stream name when the board element has none.
+    private static func detail(of things: [CircledThing], screens: [StreamScreen]) -> String? {
+        let lines = things.prefix(3).map { words($0, screens: screens) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return nil }
+        return lines.joined(separator: "; ")
+    }
+
+    private static func words(_ thing: CircledThing, screens: [StreamScreen]) -> String {
+        guard case .screen(let id) = thing.kind else { return thing.description }
+        let raw = id.hasPrefix("ds-") ? String(id.dropFirst(3)) : id
+        let name = screens.first { $0.id.caseInsensitiveCompare(raw) == .orderedSame }?.name
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty else { return thing.description }
+        return "the screen \u{201C}\(name)\u{201D}"
+    }
+
+    /// The pane's on-screen pixels. Used when the circle is not over a live page.
+    @MainActor
+    static func snapshotVisible(_ anchor: NSView, local: CGRect) -> Data? {
+        guard let content = anchor.window?.contentView else { return nil }
+        let clipped = local.intersection(anchor.bounds)
+        guard clipped.width > 2, clipped.height > 2 else { return nil }
+        let rect = content.convert(clipped, from: anchor)
+        guard rect.width > 2, rect.height > 2,
+              let bitmap = content.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        content.cacheDisplay(in: rect, to: bitmap)
+        let image = NSImage(size: rect.size)
+        image.addRepresentation(bitmap)
+        return png(image)
+    }
+}
+
+private struct PageHit: Decodable {
+    var path: [Int]
+    var tag: String
+    var label: String
+    var coverage: Double
+    var src: String?
+}
+
+/// Set by `nativeCircle` and read by `circles` on the same turn. Browser captures leave it empty.
+@MainActor
+private enum WalyCircleContext {
+    static var current: (things: [CircledThing], taskID: String?, live: Bool) = ([], nil, false)
 }

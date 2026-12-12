@@ -6,11 +6,25 @@ struct FrameCommands: Commands {
     let frame: FrameModel
     let inspiration: InspirationModel
 
+    private var activeDocs: WorkspaceDocsModel? {
+        guard frame.showsWorkspace, let project = frame.currentProject else { return nil }
+        let model = frame.workspace(for: project.id)
+        return model.acceptsDocumentShortcuts ? model.docs : nil
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Project") { frame.isCreatingProject = true }
-                .keyboardShortcut("n")
-                .disabled(!frame.isAvailable)
+            if let docs = activeDocs {
+                Button("New Document") { docs.newDocument() }
+                    .keyboardShortcut("n")
+                    .disabled(frame.isShowingDialog)
+                Button("New Project") { frame.isCreatingProject = true }
+                    .disabled(!frame.isAvailable || frame.isShowingDialog)
+            } else {
+                Button("New Project") { frame.isCreatingProject = true }
+                    .keyboardShortcut("n")
+                    .disabled(!frame.isAvailable || frame.isShowingDialog)
+            }
         }
         CommandGroup(replacing: .sidebar) {
             Button(frame.isSidebarOpen ? "Hide Sidebar" : "Show Sidebar") {

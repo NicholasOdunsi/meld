@@ -19,7 +19,7 @@ struct PaneChrome<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 Button(action: close) {
-                    PixelIconView(.x)
+                    OrionIconView(.x)
                         .padding(OrionSpacing.xs)
                         .contentShape(.rect)
                 }

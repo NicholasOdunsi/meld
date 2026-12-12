@@ -34,6 +34,13 @@ final class FakeFrameCommander: FrameCommanding {
         return designReplies.isEmpty ? .parse(nil) : designReplies.removeFirst()
     }
 
+    var stringReplies: [String?] = []
+    var stringCalls: [(body: String, arguments: [String: any Sendable])] = []
+    func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? {
+        stringCalls.append((functionBody, arguments))
+        return stringReplies.isEmpty ? nil : stringReplies.removeFirst()
+    }
+
     var calls: [(body: String, arguments: [String: any Sendable])] = []
     var loads: [String] = []
     var result: FrameCallResult = .ok(path: nil)
@@ -57,6 +64,9 @@ final class FakeFrameCommander: FrameCommanding {
 @MainActor
 struct FrameModelTests {
     @Test func walyOpensCanvasAndReportsADrawingAfterItSaves() async throws {
+        // The web Canvas confirms a drawing through applyWalyDrawing. The switch now
+        // defaults on, so this test asks for the web path instead of holding a stored
+        // false across the awaits below, where other tests could read or restore it.
         let frame = FrameModel()
         let commander = FakeFrameCommander()
         frame.commander = commander
@@ -70,12 +80,24 @@ struct FrameModelTests {
         waly.apply(.tap)
         commander.drawingReplies = [.queued("drawing-task"), .saved]
         await WalyDrawing.draw("Sketch the sign-up flow", roomID: "main", frame: frame, model: model,
-                               waly: waly, session: waly.session)
+                               waly: waly, session: waly.session, native: false)
         #expect(commander.drawingCalls.first?["instruction"] as? String == "Sketch the sign-up flow")
         #expect(commander.drawingCalls.last?["taskId"] as? String == "drawing-task")
         #expect(model.panes.tools.contains(.canvas))
         #expect(waly.state == .done)
         #expect(waly.reply?.text == "Added your drawing to Canvas")
+    }
+
+    @Test func walyReadsLegacyDocumentsAndRejectsOversizedHTML() {
+        let legacy = ["title": "Plan", "markdown": "# Welcome"]
+        #expect(WalyDocStatus.parse(["status": "ready", "document": legacy] as [String: Any])
+                == .ready(.init(title: "Plan", body: "# Welcome")))
+        var oversized = legacy
+        oversized["html"] = String(repeating: "x", count: 30_001)
+        guard case .failed = WalyDocStatus.parse(["status": "ready", "document": oversized] as [String: Any]) else {
+            Issue.record("An oversized fragment should never replace a draft")
+            return
+        }
     }
 
     @Test func walyWritesNewDocsAndUndoRestoresTheExactPreviousDraft() async throws {
@@ -96,8 +118,12 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        let generated = WorkspaceDoc(title: "Plan", body: "# Onboarding\n\nWelcome.")
-        commander.docReplies = [.queued("create"), .ready(generated)]
+        let html = "<h1>Onboarding</h1><p>Welcome.</p>"
+        let generated = WorkspaceDoc(title: "Plan", body: "Onboarding\n\nWelcome.", html: html)
+        commander.docReplies = [.queued("create"), .parse([
+            "status": "ready",
+            "document": ["title": generated.title, "markdown": generated.body, "html": html],
+        ] as [String: Any])]
         await WalyDocuments.write("Write an onboarding plan", edit: false, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect(commander.docCalls.first?["current"] is NSNull)
@@ -107,12 +133,21 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        commander.docReplies = [.queued("edit"), .ready(.init(title: "Unchanged title", body: "Revised"))]
-        await WalyDocuments.write("Revise the draft", edit: true, roomID: "main",
+        let formatted = #"<h1>Onboarding</h1><p><strong><span style="color: blue">Welcome.</span></strong></p>"#
+        commander.docReplies = [.queued("edit"), .ready(.init(title: "Ignored", body: generated.body, html: formatted))]
+        await WalyDocuments.write("Make Welcome bold and blue", edit: true, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect((commander.docCalls[2]["current"] as? [String: String])?["markdown"] == generated.body)
+        #expect((commander.docCalls[2]["current"] as? [String: String])?["html"] == generated.html)
         #expect(model.docs.current?.id == opened.id)
-        #expect(model.docs.current?.doc == .init(title: "Plan", body: "Revised"))
+        #expect(model.docs.current?.doc == .init(title: "Plan", body: generated.body, html: formatted))
+        let earlier = try #require(model.docs.documents.entries.first)
+        model.docs.select(earlier.id)
+        #expect(model.walyDocUndo == nil)
+        WalyDocuments.undo(model: model, waly: waly)
+        #expect(model.docs.current == earlier)
+        model.docs.select(opened.id)
+        #expect(model.docs.current?.doc.html == formatted)
         WalyDocuments.undo(model: model, waly: waly)
         #expect(model.docs.current == opened)
         #expect(store.loadDocuments(projectID: "p1").selected == opened)
@@ -684,13 +719,27 @@ struct FrameModelTests {
     }
 
     @Test func workspaceCanvasRoutesOnlyTheSelectedProjectWithoutChangingClassicPanels() async {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NativeCanvas.defaultsKey)
+        func restore(_ value: Any?) {
+            if let value {
+                defaults.set(value, forKey: NativeCanvas.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: NativeCanvas.defaultsKey)
+            }
+        }
         let model = FrameModel()
         let commander = FakeFrameCommander()
         model.commander = commander
         model.update(snapshot("/rooms/main"))
+        // The new Canvas stays on the conversation. Put the key back before yielding
+        // so a test of the web drawing path is not left looking at this value. No
+        // restore after the awaits: by then `previous` may be another test's value.
+        defaults.set(true, forKey: NativeCanvas.defaultsKey)
         model.setWorkspaceCanvas(true)
+        restore(previous)
         await settle()
-        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=user-flows"])
+        #expect(commander.navigatedPaths() == ["/ws/rooms/main?tab=conversation"])
         #expect(model.projectPanel == nil)
         #expect(model.isSidebarOpen)
 

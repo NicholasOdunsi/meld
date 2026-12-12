@@ -15,6 +15,7 @@ struct ProjectScreen: View {
     @State private var artifactFilter: StreamArtifact.Kind?
     @State private var previewArtifact: StreamArtifact?
     @State private var previewFileURL: URL?
+    @AppStorage(NativeCanvas.defaultsKey) private var usesNativeCanvas = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -72,6 +73,8 @@ struct ProjectScreen: View {
             if panel != .artifacts { openArtifactID = nil; previewArtifact = nil }
         }
         .task(id: canvasFocusKey) { await syncCanvasFocus() }
+        // The page's tab follows the switch; the open Canvas stays open and swaps boards.
+        .onChange(of: usesNativeCanvas) { frame.rerouteProjectCanvas() }
         .quickLookPreview($previewFileURL)
         .overlay {
             if let kind = starDialog {
@@ -100,7 +103,20 @@ struct ProjectScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(OrionSpacing.md)
             }
-            CanvasBoard(frame: frame, webView: webView)
+            if usesNativeCanvas && frame.projectPanel == .canvas {
+                NativeCanvasHost(frame: frame)
+                    .background {
+                        // The page still reads and saves this board, so it stays mounted.
+                        WebViewHost(webView: webView)
+                            .frame(width: 0, height: 0)
+                            .opacity(0)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+            } else {
+                // Artifacts open in the page, so this panel keeps it even with the native board on.
+                CanvasBoard(frame: frame, webView: webView)
+            }
         }
     }
 
@@ -118,7 +134,8 @@ struct ProjectScreen: View {
 
     @MainActor
     private func syncCanvasFocus() async {
-        guard frame.projectPanel == .canvas, let stream = frame.visibleStream else { return }
+        // The native board focuses itself (NativeCanvasHost); the web board isn't mounted.
+        guard !usesNativeCanvas, frame.projectPanel == .canvas, let stream = frame.visibleStream else { return }
         if let request = frame.canvasPreviewFocus, request.starID == frame.canvasStarID { return }
         let roomID = stream.roomID
         let succeeded: Bool

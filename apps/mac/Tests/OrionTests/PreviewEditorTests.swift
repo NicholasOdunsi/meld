@@ -1,4 +1,5 @@
 import Foundation
+import OrionAppCore
 import Testing
 @testable import Orion
 
@@ -335,5 +336,291 @@ struct PreviewEditorTests {
         }
         #expect(pushed.count == 2)
         #expect(pushed.last is NSNull)
+    }
+
+    @Test func removeMoveAndInsertSendTheMatchingHelperOp() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        await picked(editor, helper: helper)
+        helper.replies = [
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"A\",\"after\":\"B\"}]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"B\",\"after\":\"C\"}]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"C\",\"after\":\"D\"}]}"),
+        ]
+        await editor.handle(.remove)
+        await editor.handle(.move(target: .init(file: "app/card.tsx", line: 12, column: 5), position: "before"))
+        await editor.handle(.insert(snippet: "button", position: "inside-end"))
+        #expect(helper.requests.map { $0["op"] as? String } == ["inspect", "remove", "move", "insert"])
+        let removed = helper.requests[1]
+        let source = removed["src"] as? [String: Any]
+        #expect(removed["root"] as? String == "/tmp/worktree")
+        #expect(source?["file"] as? String == "app/page.tsx")
+        #expect(source?["line"] as? Int == 4)
+        #expect(source?["column"] as? Int == 7)
+        let move = helper.requests[2]
+        let target = move["target"] as? [String: Any]
+        #expect((move["src"] as? [String: Any])?["line"] as? Int == 4)
+        #expect(target?["file"] as? String == "app/card.tsx")
+        #expect(target?["line"] as? Int == 12)
+        #expect(target?["column"] as? Int == 5)
+        #expect(move["position"] as? String == "before")
+        #expect(helper.requests[3]["snippet"] as? String == "button")
+        #expect(helper.requests[3]["position"] as? String == "inside-end")
+    }
+
+    @Test(arguments: [
+        ("not-literal", "That part is built by code, so it can't be moved here."),
+        ("other-file", "It lives in another file, so it can't move there yet."),
+    ])
+    func aRefusedMoveShowsTheReason(reason: String, copy: String) async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        await picked(editor, helper: helper)
+        helper.replies = [reply("{\"ok\":false,\"reason\":\"\(reason)\"}")]
+        await editor.handle(.move(target: .init(file: "app/page.tsx", line: 9, column: 1), position: "after"))
+        #expect(editor.selection?.reason == copy)
+        #expect(editor.selection?.canUndo == false)
+        #expect(helper.requests.last?["op"] as? String == "move")
+    }
+
+    @Test func undoAfterRemoveCallsRestore() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        await picked(editor, helper: helper)
+        helper.replies = [
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"A\",\"after\":\"B\"}]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"B\",\"after\":\"A\"}]}"),
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+        ]
+        await editor.handle(.remove)
+        #expect(helper.requests.last?["op"] as? String == "remove")
+        #expect(editor.selection?.canUndo == true)
+        await editor.handle(.undo)
+        let restore = helper.requests.dropLast().last
+        #expect(restore?["op"] as? String == "restore")
+        let file = (restore?["files"] as? [[String: Any]])?.first
+        #expect(file?["expect"] as? String == "B")
+        #expect(file?["contents"] as? String == "A")
+        #expect(editor.selection?.canUndo == false)
+        #expect(editor.selection?.canRedo == true)
+    }
+
+    @Test func structureEditsAreRefusedWhileTheBuildIsRunning() async {
+        let helper = FakeHelper()
+        let editor = editor(helper, lock: "This Star is still building.")
+        await picked(editor, helper: helper)
+        let before = helper.requests.count
+        await editor.handle(.remove)
+        await editor.handle(.move(target: .init(file: "app/page.tsx", line: 9, column: 1), position: "after"))
+        await editor.handle(.insert(snippet: "text", position: "after"))
+        #expect(helper.requests.count == before)
+    }
+
+    @MainActor
+    final class ScriptedPage: PreviewPageControlling {
+        let editor: PreviewEditor
+        var selections: [[Int]] = []
+        var fail = false
+        /// Paths the page selects without posting a pick, the way a slow page does.
+        var quiet: Set<[Int]> = []
+        init(_ editor: PreviewEditor) { self.editor = editor }
+        var opened: [(route: String, values: [String: String])] = []
+        func tree() async -> [LayerNode] { [] }
+        func highlightPath(_ path: [Int]?) async {}
+        func reselect() async {}
+        func open(route: String, values: [String: String]) { opened.append((route, values)) }
+        func reload() {}
+        func selectPath(_ path: [Int]) async -> Bool {
+            selections.append(path)
+            if fail { return false }
+            if quiet.contains(path) { return true }
+            editor.receive(.cleared)
+            let line = (path.last ?? 0) + 1
+            editor.receive(.picked(PreviewPick(
+                src: .init(file: "app/page.tsx", line: line, column: 1),
+                tag: "div", text: "", html: "<div></div>", computed: [:], elementId: selections.count)))
+            return true
+        }
+    }
+
+    @Test func sourceForPathSelectsThatPathAndReturnsItsSource() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        editor.toggle("star-1")
+        let page = ScriptedPage(editor)
+        PreviewPageRegistry.current = page
+        defer { PreviewPageRegistry.current = nil }
+        helper.replies = [
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"A\",\"after\":\"B\"}]}"),
+        ]
+        let src = await editor.source(forPath: [0, 2])
+        #expect(page.selections == [[0, 2]])
+        #expect(src == PreviewSource(file: "app/page.tsx", line: 3, column: 1))
+        await editor.handle(.remove)
+        #expect(helper.requests.last?["op"] as? String == "remove")
+        #expect((helper.requests.last?["src"] as? [String: Any])?["line"] as? Int == 3)
+    }
+
+    @Test func sourceForPathIsNilWhenThePageCannotSelectIt() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        editor.toggle("star-1")
+        let page = ScriptedPage(editor)
+        page.fail = true
+        PreviewPageRegistry.current = page
+        defer { PreviewPageRegistry.current = nil }
+        #expect(await editor.source(forPath: [1]) == nil)
+        #expect(page.selections == [[1]])
+    }
+
+    @Test func aSecondLookupEndsTheFirstInsteadOfLeavingItWaiting() async {
+        let editor = editor(FakeHelper())
+        editor.toggle("star-1")
+        let page = ScriptedPage(editor)
+        page.quiet = [[1]]
+        defer { PreviewPageRegistry.current = nil }
+        var firstAnswered = false
+        // Other tests set the shared registry while this one yields, so it is set again
+        // right before each lookup reads it.
+        let first = Task { @MainActor in
+            PreviewPageRegistry.current = page
+            let found = await editor.source(forPath: [1])
+            firstAnswered = true
+            return found
+        }
+        for _ in 0..<50 where page.selections.isEmpty { await Task.yield() }
+        #expect(page.selections == [[1]])
+        PreviewPageRegistry.current = page
+        let second = await editor.source(forPath: [4])
+        #expect(second == PreviewSource(file: "app/page.tsx", line: 5, column: 1))
+        // The first lookup's page never answered. It ends with nil once the second takes over.
+        for _ in 0..<20 where !firstAnswered { await Task.yield() }
+        #expect(firstAnswered)
+        if firstAnswered { #expect(await first.value == nil) }
+    }
+
+    @Test func sourceForPathWithoutAPageIsNil() async {
+        let editor = editor(FakeHelper())
+        editor.toggle("star-1")
+        PreviewPageRegistry.current = nil
+        #expect(await editor.source(forPath: [0]) == nil)
+    }
+
+    @Test func classesTokensAndPagesSendTheMatchingHelperOp() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        await picked(editor, helper: helper)
+        helper.replies = [
+            reply("{\"ok\":true,\"classes\":[\"flex\",\"p-4\"]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/page.tsx\",\"before\":\"A\",\"after\":\"B\"}]}"),
+            reply("{\"ok\":true,\"tokens\":[{\"name\":\"--primary\",\"value\":\"#ffffff\",\"kind\":\"colour\",\"file\":\"app/globals.css\"},{\"name\":\"--font-sans\",\"value\":\"Georgia, serif\",\"kind\":\"font\",\"file\":\"app/globals.css\"}]}"),
+            reply("{\"ok\":true,\"changes\":[{\"path\":\"app/globals.css\",\"before\":\"C\",\"after\":\"D\"}]}"),
+            reply("{\"ok\":true,\"pages\":[{\"route\":\"/users/:id\",\"file\":\"app/users/[id]/page.tsx\"}]}"),
+            reply("{\"ok\":true}"),
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+        ]
+        await editor.handle(.classes)
+        await editor.handle(.setClasses(["flex", "p-4"]))
+        await editor.handle(.tokens)
+        await editor.handle(.setToken(name: "--primary", value: "#112233"))
+        await editor.handle(.pages)
+        #expect(helper.requests.map { $0["op"] as? String } == ["inspect", "classes", "setClasses", "tokens", "setToken", "pages"])
+        let classes = helper.requests[1]
+        let source = classes["src"] as? [String: Any]
+        #expect(classes["root"] as? String == "/tmp/worktree")
+        #expect(source?["file"] as? String == "app/page.tsx")
+        #expect(source?["line"] as? Int == 4)
+        #expect(source?["column"] as? Int == 7)
+        #expect(helper.requests[2]["classes"] as? [String] == ["flex", "p-4"])
+        #expect((helper.requests[2]["src"] as? [String: Any])?["file"] as? String == "app/page.tsx")
+        #expect(helper.requests[3]["root"] as? String == "/tmp/worktree")
+        #expect(helper.requests[3]["src"] == nil)
+        #expect(helper.requests[4]["name"] as? String == "--primary")
+        #expect(helper.requests[4]["value"] as? String == "#112233")
+        #expect(helper.requests[4]["src"] == nil)
+        #expect(helper.requests[5]["root"] as? String == "/tmp/worktree")
+        #expect(helper.requests[5]["src"] == nil)
+        #expect(editor.brandTokens.map(\.name) == ["--primary", "--font-sans"])
+        #expect(editor.brandTokens.map(\.kind) == ["colour", "font"])
+        #expect(editor.brandTokens.first?.value == "#112233")
+        #expect(editor.pageList == [ListedPage(route: "/users/:id", file: "app/users/[id]/page.tsx")])
+        #expect(editor.selection?.canUndo == true)
+        await editor.handle(.undo)
+        let restore = helper.requests.dropLast().last
+        #expect(restore?["op"] as? String == "restore")
+        let file = (restore?["files"] as? [[String: Any]])?.first
+        #expect(file?["path"] as? String == "app/globals.css")
+        #expect(file?["expect"] as? String == "D")
+        #expect(file?["contents"] as? String == "C")
+        #expect(editor.selection?.canUndo == true)
+        #expect(editor.selection?.canRedo == true)
+    }
+
+    @Test func styleWritesAreRefusedWhileTheBuildIsRunning() async {
+        let helper = FakeHelper()
+        let editor = editor(helper, lock: "This Star is still building.")
+        await picked(editor, helper: helper)
+        let before = helper.requests.count
+        await editor.handle(.setClasses(["flex"]))
+        await editor.handle(.setToken(name: "--primary", value: "#ffffff"))
+        #expect(helper.requests.count == before)
+    }
+
+    @Test func aTailwindProjectKeepsLiteralClassesAndExplainsComputedOnes() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "orion-styles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(#"{"devDependencies":{"tailwindcss":"4.1.0"}}"#.utf8).write(to: root.appending(path: "package.json"))
+        let helper = FakeHelper()
+        let editor = PreviewEditor(helper: helper, root: { _ in root }, lockReason: { _ in nil }, send: { _, _ in true })
+        helper.replies = [
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+            reply("{\"ok\":true,\"classes\":[\"flex\",\"p-4\"]}"),
+            reply("{\"ok\":false,\"reason\":\"not-literal\"}"),
+        ]
+        editor.toggle("star-1")
+        editor.receive(.picked(PreviewPick(
+            src: .init(file: "app/page.tsx", line: 4, column: 7), tag: "p", text: "Hi", html: "<p>Hi</p>", computed: [:])))
+        await editor.settle()
+        await editor.handle(.classes)
+        #expect(editor.classNames == ["flex", "p-4"])
+        #expect(editor.classReason == nil)
+        await editor.handle(.classes)
+        #expect(editor.classNames.isEmpty)
+        #expect(editor.classReason == "not-literal")
+        #expect(helper.requests.map { $0["op"] as? String } == ["inspect", "classes", "classes"])
+    }
+
+    @Test func withoutTailwindClassesStillAskTheHelperAndReportNoTailwind() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "orion-styles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = FakeHelper()
+        let editor = PreviewEditor(helper: helper, root: { _ in root }, lockReason: { _ in nil }, send: { _, _ in true })
+        helper.replies = [
+            reply("{\"ok\":true,\"fields\":\(Self.fieldsJSON),\"changes\":[]}"),
+            reply("{\"ok\":true,\"classes\":[\"flex\"]}"),
+        ]
+        editor.toggle("star-1")
+        editor.receive(.picked(PreviewPick(
+            src: .init(file: "app/page.tsx", line: 4, column: 7), tag: "p", text: "Hi", html: "<p>Hi</p>", computed: [:])))
+        await editor.settle()
+        await editor.handle(.classes)
+        #expect(helper.requests.last?["op"] as? String == "classes")
+        #expect(editor.classNames.isEmpty)
+        #expect(editor.classReason == "no-tailwind")
+    }
+
+    @Test func missingTokensUseTheNoTokensReason() async {
+        let helper = FakeHelper()
+        let editor = editor(helper)
+        editor.toggle("star-1")
+        helper.replies = [reply("{\"ok\":false,\"reason\":\"no-tokens\"}")]
+        await editor.handle(.tokens)
+        #expect(helper.requests.last?["op"] as? String == "tokens")
+        #expect(helper.requests.last?["src"] == nil)
+        #expect(editor.brandTokens.isEmpty)
+        #expect(editor.brandReason == "no-tokens")
     }
 }

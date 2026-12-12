@@ -46,6 +46,11 @@ final class WorkspaceModel {
 
     let docs: WorkspaceDocsModel
 
+    var acceptsDocumentShortcuts: Bool {
+        panes.tools.contains(.docs) && (focused == .docs || (focused == nil && panes.tools.count == 1))
+            && droppedFile == nil && droppedText == nil
+    }
+
     init(projectID: String = "", docStore: WorkspaceDocStore = .standard) {
         self.docs = WorkspaceDocsModel(projectID: projectID, store: docStore)
     }
@@ -55,7 +60,16 @@ final class WorkspaceModel {
     private(set) var flashing: WorkspaceTool?
     var waly: WalyMessage?
     /// File or text currently previewed in Docs.
-    var droppedFile: URL?
+    var droppedFile: URL? {
+        didSet {
+            // A newer drop or leaving the preview supersedes any pending import.
+            documentImport?.cancel()
+            documentImport = nil
+            documentImportMessage = nil
+        }
+    }
+    private(set) var documentImport: Task<Void, Never>?
+    private(set) var documentImportMessage: String?
     var droppedText: String?
     /// URL the Browser pane should show next.
     var browserURL: URL?
@@ -67,15 +81,31 @@ final class WorkspaceModel {
     struct WalyQuestion {
         let message: String
         let button: String
+        /// The other button. Questions that mean "do this, or just answer" keep "Just answer".
+        let decline: String
         let accept: @MainActor (Int) async -> Void
         let answer: @MainActor (Int) async -> Void
+
+        init(message: String, button: String, decline: String = "Just answer",
+             accept: @escaping @MainActor (Int) async -> Void,
+             answer: @escaping @MainActor (Int) async -> Void) {
+            self.message = message
+            self.button = button
+            self.decline = decline
+            self.accept = accept
+            self.answer = answer
+        }
     }
     var walyQuestion: WalyQuestion?
     struct DocUndo {
         let previous: WorkspaceDocuments.Entry
         let applied: WorkspaceDocuments.Entry
     }
-    var walyDocUndo: DocUndo?
+    private var lastDocUndo: DocUndo?
+    var walyDocUndo: DocUndo? {
+        get { lastDocUndo?.applied.id == docs.current?.id ? lastDocUndo : nil }
+        set { lastDocUndo = newValue }
+    }
     var developmentSetup: DevelopmentSetup?
     var developmentSetupID: UUID?
     var setupStarID: String?
@@ -158,11 +188,40 @@ final class WorkspaceModel {
         }
     }
 
+    func importFile(_ url: URL) {
+        docs.afterFlush { [self] in beginImport(url) }
+    }
+
+    private func beginImport(_ url: URL) {
+        droppedFile = url
+        droppedText = nil
+        guard let format = WorkspaceDocumentImport(url: url) else { return }
+        documentImportMessage = format == .pdf ? "Extracting PDF text…" : "Opening document…"
+        let originals = docs.originalsDirectory
+        documentImport = Task { [weak self] in
+            let draft = await format.importDraft(from: url, originals: originals)
+            guard let self, !Task.isCancelled else { return }
+            self.documentImport = nil
+            guard self.docs.create(draft) else {
+                self.documentImportMessage = "Couldn’t save an editable copy. The original file is unchanged."
+                return
+            }
+            self.droppedFile = nil
+        }
+    }
+
     func receive(_ item: DroppedItem) {
+        if item.tool == .docs {
+            docs.afterFlush { [self] in applyDrop(item) }
+        } else {
+            applyDrop(item)
+        }
+    }
+
+    private func applyDrop(_ item: DroppedItem) {
         switch item {
         case .file(let url):
-            droppedFile = url
-            droppedText = nil
+            beginImport(url)
         case .githubRepo(let owner, let repo, let url):
             dismissWalyActions()
             githubRepository = "\(owner)/\(repo.hasSuffix(".git") ? String(repo.dropLast(4)) : repo)"
@@ -177,9 +236,15 @@ final class WorkspaceModel {
         case .text(let text):
             guard !text.isEmpty else { return }
             droppedFile = nil
-            droppedText = text
+            droppedText = docs.create(WorkspaceDoc(title: "", body: text)) ? nil : text
         }
         if !panes.tools.contains(item.tool) { request(item.tool) }
+        if documentImport != nil || (droppedFile == nil && droppedText == nil) {
+            // Local imports aren't staged for the next chat request.
+            waly = nil
+            focused = .docs
+            return
+        }
         waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)
     }
 

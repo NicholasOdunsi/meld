@@ -1,0 +1,244 @@
+import OrionAppCore
+import OrionDesignSystem
+import SwiftUI
+
+/// Native replacement for the web preview-edit panel. Every control goes through `PreviewEditor.handle`.
+struct PreviewEditPanel: View {
+    let editor: PreviewEditor
+    var checkpoints: CheckpointCoordinator?
+    var locked: (String) -> String? = { _ in nil }
+    private let seed: [LayerNode]
+    @State private var tab: PreviewEditTab
+    @FocusState private var panelFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    init(
+        editor: PreviewEditor, tab: PreviewEditTab = .edit, seed: [LayerNode] = [],
+        checkpoints: CheckpointCoordinator? = nil, locked: @escaping (String) -> String? = { _ in nil }
+    ) {
+        self.editor = editor
+        self.checkpoints = checkpoints
+        self.locked = locked
+        self.seed = seed
+        _tab = State(initialValue: tab)
+    }
+
+    var body: some View {
+        ScrollView {
+            panelContent
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: Inspector.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        .focusable()
+        .focused($panelFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.delete, phases: .down) { _ in deletePressed() }
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+                PreviewEditTabBar(
+                    tab: tab,
+                    structureEnabled: structureEnabled,
+                    choose: { tab = $0; panelFocused = true },
+                    insert: { snippet, position in insertSnippet(snippet, position) },
+                    remove: {
+                        panelFocused = true
+                        removeSelection()
+                    }
+                )
+                if let bannerText {
+                    PreviewEditBanner(text: bannerText)
+                        .padding([.horizontal, .top], OrionSpacing.sm)
+                }
+                switch tab {
+                case .edit:
+                    if showsFields {
+                        PreviewEditFields(rows: model.rows, enabled: controlsEnabled, detail: readOnlyDetail, onCommit: commit)
+                    }
+                    PreviewEditFooter(
+                        canUndo: canUndo,
+                        canRedo: canRedo,
+                        onUndo: { send(.undo) },
+                        onRedo: { send(.redo) },
+                        onClose: { send(.close) }
+                    )
+                    .padding(OrionSpacing.sm)
+                case .layers:
+                    LayersTab(editor: editor, seed: seed) { panelFocused = true }
+                        .padding(OrionSpacing.sm)
+                case .styles:
+                    StylesTab(editor: editor)
+                        .padding(OrionSpacing.sm)
+                case .brand:
+                    BrandTab(editor: editor)
+                        .padding(OrionSpacing.sm)
+                case .pages:
+                    PagesTab(editor: editor)
+                        .padding(OrionSpacing.sm)
+                case .history:
+                    if let checkpoints {
+                        HistoryTab(editor: editor, checkpoints: checkpoints, locked: locked)
+                            .padding(OrionSpacing.sm)
+                    }
+                }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var model: TweakPanelModel {
+        TweakPanelModel(fields: showsFields ? coreFields(editor.selection?.fields) : nil, label: "")
+    }
+
+    private var showsFields: Bool {
+        plain(editor.selection?.locked) == nil && editor.selection?.fields != nil
+    }
+
+    private var bannerText: String? {
+        plain(editor.selection?.locked) ?? plain(editor.selection?.reason)
+    }
+
+    private var controlsEnabled: Bool {
+        plain(editor.selection?.locked) == nil && editor.selection?.pending != true
+    }
+
+    private var canUndo: Bool { controlsEnabled && editor.selection?.canUndo == true }
+    private var canRedo: Bool { controlsEnabled && editor.selection?.canRedo == true }
+
+    private var structureEnabled: Bool { controlsEnabled && editor.hasSource }
+
+    private var readOnlyDetail: [String: String] {
+        guard let fields = editor.selection?.fields else { return [:] }
+        var detail: [String: String] = [:]
+        for (key, field) in fields {
+            if let value = field.value { detail[key] = value }
+        }
+        return detail
+    }
+
+    private func plain(_ text: String?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// `PreviewEditor.FieldState` and the live screen's `FieldState` are different types with the same three properties.
+    private func coreFields(_ fields: [String: PreviewEditor.FieldState]?) -> [String: FieldState]? {
+        guard let fields else { return nil }
+        var mapped: [String: FieldState] = [:]
+        mapped.reserveCapacity(fields.count)
+        for (key, field) in fields {
+            mapped[key] = FieldState(editable: field.editable, value: field.value, runs: field.runs)
+        }
+        return mapped
+    }
+
+    private func commit(_ row: TweakPanelModel.Row, _ value: String) {
+        guard controlsEnabled else { return }
+        switch row {
+        case .text(let index, _):
+            send(.tweak(field: "text", value: value, index: index))
+        case .colour(let field, _):
+            send(.tweak(field: field, value: value, index: nil))
+        case .number(let field, _, _):
+            send(.tweak(field: field, value: value, index: nil))
+        case .weight:
+            send(.tweak(field: "fontWeight", value: value, index: nil))
+        case .family:
+            send(.tweak(field: "fontFamily", value: value, index: nil))
+        case .readOnly:
+            break
+        }
+    }
+
+    private func insertSnippet(_ snippet: String, _ position: String) {
+        guard structureEnabled else { return }
+        send(.insert(snippet: snippet, position: position))
+    }
+
+    private func removeSelection() {
+        guard structureEnabled else { return }
+        send(.remove)
+    }
+
+    private func deletePressed() -> KeyPress.Result {
+        guard structureEnabled else { return .ignored }
+        send(.remove)
+        return .handled
+    }
+
+    private func send(_ request: PreviewRequest) {
+        Task { await editor.handle(request) }
+    }
+}
+
+private struct PreviewEditBanner: View {
+    let text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(Inspector.labelFont)
+            .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(OrionSpacing.xs)
+            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
+            .overlay {
+                RoundedRectangle(cornerRadius: OrionRadius.small)
+                    .strokeBorder(OrionColorRole.border.resolve(in: scheme), lineWidth: OrionSize.border)
+            }
+    }
+}
+
+private struct PreviewEditFields: View {
+    let rows: [TweakPanelModel.Row]
+    let enabled: Bool
+    let detail: [String: String]
+    let onCommit: (TweakPanelModel.Row, String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            group("Text", rows.filter { $0.field == "text" })
+            group("Colour", rows.filter { $0.field == "color" || $0.field == "backgroundColor" })
+            group("Type", rows.filter { $0.field == "fontSize" || $0.field == "fontWeight" || $0.field == "fontFamily" })
+            group("Spacing", rows.filter { $0.field == "padding" || $0.field == "gap" })
+            group("Shape", rows.filter { $0.field == "borderRadius" || $0.field == "width" || $0.field == "height" })
+        }
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, _ rows: [TweakPanelModel.Row]) -> some View {
+        if !rows.isEmpty {
+            InspectorSection(title: title) {
+                ForEach(rows, id: \.id) { row in
+                    TweakFieldRow(row: row, enabled: enabled, detail: detail[row.field]) { value in
+                        onCommit(row, value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct PreviewEditFooter: View {
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: OrionSpacing.xs) {
+            Button("Undo", action: onUndo)
+                .disabled(!canUndo)
+            Button("Redo", action: onRedo)
+                .disabled(!canRedo)
+            Spacer(minLength: 0)
+            Button("Close", action: onClose)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+    }
+}

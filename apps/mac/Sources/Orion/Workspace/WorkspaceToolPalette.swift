@@ -5,7 +5,7 @@ import SwiftUI
 /// A floating strip that contracts to the Orion mark.
 struct WorkspaceToolPalette: View {
     private static let buttonSize = OrionSpacing.xl
-    /// Shared height for the shortcut badge and the divider so they share one center line with the labels.
+    /// Divider height, centered on the tool labels.
     private static let markerHeight = OrionSpacing.md
     private static let height = buttonSize + 2 * OrionSpacing.xxs
     static let bottomInset = OrionSpacing.md
@@ -59,13 +59,6 @@ struct WorkspaceToolPalette: View {
                         Text(tool.title)
                             .font(OrionFont.ui(size: 12, weight: .regular))
                             .lineLimit(1)
-                        Text(shortcut)
-                            .font(OrionFont.ui(size: 12, weight: .regular))
-                            .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                            .frame(width: OrionSpacing.md, height: Self.markerHeight, alignment: .center)
-                            .background(WorkspaceChrome.surface(in: scheme, tint: 0.25),
-                                        in: .rect(cornerRadius: OrionRadius.small / 2))
-                            .offset(y: 1)
                     }
                     .foregroundStyle(isOpen || isHovered ? OrionColorRole.textPrimary.resolve(in: scheme)
                                      : OrionColorRole.textSecondary.resolve(in: scheme))
@@ -99,7 +92,7 @@ struct WorkspaceToolPalette: View {
                 .frame(width: 1, height: Self.markerHeight)
                 .accessibilityHidden(true)
             toggle(title: "Hide workspace tools") {
-                PixelIconView(.x, weight: .regular)
+                OrionIconView(.x, weight: .regular)
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
         }
@@ -132,7 +125,7 @@ struct WorkspaceToolGlyph: View {
     let tool: WorkspaceTool
 
     var body: some View {
-        PixelIconView(icon, weight: .regular)
+        OrionIconView(icon, weight: .regular)
     }
 
     private var icon: OrionIcon {

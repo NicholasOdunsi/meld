@@ -1,6 +1,6 @@
 "use server";
 
-import { WalyDocResultSchema, type WalyDocResult } from "@meld/contracts";
+import { MAX_INSTRUCTION_CHARS, WalyDocResultSchema, type WalyDocResult } from "@meld/contracts";
 import { z } from "zod";
 import { queueWalyTask } from "./waly-task-queue";
 import { createClient } from "@/lib/supabase/server";
@@ -10,7 +10,11 @@ const Request = z.object({
   roomId: ID,
   request: z.string().trim().min(1).max(5_000),
   project: z.string().max(200),
-  current: z.object({ title: z.string(), markdown: z.string() }).optional(),
+  current: z.object({
+    title: z.string(),
+    markdown: z.string(),
+    html: z.string().optional(),
+  }).optional(),
 });
 
 export type WalyDocStatus =
@@ -26,7 +30,7 @@ export async function startWalyDoc(input: unknown): Promise<WalyDocStatus> {
   if (!parsed.success) return FAILURE;
   const { roomId, ...request } = parsed.data;
   const instruction = JSON.stringify(request);
-  if (instruction.length > 20_000) {
+  if (instruction.length > MAX_INSTRUCTION_CHARS) {
     return { status: "error", message: "This draft is too long for Waly to revise in one pass." };
   }
   const task = await queueWalyTask("waly_doc", roomId, instruction);

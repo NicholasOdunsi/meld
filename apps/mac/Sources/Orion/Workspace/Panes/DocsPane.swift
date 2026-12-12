@@ -3,22 +3,32 @@ import OrionAppCore
 import OrionDesignSystem
 import Quartz
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// A dropped file shows in Quick Look. Drafts are saved locally as you type.
+/// Imported documents and Waly share the same locally saved writing surface.
 struct DocsPane: View {
+    let frame: FrameModel
     let docs: WorkspaceDocsModel
+    let importDocument: @MainActor @Sendable (URL) -> Void
+    let isImportingDocument: Bool
+    let documentImportMessage: String?
     @Binding var droppedFile: URL?
     @Binding var droppedText: String?
-    @State private var headerHeight: CGFloat = 0
-    @Environment(\.colorScheme) private var scheme
-    private var doc: WorkspaceDoc { docs.current?.doc ?? .empty }
+    @State private var editorFailed = false
 
     var body: some View {
         Group {
             if let droppedFile {
                 VStack(spacing: 0) {
                     previewHeader(droppedFile.lastPathComponent)
-                    QuickLookView(url: droppedFile)
+                    if let documentImportMessage {
+                        Text(documentImportMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if isImportingDocument {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if WorkspaceDocumentImport(url: droppedFile) == nil {
+                        QuickLookView(url: droppedFile)
+                    }
                 }
             } else if let droppedText {
                 VStack(spacing: 0) {
@@ -31,23 +41,10 @@ struct DocsPane: View {
                     }
                 }
             } else {
-                pad.id(docs.current?.id)
+                pad
+                    .onChange(of: docs.current?.id) { editorFailed = false }
             }
         }
-    }
-
-    private func binding(_ field: WritableKeyPath<WorkspaceDoc, String>) -> Binding<String> {
-        let id = docs.current?.id
-        return Binding(
-            get: { docs.current?.doc[keyPath: field] ?? "" },
-            set: { value in
-                guard let current = docs.current, current.id == id else { return }
-                var updated = current.doc
-                guard updated[keyPath: field] != value else { return }
-                updated[keyPath: field] = value
-                docs.replace(current, with: updated)
-            }
-        )
     }
 
     private func previewHeader(_ title: String) -> some View {
@@ -56,92 +53,76 @@ struct DocsPane: View {
                 droppedFile = nil
                 droppedText = nil
             } label: {
-                HStack(spacing: OrionSpacing.xxs) { PixelIconView(.caretLeft); Text("Your doc") }
+                HStack(spacing: OrionSpacing.xxs) { OrionIconView(.caretLeft); Text("Your doc") }
             }
             .buttonStyle(.plain)
             Spacer()
             Text(title).foregroundStyle(.secondary)
         }
-        .font(OrionFont.ui(size: 12))
+        .font(OrionFont.ui(size: OrionTextStyle.caption.size))
         .padding(OrionSpacing.xs)
         .padding(.trailing, OrionSpacing.xl)
     }
 
     private var pad: some View {
-        GeometryReader { viewport in
-            ScrollView {
-                VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-                    padHeader
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                    growingEditor(minimumHeight: max(0, viewport.size.height - headerHeight - OrionSpacing.lg * 2 - OrionSpacing.xs))
+        VStack(spacing: 0) {
+            HStack(spacing: OrionSpacing.sm) {
+                DocumentSwitcher(docs: docs, frame: frame)
+                Spacer(minLength: OrionSpacing.xs)
+                Button(action: importFile) {
+                    OrionIconView(.fileArrowUp)
+                        .padding(.horizontal, OrionSpacing.xs)
+                        .padding(.vertical, OrionSpacing.xxs)
+                        .contentShape(.rect)
                 }
-                .padding(.horizontal, OrionSpacing.xxl)
-                .padding(.vertical, OrionSpacing.xl)
-                .frame(maxWidth: OrionSize.contentWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .background(CompactScrollerProbe(hidesWhenContentFits: true))
+                .buttonStyle(.plain)
+                .help("Import a document")
+                .accessibilityLabel("Import a document")
             }
-        }
-    }
-
-    private var padHeader: some View {
-        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-            HStack(alignment: .firstTextBaseline) {
-                TextField("Untitled", text: binding(\.title))
-                    .textFieldStyle(.plain)
-                    .font(OrionFont.ui(size: 28, weight: .semibold))
-                if docs.documents.entries.count > 1 {
-                    Menu("Documents") {
-                        ForEach(docs.documents.entries) { entry in
-                            Button(entry.doc.title.isEmpty ? "Untitled" : entry.doc.title) { docs.select(entry.id) }
-                        }
-                    }
-                    .fixedSize()
-                    .font(OrionFont.ui(size: 13))
-                }
-            }
+            .padding(.leading, OrionSpacing.md)
+            .padding(.trailing, OrionSpacing.xxl)
+            .padding(.vertical, OrionSpacing.xxs)
             if let error = docs.saveError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
-            if doc.body.isEmpty {
-                HStack(spacing: OrionSpacing.xs) {
-                    Text("Start typing or")
-                    Button(action: importFile) {
-                        HStack(spacing: OrionSpacing.xxs) { PixelIconView(.fileArrowUp); Text("import a file") }
-                            .padding(.horizontal, OrionSpacing.xs).padding(.vertical, OrionSpacing.xxs)
-                            .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .rect(cornerRadius: OrionRadius.small))
-                    }
-                    .buttonStyle(.plain)
+            if editorFailed {
+                ContentUnavailableView {
+                    Label("Editor unavailable", systemImage: "doc.text")
+                } actions: {
+                    Button("Reload editor") { editorFailed = false }
                 }
-                .font(OrionFont.ui(size: 14))
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+            } else if let entry = docs.current {
+                DocumentEditor(docs: docs, entry: entry, failed: $editorFailed)
+                    .id(entry.id)
+                    .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                        guard let provider = providers.first else { return false }
+                        let open = importDocument
+                        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { value, _ in
+                            let url = (value as? URL) ?? (value as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                            if let url, url.isFileURL { Task { @MainActor in open(url) } }
+                        }
+                        return true
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The measuring text grows the editor with its content, so only the outer
-    /// document scrolls and the title travels with the body.
-    private func growingEditor(minimumHeight: CGFloat) -> some View {
-        Text(doc.body + "\n ")
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, OrionSpacing.xs)
-            .hidden()
-            .accessibilityHidden(true)
-            .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
-            .overlay {
-                TextEditor(text: binding(\.body))
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .scrollDisabled(true)
-            }
-            .font(OrionFont.ui(size: 15))
     }
 
     private func importFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK { droppedFile = panel.url }
+        panel.prompt = "Import"
+        let window = docs.editor?.window ?? NSApp.keyWindow
+        Task { @MainActor in
+            let result: NSApplication.ModalResponse
+            if let window {
+                result = await panel.beginSheetModal(for: window)
+            } else {
+                result = await panel.begin()
+            }
+            guard result == .OK, let url = panel.url else { return }
+            importDocument(url)
+        }
     }
 }
 

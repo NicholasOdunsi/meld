@@ -46,3 +46,60 @@ struct WorkspaceDocStoreTests {
         #expect(!FileManager.default.fileExists(atPath: store.root.deletingLastPathComponent().appending(path: "evil.json").path()))
     }
 }
+
+extension WorkspaceDocStoreTests {
+    @Test func creationOrderSearchAndCyclingSurviveRename() throws {
+        var drafts = WorkspaceDocuments()
+        #expect(drafts.neighbor(.next) == nil)
+        let first = drafts.append(.empty)
+        drafts.newDocument()
+        let second = try #require(drafts.selected)
+        drafts.newDocument()
+        let third = try #require(drafts.selected)
+        #expect(drafts.entries.map(\.title) == ["Untitled", "Untitled 2", "Untitled 3"])
+        #expect(drafts.rename(second.id, to: "  Project brief ") == true)
+        #expect(drafts.rename(second.id, to: "  ") == false)
+        #expect(drafts.matching("BRIEF").map(\.id) == [second.id])
+        #expect(drafts.matching("").map(\.id) == [first.id, second.id, third.id])
+        #expect(drafts.neighbor(.next) == first)
+        drafts.select(first.id)
+        #expect(drafts.neighbor(.previous) == third)
+        #expect(drafts.neighbor(.next)?.title == "Project brief")
+        drafts.newDocument()
+        #expect(drafts.selected?.title == "Untitled 2")
+    }
+
+    @Test func deletingKeepsSelectionOrOpensNearestSurvivor() throws {
+        var drafts = WorkspaceDocuments()
+        let first = drafts.append(.init(title: "A", body: "Keep me"))
+        let second = drafts.append(.init(title: "B", body: ""))
+        let third = drafts.append(.init(title: "C", body: ""))
+        drafts.select(second.id)
+        #expect(drafts.delete(second.id) == true)
+        #expect(drafts.selected == third)
+        #expect(drafts.delete(third.id) == true)
+        #expect(drafts.selected == first)
+        drafts.newDocument()
+        let selected = try #require(drafts.selected)
+        #expect(drafts.delete(first.id) == true)
+        #expect(drafts.selected == selected)
+        #expect(drafts.delete(first.id) == false)
+        #expect(drafts.delete(selected.id) == true)
+        #expect(drafts.selected?.title == "Untitled")
+        #expect(drafts.selected?.id != selected.id)
+        #expect(drafts.neighbor(.next) == drafts.selected)
+    }
+
+    @Test func lastOpenIsIndependentPerProject() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        var drafts = WorkspaceDocuments()
+        let first = drafts.append(.init(title: "First", body: "One"))
+        let last = drafts.append(.init(title: "Second", body: "Two"))
+        try store.saveDocuments(drafts, projectID: "a")
+        drafts.select(first.id)
+        try store.saveDocuments(drafts, projectID: "b")
+        #expect(store.loadDocuments(projectID: "a").selected == last)
+        #expect(store.loadDocuments(projectID: "b").selected == first)
+    }
+}

@@ -75,3 +75,122 @@ export function changedSize(kind: HandleKind, start: Size, end: Size): { width?:
   if (kind !== "right" && end.height !== start.height) out.height = end.height;
   return Object.keys(out).length ? out : null;
 }
+
+export type TreeNode = { path: number[]; depth: number; tag: string; label: string; children: number };
+
+// The first level under the root is depth 0. Deeper than this is left out of the list.
+const MAX_TREE_DEPTH = 14;
+
+function isOrionNode(el: Element): boolean {
+  return el.id.startsWith("orion-") || el.tagName.toLowerCase().startsWith("orion-");
+}
+
+// isPickable already rejects the document shell, script, style, link, meta and noscript.
+function isListed(el: Element): boolean {
+  return isPickable(el) && el.tagName.toLowerCase() !== "template" && !isOrionNode(el);
+}
+
+function ownText(el: Element): string {
+  let text = "";
+  const nodes = el.childNodes;
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (node?.nodeType === 3) text += node.textContent ?? "";
+  }
+  return text;
+}
+
+// First match wins: aria-label, the element's own text, #id, the first class, or empty.
+function labelOf(el: Element): string {
+  const aria = el.getAttribute("aria-label")?.trim() ?? "";
+  if (aria) return aria;
+  const text = ownText(el).trim().slice(0, 40);
+  if (text) return text;
+  if (el.id) return `#${el.id}`;
+  return el.classList.item(0) ?? "";
+}
+
+function listedChildCount(el: Element): number {
+  let count = 0;
+  const children = el.children;
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+    if (child && isListed(child)) count += 1;
+  }
+  return count;
+}
+
+export type ElementIn = { path: number[]; tag: string; label: string; coverage: number };
+
+function overlapArea(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+// Pickable elements whose box overlaps `rect`. An element counts when the overlap is at least
+// half of that element's own area. `coverage` is the overlap divided by the rect's area.
+// Smallest sufficient element first, at most `limit`.
+export function elementsIn(
+  root: Element,
+  win: Window,
+  rect: { x: number; y: number; width: number; height: number },
+  limit = 5,
+): ElementIn[] {
+  if (root.ownerDocument !== win.document || !Number.isFinite(limit) || limit <= 0) return [];
+  if (!Number.isFinite(rect.x) || !Number.isFinite(rect.y) || !(rect.width > 0) || !(rect.height > 0)) return [];
+  const rectArea = rect.width * rect.height;
+  const found: { el: Element; area: number; coverage: number }[] = [];
+  const consider = (el: Element) => {
+    if (!isPickable(el)) return;
+    const box = el.getBoundingClientRect();
+    if (!(box.width > 0) || !(box.height > 0)) return;
+    const overlap = overlapArea(box, rect);
+    const area = box.width * box.height;
+    if (overlap < area * 0.5) return;
+    found.push({ el, area, coverage: overlap / rectArea });
+  };
+  consider(root);
+  const all = root.querySelectorAll("*");
+  for (let index = 0; index < all.length; index += 1) {
+    const el = all[index];
+    if (el) consider(el);
+  }
+  found.sort((a, b) => a.area - b.area || b.coverage - a.coverage);
+  return found.slice(0, Math.floor(limit)).map(({ el, coverage }) => ({
+    path: pathTo(el, root),
+    tag: el.tagName.toLowerCase(),
+    label: labelOf(el),
+    coverage,
+  }));
+}
+
+// Depth-first over the root's descendants. `path` is the child-index path `elementAt` walks,
+// so the root itself is the origin and is not a row.
+export function pageTree(root: Element, win: Window, limit = 800): TreeNode[] {
+  if (limit <= 0 || root.ownerDocument !== win.document) return [];
+  const nodes: TreeNode[] = [];
+  const visit = (parent: Element, parentPath: number[], depth: number) => {
+    if (depth > MAX_TREE_DEPTH) return;
+    const children = parent.children;
+    for (let index = 0; index < children.length; index += 1) {
+      if (nodes.length >= limit) return;
+      const child = children[index];
+      if (!child || !isListed(child)) continue;
+      const path = parentPath.concat(index);
+      nodes.push({
+        path,
+        depth,
+        tag: child.tagName.toLowerCase(),
+        label: labelOf(child),
+        children: listedChildCount(child),
+      });
+      visit(child, path, depth + 1);
+    }
+  };
+  visit(root, [], 0);
+  return nodes;
+}
