@@ -89,6 +89,35 @@ const DESIGN_PROFILE_RESULT = {
 };
 
 describe("provider task result validation", () => {
+  // Every Waly result used to fall through to the PRD schema here, so each
+  // correct Codex/Claude/DeepSeek answer was rejected as malformed_output and
+  // Waly could only ever chat (seen in production on 2026-12-12).
+  it.each([
+    ["waly_action", { action: "write_doc", confidence: 0.92, title: "Onboarding plan", edit: null }],
+    ["waly_doc", { title: "Onboarding plan", markdown: "# Onboarding plan\n\n- [ ] Laptop", html: "<h1>Onboarding plan</h1>" }],
+    ["waly_drawing", {
+      title: "Sign-up",
+      nodes: [
+        { id: "start", label: "Start", shape: "terminal", column: 0, row: 0 },
+        { id: "email", label: "Valid email?", shape: "decision", column: 1, row: 0 },
+      ],
+      edges: [{ from: "start", to: "email", label: null }],
+    }],
+    ["star_route", { decision: "new", starTaskId: null, confidence: 0.9, intent: "answer" }],
+  ] as const)("accepts a valid %s result", (kind, result) => {
+    expect(validateTaskResult(result, MANIFEST, kind)).toEqual({ ok: true, result });
+  });
+
+  it.each(["waly_action", "waly_doc", "waly_drawing", "star_route"] as const)(
+    "rejects a malformed %s result",
+    (kind) => {
+      expect(validateTaskResult({ unexpected: true }, MANIFEST, kind)).toMatchObject({
+        ok: false,
+        code: "malformed_output",
+      });
+    },
+  );
+
   it("classifies a rejected provider output schema as malformed output", () => {
     expect(
       classifyProviderFailure(
