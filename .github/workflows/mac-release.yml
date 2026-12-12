@@ -27,7 +27,10 @@ jobs:
 
       - name: Test
         working-directory: apps/mac
-        run: swift test
+        # One test at a time: in parallel the runner's main thread is so busy that
+        # 0.2 s timers take 5 s and the timing checks fail (1.0.29, 2026-12-12).
+        # The whole suite takes about 2 minutes this way.
+        run: swift test --no-parallel
 
       - name: Import signing certificate
         env:
