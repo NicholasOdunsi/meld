@@ -21,13 +21,26 @@ enum WalyDocuments {
         }
         let original = edit ? model.docs.current : nil
         if edit {
-            guard let original, !model.docs.isImporting, original.doc != .empty, model.panes.tools.contains(.docs),
+            guard let original, original.doc != .empty, model.panes.tools.contains(.docs),
                   model.droppedFile == nil, model.droppedText == nil else {
                 fail("Open the draft you want me to edit in Docs, then try again.")
                 return
             }
         }
 
+        if let original, let format = SelectionFormat(request),
+           let revised = await model.docs.editor?.formattedSelection(format, in: original) {
+            guard current() else { return }
+            guard model.droppedFile == nil, model.droppedText == nil, model.docs.current == original,
+                  model.docs.replace(original, with: revised) else {
+                fail(model.docs.saveError ?? "The open draft changed. Select the text and try again.")
+                return
+            }
+            model.walyDocUndo = .init(previous: original, applied: .init(id: original.id, doc: revised))
+            waly.apply(.needsYou)
+            return
+        }
+        guard current() else { return }
         waly.apply(.working)
         waly.say(.init(text: edit ? "Revising your doc…" : "Writing your doc…", style: .bubble))
         let start = await frame.startWalyDoc(roomID: roomID, request: request, current: original?.doc)
@@ -49,8 +62,7 @@ enum WalyDocuments {
                         fail("The open draft changed while I was writing. Ask me again to revise the latest draft.")
                         return
                     }
-                    var revised = WorkspaceDoc(title: original.doc.title, body: generated.body)
-                    revised.originalFile = original.doc.originalFile
+                    let revised = original.doc.updatingContent(body: generated.body, html: generated.html)
                     guard model.docs.replace(original, with: revised) else {
                         fail(model.docs.saveError ?? "I couldn’t save the revision.")
                         return

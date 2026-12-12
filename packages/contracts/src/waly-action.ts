@@ -32,6 +32,8 @@ export type WalyActionResult = z.infer<typeof WalyActionResultSchema>;
 export const WalyDocResultSchema = z.object({
   title: z.string().trim().min(1).max(120),
   markdown: z.string().max(30_000),
+  // Legacy connectors return Markdown alone. Rich fragments are sanitized by Docs on import.
+  html: z.string().max(30_000).trim().min(1).optional(),
 }).strict();
 export type WalyDocResult = z.infer<typeof WalyDocResultSchema>;
 

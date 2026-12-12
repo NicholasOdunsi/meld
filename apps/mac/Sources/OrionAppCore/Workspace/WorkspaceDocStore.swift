@@ -2,12 +2,27 @@ import Foundation
 
 public struct WorkspaceDoc: Codable, Equatable, Sendable {
     public var title: String
-    public var body: String
-    // Optional so both existing JSON drafts and plain-text Waly drafts still load.
-    public var richText: Data?
+    /// Plain text for search and legacy clients, or Markdown before the first edit.
+    public var body: String {
+        didSet { if body != oldValue { html = nil } }
+    }
+    /// Authoritative formatted content. Older drafts decode without this field.
+    public var html: String?
     public var originalFile: URL?
     public var importFailed: Bool?
-    public init(title: String, body: String) { self.title = title; self.body = body }
+
+    public func updatingContent(body: String, html: String?) -> WorkspaceDoc {
+        var updated = self
+        updated.body = body
+        updated.html = html
+        return updated
+    }
+
+    public init(title: String, body: String, html: String? = nil) {
+        self.title = title
+        self.body = body
+        self.html = html
+    }
     public static let empty = WorkspaceDoc(title: "", body: "")
 }
 

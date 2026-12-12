@@ -20,6 +20,14 @@ enum WorkspaceArt: String {
     @MainActor
     static func image(_ art: WorkspaceArt) -> NSImage? {
         if let cached = cache[art] { return cached }
+        guard let url = resource(art.rawValue, extension: "svg"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        cache[art] = image
+        return image
+    }
+
+    @MainActor
+    static func resource(_ name: String, extension ext: String) -> URL? {
         // Same lookup as ProviderMark: SwiftPM puts the resource bundle next to the
         // executable in a dev build and in Contents/Resources in the packaged app.
         // Bundle.module is never used (its accessor fatalErrors when the bundle isn't
@@ -28,13 +36,9 @@ enum WorkspaceArt: String {
         var roots = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
         roots += (Bundle.allBundles + [Bundle(for: BundleToken.self)]).flatMap { [$0.resourceURL, $0.bundleURL.deletingLastPathComponent()].compactMap { $0 } }
         let bundles = roots.compactMap { Bundle(url: $0.appendingPathComponent("OrionMac_Orion.bundle")) }
-        for bundle in bundles {
-            guard let url = bundle.url(forResource: art.rawValue, withExtension: "svg", subdirectory: "Workspace"),
-                  let image = NSImage(contentsOf: url) else { continue }
-            cache[art] = image
-            return image
-        }
-        return nil
+        return bundles.lazy.compactMap {
+            $0.url(forResource: name, withExtension: ext, subdirectory: "Workspace")
+        }.first
     }
 }
 

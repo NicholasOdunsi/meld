@@ -75,8 +75,15 @@ struct OrionFrameView<Content: View>: View {
             .ignoresSafeArea()
             .animation(.snappy(duration: 0.2), value: detailWidth)
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // Full screen has no titlebar band, so the header needs its own row.
+            // An overlay here covers the top of the workspace panes.
+            if isFullScreen, frame.showsWorkspace, let project = frame.currentProject {
+                WorkspaceProjectHeader(frame: frame, project: project, isFullScreen: true)
+            }
+        }
         .overlay(alignment: .top) {
-            if frame.showsWorkspace, let project = frame.currentProject {
+            if !isFullScreen, frame.showsWorkspace, let project = frame.currentProject {
                 WorkspaceProjectHeader(frame: frame, project: project, isFullScreen: isFullScreen)
                     .ignoresSafeArea(edges: .top)
             }

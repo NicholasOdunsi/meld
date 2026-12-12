@@ -74,8 +74,11 @@ enum WalyDocStatus: Equatable {
         case "pending": return .pending
         case "ready":
             guard let doc = fields["document"] as? [String: String],
-                  let title = doc["title"], let markdown = doc["markdown"] else { return failure }
-            return .ready(.init(title: title, body: markdown))
+                  let title = doc["title"], (1...120).contains(title.utf16.count),
+                  let markdown = doc["markdown"], markdown.utf16.count <= 30_000 else { return failure }
+            let html = doc["html"]
+            if let html, !(1...30_000).contains(html.utf16.count) { return failure }
+            return .ready(.init(title: title, body: markdown, html: html))
         case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
         default: return failure
         }

@@ -554,7 +554,7 @@ struct WorkspaceScreen: View {
                     }
                     // Imported documents already have a local original. Avoid uploading
                     // them to chat or reading them again on the main actor.
-                    guard case .file(let url) = item, model.droppedFile == url else { return }
+                    guard case .file(let url) = item, model.documentImport == nil, model.droppedFile == url else { return }
                     if frame.currentProject?.id == projectID,
                        let id = await frame.stageStreamAttachment(url) {
                         model.pendingAttachmentIDs.append(id)
@@ -574,7 +574,8 @@ struct WorkspaceScreen: View {
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(docs: model.docs,
+            DocsPane(docs: model.docs, importDocument: { model.importFile($0) },
+                     isImportingDocument: model.documentImport != nil, documentImportMessage: model.documentImportMessage,
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
         case .browser:

@@ -7,7 +7,8 @@ const unchanged = [
   "Use prototype when the user wants a new prototype, mockup, or design screen on Canvas. Give it a short title.",
   "Use edit_screen when the user wants to change an existing Canvas design screen, especially when a circled Canvas screen is in the workspace context.",
   "Use write_doc when the user asks to write a new document, plan, or notes for Orion Docs. Give it a short title when useful.",
-  "Use edit_doc when the user asks to revise the open draft, such as adding a section or rewriting its introduction. The workspace context identifies the open draft.",
+  "Use edit_doc for revisions AND formatting of the open draft.",
+  "A formatting request explicitly targeting a Canvas design or website belongs to that surface.",
   "Use draw when the user asks to sketch a workflow, diagram, boxes and arrows, or notes as editable shapes on Canvas.",
   "Use answer for other requests, including editing live website code or questions about how the app works.",
   "When an action is plausible but uncertain, give it confidence below 0.7.",
@@ -27,44 +28,23 @@ describe("waly action prompt", () => {
     expect(WALY_ACTION_SYSTEM_PROMPT).toContain("move this under the header");
     expect(WALY_ACTION_SYSTEM_PROMPT).toContain("get rid of this");
 
-    const schema = WALY_ACTION_RESPONSE_SCHEMA as {
-      additionalProperties: boolean;
-      required: string[];
-      properties: {
-        action: { enum: string[] };
-        edit: {
-          anyOf: [
-            {
-              type: string;
-              additionalProperties: boolean;
-              required: string[];
-              properties: {
-                kind: { enum: string[] };
-                value: { anyOf: Array<{ type: string; maxLength?: number }> };
-                snippet: { anyOf: Array<{ type: string; enum?: string[] }> };
-                position: { anyOf: Array<{ type: string; enum?: string[] }> };
-              };
-            },
-            { type: string },
-          ];
-        };
-      };
-    };
+    const schema = WALY_ACTION_RESPONSE_SCHEMA;
 
     expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toEqual(["action", "confidence", "title", "edit"]);
     expect(schema.properties.action.enum).toContain("edit_element");
 
     const edit = schema.properties.edit.anyOf[0];
-    expect(edit?.type).toBe("object");
-    expect(edit?.additionalProperties).toBe(false);
-    expect(edit?.required).toEqual(["kind", "value", "snippet", "position"]);
-    expect(edit?.properties.kind.enum).toEqual([
+    if (!edit || !("properties" in edit)) throw new Error("Expected an edit object schema");
+    expect(edit.type).toBe("object");
+    expect(edit.additionalProperties).toBe(false);
+    expect(edit.required).toEqual(["kind", "value", "snippet", "position"]);
+    expect(edit.properties.kind.enum).toEqual([
       "remove", "insert", "move", "text", "color", "backgroundColor", "fontSize", "addClasses", "removeClasses",
     ]);
-    expect(edit?.properties.value.anyOf).toEqual([{ type: "string", maxLength: 200 }, { type: "null" }]);
-    expect(edit?.properties.snippet.anyOf?.[0]?.enum).toEqual(["text", "box", "image", "button"]);
-    expect(edit?.properties.position.anyOf?.[0]?.enum).toEqual(["before", "after", "inside-start", "inside-end"]);
+    expect(edit.properties.value.anyOf).toEqual([{ type: "string", maxLength: 200 }, { type: "null" }]);
+    expect(edit.properties.snippet.anyOf[0]).toEqual({ type: "string", enum: ["text", "box", "image", "button"] });
+    expect(edit.properties.position.anyOf[0]).toEqual({ type: "string", enum: ["before", "after", "inside-start", "inside-end"] });
     expect(schema.properties.edit.anyOf[1]).toEqual({ type: "null" });
 
     const sample = {

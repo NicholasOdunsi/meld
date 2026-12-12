@@ -133,6 +133,16 @@ final class FrameModel {
     func startWalyDoc(roomID: String, request: String, current: WorkspaceDoc?) async -> WalyDocStatus {
         guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
         let project = String((currentProject?.name ?? "").prefix(200))
+        var draft: any Sendable = NSNull()
+        if let current {
+            // Avoid copying large imports through WebKit. The server checks the complete encoded request.
+            guard current.title.utf16.count + current.body.utf16.count + (current.html?.utf16.count ?? 0) <= 20_000 else {
+                return .failed("This draft is too long for Waly to revise in one pass.")
+            }
+            var fields = ["title": current.title, "markdown": current.body]
+            fields["html"] = current.html
+            draft = fields
+        }
         return await commander.callWalyDoc(
             """
             return await window.__orionStream?.walyDoc?.({
@@ -140,7 +150,7 @@ final class FrameModel {
             });
             """,
             arguments: ["roomId": roomID, "request": request, "project": project,
-                        "current": current.map { ["title": $0.title, "markdown": $0.body] } ?? NSNull()]
+                        "current": draft]
         )
     }
 

@@ -84,7 +84,7 @@ Rules:
 - `open` uses `resolveLiveSource` (board-only screens pass their stored HTML as `boardHtml`). It compiles with the injected compiler in **live mode** (element tags on), so `picked` messages carry `data-orion-src`.
 - `tweak` applies to the session's draft files, recompiles, and pushes the draft history entry. It does **not** save. A save is scheduled 2 s after the last tweak, using the same `saveScreenVersion({ screenId, baseVersionId, files })` call `live-controller.ts` uses, and runs from a `setTimeout` inside the engine. `close` saves immediately if anything changed.
 - Board-only screens (no design screen behind them) are converted the way `resolveLiveSource` + `readBoardConversion` already do, or opened read-only (`editable: false`) when they can't be.
-- `paste` reuses `detectKind`/`createPastedScreen` and returns the board id `ds-<screenId>` and the frame size from `frameSizeForFormFactor`.
+- `paste` reuses `detectScreenKind` (`apps/web/src/features/canvas-excalidraw/paste/detect-kind.ts`), `paste-source.ts` and `createPastedScreen` (`paste/create-pasted-screen.ts`), and returns the board id from `boardScreenId(screenId)` (`board-screen-id.ts`, which lower-cases it: `ds-<uuid>`) and the frame size from `frameSizeForFormFactor` (exported by `@meld/prototype`).
 
 - [ ] **Step 1: Write the failing tests** (`native-live-engine.test.ts`). Cover at least:
   1. `open` on a versioned React source returns `status: "ok"`, `kind: "react"`, a document containing `data-orion-src`, and `editable: true`.
@@ -164,7 +164,7 @@ Behaviour and copy:
 Layout and copy (same header language as the Part 1 shape panel, width 240, right edge):
 - Title: the picked element's label (e.g. "Button · Sign in"). Under it, when the element can't be edited: **"This one is built from code, so it can't be changed here."** with **Describe to Orion**.
 - Sections: **Text** (one field per run, max 8), **Colour** (Text colour, Background: swatches + `ColorPicker`), **Type** (Size stepper px, Weight menu 400/500/600/700, Font menu: the families `FAMILY_STACKS` in `packages/screen-runtime/src/edit/style.ts` lists), **Spacing** (Padding, Gap), **Shape** (Corner radius, Width, Height).
-- Footer: **Undo**, **Redo**, and a text box **"Tell Orion what to change"** + **Send**. Send calls the existing Waly design route `frame.startWalyDesign(roomID:instruction:screenID:)` (or whatever `FrameModel` method calls `__orionStream.designScreen` today; find it with `grep -n "designScreen" apps/mac/Sources/Orion/Frame/FrameModel.swift`) with `screenId` = the design screen id, then shows the pill **"Sent to Orion"**.
+- Footer: **Undo**, **Redo**, and a text box **"Tell Orion what to change"** + **Send**. Send calls the existing Waly design route `frame.startWalyDesign(roomID:instruction:name:screenID:)` (it calls `__orionStream.designScreen`; check with `grep -n "designScreen" apps/mac/Sources/Orion/Frame/FrameModel.swift`) with `name: nil` and `screenID` = the design screen id (the board id without its `ds-` prefix), then shows the pill **"Sent to Orion"**.
 - Number fields commit on Return/blur, never per keystroke. Each commit is one `session.tweak(...)`.
 - After a tweak, re-select the same element in the frame (`select-element` with the same `src`) so the panel stays.
 

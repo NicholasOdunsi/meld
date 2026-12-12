@@ -1,77 +1,160 @@
-import AppKit
 import OrionAppCore
 import SwiftUI
+import WebKit
+import UniformTypeIdentifiers
 
-/// The outer scroll view owns scrolling so the document title travels with the body.
+/// A local editor with no access to the app's authenticated web view or its bridge.
+/// DocsPane keys this view by entry ID so switching drafts also resets undo history.
 struct DocumentEditor: NSViewRepresentable {
     let docs: WorkspaceDocsModel
     let entry: WorkspaceDocuments.Entry
-    let minimumHeight: CGFloat
+    @Binding var failed: Bool
 
-    func makeCoordinator() -> Coordinator { Coordinator(docs: docs, id: entry.id) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(docs: docs, entry: entry, failed: $failed)
+    }
 
-    func makeNSView(context: Context) -> NSTextView {
-        let view = NSTextView()
-        view.isRichText = true
-        view.importsGraphics = false
-        view.allowsUndo = true
-        view.drawsBackground = false
-        view.isHorizontallyResizable = false
-        view.isVerticallyResizable = true
-        view.textContainer?.widthTracksTextView = true
-        view.delegate = context.coordinator
-        // File drops belong to the workspace, even over existing text.
-        view.unregisterDraggedTypes()
+    func makeNSView(context: Context) -> WKWebView {
+        makeWebView(coordinator: context.coordinator)
+    }
+
+    func makeWebView(coordinator: Coordinator) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(coordinator, name: "docs")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = coordinator
+        view.uiDelegate = coordinator
+        view.setValue(false, forKey: "drawsBackground")
+        docs.editor = coordinator
+        coordinator.open(in: view)
         return view
     }
 
-    func updateNSView(_ view: NSTextView, context: Context) {
-        let coordinator = context.coordinator
-        if coordinator.displayed?.body != entry.doc.body || coordinator.displayed?.richText != entry.doc.richText {
-            view.textStorage?.setAttributedString(entry.doc.content)
-            view.textColor = .textColor
-            if entry.doc.body.isEmpty { view.font = .systemFont(ofSize: 15) }
-            coordinator.displayed = entry.doc
-        }
-        if docs.focusRequest == entry.id {
-            Task { @MainActor in
-                guard docs.focusRequest == entry.id, docs.current?.id == entry.id, let window = view.window else { return }
-                docs.focusRequest = nil
-                window.makeFirstResponder(view)
-                let end = view.string.utf16.count
-                view.setSelectedRange(NSRange(location: end, length: 0))
-                view.typingAttributes = [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.textColor]
-            }
-        }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.display(entry, in: view)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite, width > 0,
-              let layout = view.layoutManager, let container = view.textContainer else { return nil }
-        container.containerSize = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
-        let height = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
-        return CGSize(width: width, height: max(minimumHeight, ceil(height) + view.textContainerInset.height * 2))
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "docs")
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        let docs: WorkspaceDocsModel
-        let id: UUID
-        var displayed: WorkspaceDoc?
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+        private let docs: WorkspaceDocsModel
+        private var displayed: WorkspaceDocuments.Entry
+        private let failed: Binding<Bool>
+        private let page = WorkspaceArt.resource("editor", extension: "html")
+        private weak var webView: WKWebView?
+        private var ready = false
+        private var loading = false
+        private var revision = 0
 
-        init(docs: WorkspaceDocsModel, id: UUID) {
+        init(docs: WorkspaceDocsModel, entry: WorkspaceDocuments.Entry, failed: Binding<Bool>) {
             self.docs = docs
-            self.id = id
+            self.displayed = entry
+            self.failed = failed
         }
 
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView, let entry = docs.current,
-                  entry.id == id, !docs.isImporting else { return }
-            var updated = entry.doc
-            updated.setContent(view.attributedString())
-            displayed = updated
-            docs.replace(entry, with: updated)
+        func open(in view: WKWebView) {
+            webView = view
+            ready = false
+            guard let page else {
+                Task { @MainActor in failed.wrappedValue = true }
+                return
+            }
+            view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        }
+
+        func formattedSelection(_ format: SelectionFormat, in entry: WorkspaceDocuments.Entry) async -> WorkspaceDoc? {
+            guard ready, !loading, entry == displayed, let webView,
+                  let result = try? await webView.callAsyncJavaScript(
+                    "return window.formatSelection(command)", arguments: ["command": format.command],
+                    in: nil, contentWorld: .page
+                  ) as? [String: String],
+                  let html = result["html"], let body = result["body"] else { return nil }
+            return entry.doc.updatingContent(body: body, html: html)
+        }
+
+        func display(_ entry: WorkspaceDocuments.Entry, in view: WKWebView) {
+            guard entry.id == displayed.id else { return }
+            let changed = entry.doc.body != displayed.doc.body || entry.doc.html != displayed.doc.html
+            displayed = entry
+            // A native title edit or an echo of a keystroke must not reset the caret.
+            if ready && changed { load(in: view) }
+        }
+
+        private func load(in view: WKWebView) {
+            loading = true
+            let doc = displayed.doc
+            var payload = ["body": doc.body]
+            payload["html"] = doc.html
+            revision += 1
+            let generation = revision
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.revision else { return }
+                do {
+                    _ = try await view.callAsyncJavaScript("window.loadDocument(payload)", arguments: ["payload": payload],
+                                                           in: nil, contentWorld: .page)
+                } catch {
+                    if generation == self.revision { self.failed.wrappedValue = true }
+                }
+                guard generation == self.revision else { return }
+                self.loading = false
+                if self.docs.focusRequest == self.displayed.id, self.docs.current?.id == self.displayed.id {
+                    self.docs.focusRequest = nil
+                    view.window?.makeFirstResponder(view)
+                    _ = try? await view.evaluateJavaScript("document.querySelector('[contenteditable=true]')?.focus()")
+                }
+            }
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let view = message.webView,
+                  let data = message.body as? [String: Any] else { return }
+            switch data["type"] as? String {
+            case "ready":
+                ready = true
+                load(in: view)
+            case "change":
+                guard ready, !loading, let current = docs.current,
+                      current.id == displayed.id, current.doc.html == displayed.doc.html,
+                      current.doc.body == displayed.doc.body,
+                      let text = data["body"] as? String, let html = data["html"] as? String else { return }
+                let next = current.doc.updatingContent(body: text, html: html)
+                if docs.replace(current, with: next) {
+                    displayed = .init(id: current.id, doc: next)
+                }
+            default: break
+            }
+        }
+
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+            guard frame.isMainFrame else { return nil }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.png, .jpeg, .webP, .gif]
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            return await panel.begin() == .OK ? panel.urls : nil
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if !ready { failed.wrappedValue = true }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            failed.wrappedValue = true
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            open(in: webView)
         }
     }
 }

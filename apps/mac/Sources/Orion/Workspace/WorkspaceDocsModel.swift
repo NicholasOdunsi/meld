@@ -5,14 +5,13 @@ import OrionAppCore
 /// The writing pad and Waly edit the same project drafts on the main actor.
 @MainActor @Observable
 final class WorkspaceDocsModel {
+    @ObservationIgnored weak var editor: DocumentEditor.Coordinator?
     private let projectID: String
     private let store: WorkspaceDocStore
+    var originalsDirectory: URL { store.root.appending(path: "Originals") }
+    @ObservationIgnored var focusRequest: UUID?
     private(set) var documents: WorkspaceDocuments
     private(set) var saveError: String?
-
-    private var importing: Set<UUID> = []
-    var focusRequest: UUID?
-    var isImporting: Bool { current.map { importing.contains($0.id) } ?? false }
 
     var current: WorkspaceDocuments.Entry? { documents.selected }
 
@@ -22,26 +21,6 @@ final class WorkspaceDocsModel {
         var loaded = projectID.isEmpty ? WorkspaceDocuments() : store.loadDocuments(projectID: projectID)
         if loaded.entries.isEmpty { loaded.append(.empty) }
         documents = loaded
-    }
-
-    /// Keep the source independently of chat uploads, including scans and failed imports.
-    func importFile(_ url: URL) -> Bool {
-        guard DocumentImporter.supports(url) else { return false }
-        var draft = WorkspaceDoc(title: url.deletingPathExtension().lastPathComponent, body: "")
-        draft.originalFile = url
-        guard create(draft), let entry = current else { return false }
-        importing.insert(entry.id)
-        let destination = store.root.appending(path: "Originals").appending(path: entry.id.uuidString)
-        Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                DocumentImporter.read(entry.doc, from: url, into: destination)
-            }.value
-            importing.remove(entry.id)
-            if replace(entry, with: result), current?.id == entry.id {
-                focusRequest = entry.id
-            }
-        }
-        return true
     }
 
     func select(_ id: UUID) {
