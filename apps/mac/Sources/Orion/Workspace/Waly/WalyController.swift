@@ -201,6 +201,13 @@ final class WalyController {
         }
     }
 
+    /// Refreshes a working bubble (a timer tick) without reading it aloud again.
+    /// Does nothing once the work has ended or the bubble was replaced by something else.
+    func updateProgress(_ text: String) {
+        guard state == .working, reply?.style == .bubble else { return }
+        reply = WalyReply(text: text, style: .bubble)
+    }
+
     func say(_ reply: WalyReply) {
         self.reply = reply
         if !state.isListening { speaker?(reply.text) }

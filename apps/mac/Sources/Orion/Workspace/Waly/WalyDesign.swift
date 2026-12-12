@@ -32,8 +32,10 @@ enum WalyDesign {
         }
         waly.apply(.working)
         let name = screen?.name ?? title
-        waly.say(.init(text: name.map { screen == nil ? "Designing \($0)…" : "Updating \($0)…" }
-                       ?? "Designing your prototype…", style: .bubble))
+        let action = name.map { screen == nil ? "Designing \($0)…" : "Updating \($0)…" } ?? "Designing your prototype…"
+        let started = ContinuousClock.now
+        func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
+        waly.say(.init(text: progress(), style: .bubble))
         let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                name: screen == nil ? title : nil, screenID: screen?.id)
         guard current() else { return }
@@ -68,6 +70,7 @@ enum WalyDesign {
                 return
             case .queued, .pending:
                 try? await Task.sleep(for: .seconds(2))
+                if current() { waly.updateProgress(progress()) }
             }
         }
         fail("The design is taking longer than expected. Check Canvas for the result.")
