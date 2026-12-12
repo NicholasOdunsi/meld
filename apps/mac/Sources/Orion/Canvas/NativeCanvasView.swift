@@ -85,7 +85,7 @@ struct NativeCanvasView: View {
                         .allowsHitTesting(false)
                 }
             }
-            ScreenPlayLayer(store: store, live: live)
+            ScreenPlayLayer(store: store, live: live, screens: frame.visibleStream?.screens ?? [])
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame)
             StarPreviewLayer(store: store, frame: frame)

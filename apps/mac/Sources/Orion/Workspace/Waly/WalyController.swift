@@ -190,7 +190,8 @@ final class WalyController {
         WalyDebugLog.write("state \(state.rawValue) → \(next.rawValue) on \(event)")
         state = next
         stateTimer?.cancel()
-        if next == .resting, reply?.style == .bubble { reply = nil }
+        // A bubble outlives resting: replies often land just before Orion goes idle, and
+        // clearing here left about 2 s to read them. esc or the next ⌥ tap clears it.
         if let timeout = next.timeout {
             stateTimer = Task { [weak self] in
                 try? await Task.sleep(for: timeout)
@@ -198,6 +199,13 @@ final class WalyController {
                 self.apply(.timeout)
             }
         }
+    }
+
+    /// Refreshes a working bubble (a timer tick) without reading it aloud again.
+    /// Does nothing once the work has ended or the bubble was replaced by something else.
+    func updateProgress(_ text: String) {
+        guard state == .working, reply?.style == .bubble else { return }
+        reply = WalyReply(text: text, style: .bubble)
     }
 
     func say(_ reply: WalyReply) {

@@ -212,6 +212,45 @@ struct WalyControllerTests {
         #expect(!waly.isCurrent(sent))
     }
 
+    /// The owner couldn't read replies: a question bubble arrived, Orion went idle half a
+    /// second later, and resting 2 s after that wiped the bubble.
+    @Test func aBubbleStaysAfterWalyRestsUntilDismissed() {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap) // summoned → thinking
+        waly.apply(.working)
+        waly.say(WalyReply(text: "Which onboarding plan do you mean?", style: .bubble))
+        waly.apply(.needsYou)
+        waly.apply(.done)
+        waly.apply(.timeout) // done → resting
+        #expect(waly.state == .resting)
+        #expect(waly.reply?.text == "Which onboarding plan do you mean?")
+        waly.cancel() // esc
+        #expect(waly.reply == nil)
+    }
+
+    @Test func progressShowsATimerAndWhatToExpect() {
+        #expect(WalyProgress.text("Designing Settings…", elapsed: .seconds(3), typical: "3–6 minutes")
+                == "Designing Settings…\nThis usually takes 3–6 minutes. You can keep working.")
+        #expect(WalyProgress.text("Designing Settings…", elapsed: .seconds(83), typical: "3–6 minutes")
+                == "Designing Settings… 1:23\nThis usually takes 3–6 minutes. You can keep working.")
+        #expect(WalyProgress.text("Writing your doc…", elapsed: .seconds(605), typical: "about a minute")
+                == "Writing your doc… 10:05\nThis usually takes about a minute. You can keep working.")
+    }
+
+    @Test func progressUpdatesAreNotReadAloud() {
+        let (waly, _, _) = make()
+        var spoken: [String] = []
+        waly.speaker = { spoken.append($0) }
+        waly.apply(.tap); waly.apply(.tap); waly.apply(.working)
+        waly.say(WalyReply(text: "Designing Settings…", style: .bubble))
+        waly.updateProgress("Designing Settings… 0:10")
+        #expect(waly.reply?.text == "Designing Settings… 0:10")
+        #expect(spoken == ["Designing Settings…"])
+        waly.apply(.done)
+        waly.updateProgress("Designing Settings… 0:12") // a late tick after the work ended
+        #expect(waly.reply?.text == "Designing Settings… 0:10")
+    }
+
     @Test func tappingAgainClearsTheBubble() async {
         let (waly, _, _) = make()
         waly.apply(.tap); waly.apply(.tap) // summoned → thinking

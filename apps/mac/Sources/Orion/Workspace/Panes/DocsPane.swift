@@ -92,17 +92,8 @@ struct DocsPane: View {
                     Button("Reload editor") { editorFailed = false }
                 }
             } else if let entry = docs.current {
-                DocumentEditor(docs: docs, entry: entry, failed: $editorFailed)
+                DocumentEditor(docs: docs, entry: entry, failed: $editorFailed, openDocument: importDocument)
                     .id(entry.id)
-                    .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                        guard let provider = providers.first else { return false }
-                        let open = importDocument
-                        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { value, _ in
-                            let url = (value as? URL) ?? (value as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                            if let url, url.isFileURL { Task { @MainActor in open(url) } }
-                        }
-                        return true
-                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

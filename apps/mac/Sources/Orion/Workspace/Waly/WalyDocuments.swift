@@ -46,7 +46,11 @@ enum WalyDocuments {
         }
         guard current() else { return }
         waly.apply(.working)
-        waly.say(.init(text: edit ? "Revising your doc…" : "Writing your doc…", style: .bubble))
+        let started = ContinuousClock.now
+        func progress() -> String {
+            WalyProgress.text(edit ? "Revising your doc…" : "Writing your doc…", elapsed: .now - started, typical: "under a minute")
+        }
+        waly.say(.init(text: progress(), style: .bubble))
         let start = await frame.startWalyDoc(roomID: roomID, request: request, current: original?.doc)
         guard current() else { return }
         guard case .queued(let taskID) = start else {
@@ -96,6 +100,7 @@ enum WalyDocuments {
                 return
             case .queued, .pending:
                 try? await Task.sleep(for: .seconds(2))
+                if current() { waly.updateProgress(progress()) }
             }
         }
         fail("The document took too long to finish. Try again.")

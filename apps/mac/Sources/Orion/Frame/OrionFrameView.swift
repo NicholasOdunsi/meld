@@ -127,6 +127,10 @@ struct OrionFrameView<Content: View>: View {
         // the glass sidebar/content.
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // In full screen the workspace's toolbar is empty, yet macOS kept it as a strip
+        // above the tab bar (a "double header"). Hide it with the menu bar; it slides in
+        // when the pointer reaches the top, and the probe moves the tab bar under it.
+        .windowToolbarFullScreenVisibility(frame.showsWorkspace ? .onHover : .automatic)
         .toolbar(removing: frame.isAvailable ? .title : nil)
         .toolbar {
             if frame.isAvailable && !frame.showsWorkspace {

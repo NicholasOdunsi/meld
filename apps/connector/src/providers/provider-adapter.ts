@@ -7,6 +7,10 @@ import {
   RoomProposedActionSchema,
   RoomReplyResultSchema,
   FlowDocumentSchema,
+  StarRouteResultSchema,
+  WalyActionResultSchema,
+  WalyDocResultSchema,
+  WalyDrawingResultSchema,
   type PRDDocument,
   type DesignProfile,
   type FlowDocument,
@@ -16,6 +20,10 @@ import {
   type RoomProposedAction,
   type RoomReplyResult,
   type TaskErrorCode,
+  type StarRouteResult,
+  type WalyActionResult,
+  type WalyDocResult,
+  type WalyDrawingResult,
 } from "@meld/contracts";
 import {
   DesignScreenBatchSchema,
@@ -464,6 +472,10 @@ export type TaskResultVerdict =
         | FlowDocument
         | DesignProfile
         | DesignScreenBatch
+        | WalyActionResult
+        | WalyDocResult
+        | WalyDrawingResult
+        | StarRouteResult
         | { value: unknown };
     }
   | { ok: false; code: TaskErrorCode; reason?: string };
@@ -484,6 +496,16 @@ function schemaRejectionReason(error: {
     .join("; ");
 }
 
+function contractVerdict(
+  parsed:
+    | { success: true; data: WalyActionResult | WalyDocResult | WalyDrawingResult | StarRouteResult }
+    | { success: false; error: Parameters<typeof schemaRejectionReason>[0] },
+): TaskResultVerdict {
+  return parsed.success
+    ? { ok: true, result: parsed.data }
+    : { ok: false, code: "malformed_output", reason: schemaRejectionReason(parsed.error) };
+}
+
 /** Validates the structured payload before a provider adapter emits it. */
 export function validateTaskResult(
   value: unknown,
@@ -493,6 +515,15 @@ export function validateTaskResult(
   if (kind === "room_reply") {
     return validateRoomReply(value, manifest);
   }
+
+  // Waly and Star routing results carry no citations. Each has its own contract
+  // schema; without these branches they fell through to the PRD schema below and
+  // every correct answer was rejected. The executor parses them again with the
+  // same schemas (and applies Star routing's low-confidence rule).
+  if (kind === "waly_action") return contractVerdict(WalyActionResultSchema.safeParse(value));
+  if (kind === "waly_doc") return contractVerdict(WalyDocResultSchema.safeParse(value));
+  if (kind === "waly_drawing") return contractVerdict(WalyDrawingResultSchema.safeParse(value));
+  if (kind === "star_route") return contractVerdict(StarRouteResultSchema.safeParse(value));
 
   // The adapter sees no selection scope, so it checks only what it can: that
   // the envelope is well formed and cites nothing the task was never shown.
