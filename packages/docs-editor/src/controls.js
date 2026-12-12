@@ -23,6 +23,14 @@ function icon(shape) {
   return svg
 }
 
+// A right-edge icon (submenu chevron or check). Only these are pushed right,
+// so rows without a shortcut keep their leading icon on the left.
+function trailing(shape) {
+  const svg = icon(shape)
+  svg.classList.add('trailing')
+  return svg
+}
+
 function button(name, shape, run, shortcut = '') {
   const el = node('button')
   el.type = 'button'
@@ -177,10 +185,10 @@ export function controls(editor, bar, popup, chooseImage) {
       const el = button(item.name, item.shape, () => execute(item, el), item.shortcut)
       el.append(document.createTextNode(item.name))
       el.disabled = !!item.disabled?.()
-      if (item.items || item.open) el.append(icon(ChevronRight))
+      if (item.items || item.open) el.append(trailing(ChevronRight))
       else if (item.isActive?.()) {
         el.setAttribute('aria-pressed', 'true')
-        el.append(icon(Check))
+        el.append(trailing(Check))
       }
       else if (item.shortcut) el.append(node('kbd', '', item.shortcut))
       el.onpointermove = () => {

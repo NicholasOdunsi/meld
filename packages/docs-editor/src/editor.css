@@ -101,7 +101,7 @@ aside {
 .commands { width: 14rem; height: fit-content }
 .commands button { width: 100%; padding-inline: var(--xs); justify-content: start; gap: var(--xs) }
 .commands svg { color: var(--secondary) }
-.commands svg:last-child, kbd { margin-left: auto; color: var(--muted); font: inherit; font-size: var(--sm) }
+.commands .trailing, kbd { margin-left: auto; color: var(--muted); font: inherit; font-size: var(--sm) }
 small { font-size: var(--sm); color: var(--secondary); font-weight: 550; gap: var(--xxs); padding: var(--xs) }
 small input[type=color] { margin-left: auto; width: var(--lg); height: var(--md); border: none; padding: 0; background: transparent; cursor: pointer }
 .palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--xxs); padding: var(--xxs) }
