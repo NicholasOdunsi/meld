@@ -25,6 +25,15 @@ public struct WorkspaceDoc: Codable, Equatable, Sendable {
         return updated
     }
 
+    /// Waly's revision: new content, and the bot's title when it gave a non-empty one
+    /// (it keeps the old title unless the request renamed the doc or changed its topic).
+    public func revised(by result: WorkspaceDoc) -> WorkspaceDoc {
+        var updated = updatingContent(body: result.body, html: result.html)
+        let title = result.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { updated.title = title }
+        return updated
+    }
+
     public init(title: String, body: String, html: String? = nil) {
         self.title = title
         self.body = body

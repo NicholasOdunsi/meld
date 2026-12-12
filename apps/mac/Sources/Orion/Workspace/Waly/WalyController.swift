@@ -36,6 +36,9 @@ final class WalyController {
     /// Bumped by every summon and cancel; a start or stop from an older summon
     /// checks it and does nothing.
     @ObservationIgnored private(set) var session = 0
+    /// Bumped only by `cancel()` (esc, leaving the workspace). A running doc or design job stops on
+    /// esc but keeps going when you summon Waly for something else.
+    @ObservationIgnored private(set) var cancels = 0
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
     /// Follows Orion's answer to the last request Waly sent.
@@ -134,6 +137,7 @@ final class WalyController {
         let cancellable = state.next(.cancel) != nil
         guard cancellable || cursorShown || micOpen || reply != nil else { return }
         session += 1
+        cancels += 1
         work?.cancel()
         work = nil
         if micOpen {

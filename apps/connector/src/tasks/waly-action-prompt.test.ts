@@ -21,6 +21,14 @@ describe("waly action prompt", () => {
     }
   });
 
+  // The owner said "I said onboarding plan, not avoidance plan" with the draft open and
+  // got a second document instead of a fixed one.
+  it("treats a correction to the open draft as edit_doc", () => {
+    expect(WALY_ACTION_SYSTEM_PROMPT).toContain("a correction, redo, rewrite, rename, or change of topic");
+    expect(WALY_ACTION_SYSTEM_PROMPT).toContain("I said onboarding plan, not avoidance plan");
+    expect(WALY_ACTION_SYSTEM_PROMPT).toContain("only when the user clearly asks for another, new, or separate document");
+  });
+
   it("mentions edit_element and the schema allows the edit object", () => {
     expect(WALY_ACTION_SYSTEM_PROMPT).toContain("Use edit_element when");
     expect(WALY_ACTION_SYSTEM_PROMPT).toContain("make this red");

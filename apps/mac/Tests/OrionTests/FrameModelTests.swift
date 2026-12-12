@@ -134,7 +134,7 @@ struct FrameModelTests {
         waly.apply(.tap)
         waly.apply(.tap)
         let formatted = #"<h1>Onboarding</h1><p><strong><span style="color: blue">Welcome.</span></strong></p>"#
-        commander.docReplies = [.queued("edit"), .ready(.init(title: "Ignored", body: generated.body, html: formatted))]
+        commander.docReplies = [.queued("edit"), .ready(.init(title: "Plan", body: generated.body, html: formatted))]
         await WalyDocuments.write("Make Welcome bold and blue", edit: true, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect((commander.docCalls[2]["current"] as? [String: String])?["markdown"] == generated.body)

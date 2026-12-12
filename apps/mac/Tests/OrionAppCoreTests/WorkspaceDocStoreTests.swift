@@ -7,6 +7,16 @@ struct WorkspaceDocStoreTests {
         WorkspaceDocStore(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
     }
 
+    /// "I said onboarding plan, not avoidance plan": the fixed doc takes the bot's new title.
+    @Test func aWalyRevisionTakesItsNewTitleButNeverBlanksIt() {
+        let doc = WorkspaceDoc(title: "Avoidance Plan", body: "old", html: "<p>old</p>")
+        let renamed = doc.revised(by: WorkspaceDoc(title: "Fintech Onboarding Plan", body: "new", html: "<p>new</p>"))
+        #expect(renamed.title == "Fintech Onboarding Plan")
+        #expect(renamed.body == "new")
+        #expect(renamed.html == "<p>new</p>")
+        #expect(doc.revised(by: WorkspaceDoc(title: "  ", body: "new")).title == "Avoidance Plan")
+    }
+
     @Test func missingDocIsEmptyUntitled() {
         #expect(tempStore().load(projectID: "p1") == .empty)
         #expect(WorkspaceDoc.empty.title == "")
