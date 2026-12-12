@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 /// Imported documents and Waly share the same locally saved writing surface.
 struct DocsPane: View {
+    let frame: FrameModel
     let docs: WorkspaceDocsModel
     let importDocument: @MainActor @Sendable (URL) -> Void
     let isImportingDocument: Bool
@@ -40,24 +41,10 @@ struct DocsPane: View {
                     }
                 }
             } else {
-                pad.id(docs.current?.id)
+                pad
                     .onChange(of: docs.current?.id) { editorFailed = false }
             }
         }
-    }
-
-    private func binding(_ field: WritableKeyPath<WorkspaceDoc, String>) -> Binding<String> {
-        let id = docs.current?.id
-        return Binding(
-            get: { docs.current?.doc[keyPath: field] ?? "" },
-            set: { value in
-                guard let current = docs.current, current.id == id else { return }
-                var updated = current.doc
-                guard updated[keyPath: field] != value else { return }
-                updated[keyPath: field] = value
-                docs.replace(current, with: updated)
-            }
-        )
     }
 
     private func previewHeader(_ title: String) -> some View {
@@ -72,7 +59,7 @@ struct DocsPane: View {
             Spacer()
             Text(title).foregroundStyle(.secondary)
         }
-        .font(OrionFont.ui(size: 12))
+        .font(OrionFont.ui(size: OrionTextStyle.caption.size))
         .padding(OrionSpacing.xs)
         .padding(.trailing, OrionSpacing.xl)
     }
@@ -80,54 +67,23 @@ struct DocsPane: View {
     private var pad: some View {
         VStack(spacing: 0) {
             HStack(spacing: OrionSpacing.sm) {
-                TextField("Untitled", text: binding(\.title))
-                    .textFieldStyle(.plain)
-                    .font(OrionFont.ui(size: 20, weight: .semibold))
-                    .accessibilityLabel("Document title")
+                DocumentSwitcher(docs: docs, frame: frame)
+                Spacer(minLength: OrionSpacing.xs)
                 Button(action: importFile) {
                     OrionIconView(.fileArrowUp)
+                        .padding(.horizontal, OrionSpacing.xs)
+                        .padding(.vertical, OrionSpacing.xxs)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .help("Import a document")
                 .accessibilityLabel("Import a document")
-                Menu {
-                    Button("New document") { docs.create(.empty) }
-                    Button("Import a file…", action: importFile)
-                    Divider()
-                    ForEach(docs.documents.entries) { entry in
-                        Button {
-                            docs.select(entry.id)
-                        } label: {
-                            let title = entry.doc.title.isEmpty ? "Untitled" : entry.doc.title
-                            if entry.id == docs.current?.id {
-                                Label(title, systemImage: "checkmark")
-                            } else {
-                                Text(title)
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Documents")
-                .accessibilityLabel("Documents")
             }
             .padding(.leading, OrionSpacing.md)
             .padding(.trailing, OrionSpacing.xxl)
-            .padding(.vertical, OrionSpacing.sm)
+            .padding(.vertical, OrionSpacing.xxs)
             if let error = docs.saveError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
-            }
-            if let doc = docs.current?.doc, let url = doc.originalFile {
-                HStack(spacing: OrionSpacing.xs) {
-                    if doc.importFailed == true { Text("No readable text was found. You can type here.") }
-                    Button(url.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        .buttonStyle(.link)
-                        .help("Show original in Finder")
-                }
-                .font(.caption)
             }
             if editorFailed {
                 ContentUnavailableView {
@@ -137,6 +93,7 @@ struct DocsPane: View {
                 }
             } else if let entry = docs.current {
                 DocumentEditor(docs: docs, entry: entry, failed: $editorFailed)
+                    .id(entry.id)
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                         guard let provider = providers.first else { return false }
                         let open = importDocument
@@ -154,7 +111,18 @@ struct DocsPane: View {
     private func importFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { importDocument(url) }
+        panel.prompt = "Import"
+        let window = docs.editor?.window ?? NSApp.keyWindow
+        Task { @MainActor in
+            let result: NSApplication.ModalResponse
+            if let window {
+                result = await panel.beginSheetModal(for: window)
+            } else {
+                result = await panel.begin()
+            }
+            guard result == .OK, let url = panel.url else { return }
+            importDocument(url)
+        }
     }
 }
 

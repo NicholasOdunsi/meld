@@ -299,7 +299,9 @@ struct OrionFrameView<Content: View>: View {
 
     @ViewBuilder
     private var dialog: some View {
-        if let project = frame.deletingProject {
+        if let action = frame.documentAction {
+            DocumentDialog(action: action) { frame.documentAction = nil }
+        } else if let project = frame.deletingProject {
             DeleteProjectDialog(frame: frame, project: project)
         } else if let project = frame.editingProject {
             EditProjectDialog(frame: frame, project: project)

@@ -196,7 +196,7 @@ struct WorkspaceScreen: View {
                 if let roomID, !spoken.isEmpty, controller.isCurrent(session) {
                     let preview = model.activeDevelopmentPreview(roomID: roomID)
                     let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
-                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title, circles: circles,
+                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
                                                 previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
                                                 stagedLink: model.stagedLink, pointedAt: pointed?.circle)
                     let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
@@ -421,7 +421,7 @@ struct WorkspaceScreen: View {
         }
         let previewPath = preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) }
         let body = WalyRequest.body(transcript: edit ?? rest, openTools: model.panes.tools,
-                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.doc.title,
+                                    focused: model.focused, docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title,
                                     circles: circles, previewPath: previewPath, stagedLink: model.stagedLink,
                                     pointedAt: pointedAt)
         WalyDebugLog.write("sending build=\(edit != nil) preview=\(activePreview != nil) body=\"\(body)\"")
@@ -462,6 +462,7 @@ struct WorkspaceScreen: View {
         model.clearFocus()
         rootFocused = true
         model.request(tool)
+        if tool == .docs, model.panes.tools.contains(tool) { model.focused = .docs }
     }
 
     private func paneArea(_ model: WorkspaceModel, projectID: String) -> some View {
@@ -492,7 +493,19 @@ struct WorkspaceScreen: View {
                         model.paneRects[tool] = $0
                     }
                     .background {
-                        PanePointerObserver {
+                        PaneInputObserver(onKey: { event in
+                            guard tool == .docs, !frame.isShowingDialog, model.acceptsDocumentShortcuts else { return false }
+                            let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+                            let key = event.characters(byApplyingModifiers: [])
+                            if flags == .control, key == "\t" {
+                                model.docs.cycle(.next)
+                            } else if flags == [.command, .shift], key == "]" || key == "[" {
+                                model.docs.cycle(key == "]" ? .next : .previous)
+                            } else {
+                                return false
+                            }
+                            return true
+                        }) {
                             if !frame.isShowingDialog, model.panes.tools.contains(tool) {
                                 model.focused = tool
                             }
@@ -574,7 +587,7 @@ struct WorkspaceScreen: View {
     func paneContent(_ tool: WorkspaceTool, model: WorkspaceModel, projectID: String) -> some View {
         switch tool {
         case .docs:
-            DocsPane(docs: model.docs, importDocument: { model.importFile($0) },
+            DocsPane(frame: frame, docs: model.docs, importDocument: { model.importFile($0) },
                      isImportingDocument: model.documentImport != nil, documentImportMessage: model.documentImportMessage,
                      droppedFile: Binding(get: { model.droppedFile }, set: { model.droppedFile = $0 }),
                      droppedText: Binding(get: { model.droppedText }, set: { model.droppedText = $0 }))
@@ -628,15 +641,20 @@ struct WorkspaceScreen: View {
 
 /// Native pane contents handle mouse events directly. Observe the click without
 /// consuming it so SwiftUI and AppKit panes use the same focus outline.
-private struct PanePointerObserver: NSViewRepresentable {
+private struct PaneInputObserver: NSViewRepresentable {
+    let onKey: (NSEvent) -> Bool
     let onClick: () -> Void
 
     func makeNSView(context: Context) -> ObserverView { ObserverView() }
 
-    func updateNSView(_ view: ObserverView, context: Context) { view.onClick = onClick }
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onClick = onClick
+        view.onKey = onKey
+    }
 
     final class ObserverView: NSView {
         var onClick: (() -> Void)?
+        var onKey: ((NSEvent) -> Bool)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -646,9 +664,12 @@ private struct PanePointerObserver: NSViewRepresentable {
                 self.monitor = nil
             }
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                if let self, event.window === window, !isHiddenOrHasHiddenAncestor,
-                   bounds.contains(convert(event.locationInWindow, from: nil)) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+                guard let self, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
+                if event.type == .keyDown {
+                    return window?.isKeyWindow == true && onKey?(event) == true ? nil : event
+                }
+                if bounds.contains(convert(event.locationInWindow, from: nil)) {
                     onClick?()
                 }
                 return event

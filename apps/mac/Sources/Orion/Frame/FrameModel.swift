@@ -244,10 +244,11 @@ final class FrameModel {
     var logoRevision = 0
     /// Project the Delete dialog is open for.
     var deletingProject: FrameProject?
+    var documentAction: DocumentAction?
 
     /// Whether one of Orion's dialogs is over the window.
     var isShowingDialog: Bool {
-        isCreatingProject || editingProject != nil || deletingProject != nil
+        isCreatingProject || editingProject != nil || deletingProject != nil || documentAction != nil
     }
     /// Whether the person wants the sidebar open (the toggle by the traffic
     /// lights, View ▸ Hide Sidebar, ⌃⌘S).
