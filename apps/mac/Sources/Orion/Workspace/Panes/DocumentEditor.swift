@@ -9,6 +9,8 @@ struct DocumentEditor: NSViewRepresentable {
     let docs: WorkspaceDocsModel
     let entry: WorkspaceDocuments.Entry
     @Binding var failed: Bool
+    /// A document file dropped on the editor opens as its own doc.
+    var openDocument: (@MainActor (URL) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(docs: docs, entry: entry, failed: $failed)
@@ -22,7 +24,8 @@ struct DocumentEditor: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(coordinator, name: "docs")
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = DocsWebView(frame: .zero, configuration: config)
+        view.openDocument = openDocument
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         view.setValue(false, forKey: "drawsBackground")
@@ -32,6 +35,7 @@ struct DocumentEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        (view as? DocsWebView)?.openDocument = openDocument
         context.coordinator.display(entry, in: view)
     }
 
@@ -186,5 +190,58 @@ struct DocumentEditor: NSViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             open(in: webView)
         }
+    }
+}
+
+/// The Docs editor's web view. WebKit takes every file drag itself and the page then
+/// discards it, so a PDF dropped on an open doc did nothing (SwiftUI's `onDrop` around
+/// the web view never fires). Document files open as their own doc instead; pictures
+/// and text still reach the editor.
+final class DocsWebView: WKWebView {
+    var openDocument: (@MainActor (URL) -> Void)?
+    private var handlingDocumentDrop = false
+
+    /// The first dropped file that isn't a picture.
+    static func documentURL(in urls: [URL]) -> URL? {
+        urls.first { url in
+            url.isFileURL && !(UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false)
+        }
+    }
+
+    private func documentURL(_ info: NSDraggingInfo) -> URL? {
+        guard openDocument != nil else { return nil }
+        let urls = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        return Self.documentURL(in: urls)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        documentURL(sender) == nil ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        documentURL(sender) == nil ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        documentURL(sender) == nil ? super.prepareForDragOperation(sender) : true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let openDocument, let url = documentURL(sender) else {
+            return super.performDragOperation(sender)
+        }
+        handlingDocumentDrop = true
+        openDocument(url)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if handlingDocumentDrop {
+            handlingDocumentDrop = false
+            return
+        }
+        super.concludeDragOperation(sender)
     }
 }

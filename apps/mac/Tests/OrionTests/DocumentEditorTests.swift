@@ -15,6 +15,19 @@ struct DocumentEditorTests {
         #expect(SelectionFormat("Make this bold and italic") == nil)
     }
 
+    /// WebKit takes file drags itself, so a PDF dropped on an open doc did nothing.
+    /// Documents now open as their own doc; pictures still go into the editor.
+    @Test func aDroppedDocumentOpensButAPictureGoesIntoTheEditor() {
+        let pdf = URL(filePath: "/tmp/Invoice 2.pdf")
+        let png = URL(filePath: "/tmp/logo.png")
+        let notes = URL(filePath: "/tmp/notes.md")
+        #expect(DocsWebView.documentURL(in: [pdf]) == pdf)
+        #expect(DocsWebView.documentURL(in: [png, notes]) == notes)
+        #expect(DocsWebView.documentURL(in: [png]) == nil)
+        #expect(DocsWebView.documentURL(in: [URL(string: "https://example.com/a.pdf")].compactMap { $0 }) == nil)
+        #expect(DocsWebView.documentURL(in: []) == nil)
+    }
+
     @Test func unreadableImportUsesAnEmptyEditorPlaceholder() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
