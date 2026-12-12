@@ -190,7 +190,8 @@ final class WalyController {
         WalyDebugLog.write("state \(state.rawValue) → \(next.rawValue) on \(event)")
         state = next
         stateTimer?.cancel()
-        if next == .resting, reply?.style == .bubble { reply = nil }
+        // A bubble outlives resting: replies often land just before Orion goes idle, and
+        // clearing here left about 2 s to read them. esc or the next ⌥ tap clears it.
         if let timeout = next.timeout {
             stateTimer = Task { [weak self] in
                 try? await Task.sleep(for: timeout)

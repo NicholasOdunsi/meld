@@ -212,6 +212,22 @@ struct WalyControllerTests {
         #expect(!waly.isCurrent(sent))
     }
 
+    /// The owner couldn't read replies: a question bubble arrived, Orion went idle half a
+    /// second later, and resting 2 s after that wiped the bubble.
+    @Test func aBubbleStaysAfterWalyRestsUntilDismissed() {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap) // summoned → thinking
+        waly.apply(.working)
+        waly.say(WalyReply(text: "Which onboarding plan do you mean?", style: .bubble))
+        waly.apply(.needsYou)
+        waly.apply(.done)
+        waly.apply(.timeout) // done → resting
+        #expect(waly.state == .resting)
+        #expect(waly.reply?.text == "Which onboarding plan do you mean?")
+        waly.cancel() // esc
+        #expect(waly.reply == nil)
+    }
+
     @Test func tappingAgainClearsTheBubble() async {
         let (waly, _, _) = make()
         waly.apply(.tap); waly.apply(.tap) // summoned → thinking
