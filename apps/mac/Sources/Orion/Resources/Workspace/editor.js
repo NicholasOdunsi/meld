@@ -261,6 +261,9 @@ Please report this to https://github.com/markedjs/marked.`;if(t){let s="<p>An er
   --muted: color-mix(in srgb, var(--text) 47%, transparent);
   --border: color-mix(in srgb, var(--text) 18%, transparent);
   --surface: color-mix(in srgb, var(--text) 7%, transparent);
+  /* The Docs pane's own surface (WorkspaceChrome.surface: canvas mixed 7% toward text),
+     so the page reads as a sheet on the workspace instead of the same black. */
+  --paper: color-mix(in srgb, var(--canvas) 93%, var(--text));
   --accent: light-dark(rgb(81,81,252), rgb(0,225,243));
   --selected: color-mix(in srgb, var(--accent) 13%, transparent);
   --sheet: light-dark(white, rgb(34,34,35));
@@ -274,7 +277,7 @@ Please report this to https://github.com/markedjs/marked.`;if(t){let s="<p>An er
   --ink-7: rgb(142, 91, 210);
   --ink-8: rgb(206, 73, 145);
   color: var(--text);
-  background: var(--canvas);
+  background: var(--paper);
   accent-color: var(--accent);
   scroll-padding-top: var(--bar);
 }
@@ -292,7 +295,7 @@ nav {
   width: min(100%, var(--width));
   height: var(--bar);
   padding-inline: var(--xs);
-  background: color-mix(in srgb, var(--canvas) 90%, transparent);
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
   -webkit-backdrop-filter: blur(var(--md));
   backdrop-filter: blur(var(--md));
   border-bottom: var(--hairline) solid var(--border);
