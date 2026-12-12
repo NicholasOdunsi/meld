@@ -11,8 +11,14 @@ enum WorkspaceChrome {
     }
 }
 
-/// Drawn onto the same row as the native traffic lights.
+/// The project tab strip. In a window it shares the transparent title bar with
+/// the traffic lights. In full screen it sits below the menu bar, and the
+/// panes start under the strip (`WorkspaceTopBarLayout`).
 struct WorkspaceProjectHeader: View {
+    /// Height of the strip. The title bar and menu bar come from the window
+    /// safe area; this is only the bar itself.
+    static let height = OrionSpacing.xl
+
     let frame: FrameModel
     let project: FrameProject
     let isFullScreen: Bool
@@ -42,14 +48,14 @@ struct WorkspaceProjectHeader: View {
             }
             .padding(.leading, OrionSpacing.sm)
             .padding(.trailing, OrionSpacing.xs)
-            .frame(height: OrionSpacing.xl)
+            .frame(height: Self.height)
             .background(WorkspaceChrome.surface(in: scheme, tint: 0.14))
             .onHover { tabHovered = $0 }
             navigationButton(.plus, title: "New Project") { frame.isCreatingProject = true }
             Spacer(minLength: 0)
         }
         .padding(.leading, isFullScreen ? OrionSpacing.xs : OrionSpacing.xxl + OrionSpacing.xl + OrionSpacing.xxs)
-        .frame(height: OrionSpacing.xl)
+        .frame(height: Self.height)
         .background(WorkspaceChrome.surface(in: scheme, tint: 0.23))
     }
 
