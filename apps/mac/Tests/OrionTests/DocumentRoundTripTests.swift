@@ -5,6 +5,31 @@ import Testing
 
 @MainActor
 struct DocumentRoundTripTests {
+    @Test func legacyDraftRetainsFormattingAcrossSelectionAndSave() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceDocStore(root: root)
+        let text = NSAttributedString(string: "Original notes", attributes: [
+            .font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize),
+            .link: try #require(URL(string: "https://example.com/notes"))
+        ])
+        var old = WorkspaceDoc(title: "Draft", body: text.string)
+        old.richText = try #require(text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:]))
+        var drafts = WorkspaceDocuments()
+        let first = drafts.append(old)
+        drafts.append(WorkspaceDoc(title: "Other", body: "Newer notes"))
+        try store.saveDocuments(drafts, projectID: "legacy")
+
+        let docs = WorkspaceDocsModel(projectID: "legacy", store: store)
+        docs.select(first.id)
+        let reopened = WorkspaceDocsModel(projectID: "legacy", store: store)
+        let doc = try #require(reopened.current?.doc)
+        #expect(doc.html?.contains("<strong>Original notes</strong>") == true)
+        #expect(doc.html?.contains("https://example.com/notes") == true)
+        #expect(doc.richText == nil)
+        #expect(doc.body == old.body)
+    }
+
     @Test func tableCellsRemainSeparateAndEditable() {
         let table = NSTextTable()
         table.numberOfColumns = 2

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import OrionAppCore
 
@@ -20,12 +20,26 @@ final class WorkspaceDocsModel {
         self.store = store
         var loaded = projectID.isEmpty ? WorkspaceDocuments() : store.loadDocuments(projectID: projectID)
         if loaded.entries.isEmpty { loaded.append(.empty) }
+        Self.restoreFormatting(in: &loaded)
         documents = loaded
+    }
+
+    private static func restoreFormatting(in drafts: inout WorkspaceDocuments) {
+        guard let entry = drafts.selected, entry.doc.html == nil, let rtf = entry.doc.richText,
+              let text = NSAttributedString(rtf: rtf, documentAttributes: nil),
+              text.string == entry.doc.body else { return }
+        let html = RichFileImport.render(text)
+        guard !Task.isCancelled, !html.isEmpty else { return }
+        var doc = entry.doc
+        doc.html = html
+        doc.richText = nil
+        _ = drafts.replace(entry, with: doc)
     }
 
     func select(_ id: UUID) {
         var next = documents
         next.select(id)
+        Self.restoreFormatting(in: &next)
         if next != documents { _ = save(next) }
     }
 

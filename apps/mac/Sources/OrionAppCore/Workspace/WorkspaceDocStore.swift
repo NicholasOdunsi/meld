@@ -4,10 +4,17 @@ public struct WorkspaceDoc: Codable, Equatable, Sendable {
     public var title: String
     /// Plain text for search and legacy clients, or Markdown before the first edit.
     public var body: String {
-        didSet { if body != oldValue { html = nil } }
+        didSet {
+            if body != oldValue {
+                html = nil
+                richText = nil
+            }
+        }
     }
     /// Authoritative formatted content. Older drafts decode without this field.
     public var html: String?
+    /// RTF from drafts saved by the former Mac editor, retained until opened.
+    package var richText: Data?
     public var originalFile: URL?
     public var importFailed: Bool?
 
