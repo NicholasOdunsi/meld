@@ -21,6 +21,23 @@ enum ScreenPlayPlacement {
         return button
     }
 
+    /// The screen's name, on the play button's row: from the frame's left edge to just short of
+    /// the button. In view points; nil when the frame is too small on screen for a readable name.
+    static func nameFrame(forScreen box: CGRect) -> CGRect? {
+        let width = box.width - side - gap
+        guard box.width.isFinite, width >= minimumFrameWidth else { return nil }
+        return CGRect(x: box.minX, y: box.minY - gap - side, width: width, height: side)
+    }
+
+    /// A design screen's name from the project's screens ("ds-<id>" on the board).
+    static func designName(boardScreenID: String, screens: [StreamScreen]) -> String? {
+        let prefix = "ds-"
+        guard boardScreenID.hasPrefix(prefix) else { return nil }
+        let id = boardScreenID.dropFirst(prefix.count).lowercased()
+        let name = screens.first { $0.id.lowercased() == id }?.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
+    }
+
     static func label(for state: ScreenPlayState) -> String {
         switch state {
         case .play: "Use it"
@@ -29,17 +46,37 @@ enum ScreenPlayPlacement {
     }
 }
 
-/// A play button above the top-right corner of every screen frame, on the board's label row.
+/// A play button above the top-right corner of every screen frame, with the screen's name on the
+/// same row to its left.
 /// Play wakes a sleeping screen straight into use-it mode; stop returns an awake one to tweaking.
 struct ScreenPlayLayer: View {
     let store: BoardStore
     let live: LiveScreenHost
+    /// The project's design screens, for their names.
+    var screens: [StreamScreen] = []
+    @Environment(\.colorScheme) private var scheme
+
+    private func name(of element: BoardElement) -> String? {
+        if let own = element.name?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty { return own }
+        return BoardFactory.screenID(fromLink: element.link)
+            .flatMap { ScreenPlayPlacement.designName(boardScreenID: $0, screens: screens) }
+    }
 
     var body: some View {
         ZStack {
-            ForEach(screens, id: \.id) { element in
-                if let rect = ScreenPlayPlacement.frame(
-                    forScreen: store.camera.toView(BoardGeometry.box(of: element)), in: store.viewSize) {
+            ForEach(screenElements, id: \.id) { element in
+                let box = store.camera.toView(BoardGeometry.box(of: element))
+                if let rect = ScreenPlayPlacement.frame(forScreen: box, in: store.viewSize) {
+                    if let name = name(of: element), let label = ScreenPlayPlacement.nameFrame(forScreen: box) {
+                        Text(name)
+                            .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+                            .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(width: label.width, height: label.height, alignment: .leading)
+                            .position(x: label.midX, y: label.midY)
+                            .allowsHitTesting(false)
+                    }
                     ScreenPlayButton(state: live.playState(of: element.id)) { live.togglePlay(element.id) }
                         .position(x: rect.midX, y: rect.midY)
                 }
@@ -48,7 +85,7 @@ struct ScreenPlayLayer: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var screens: [BoardElement] {
+    private var screenElements: [BoardElement] {
         store.elements.filter {
             $0.kind == .embeddable && !$0.isDeleted && BoardFactory.screenID(fromLink: $0.link) != nil
         }

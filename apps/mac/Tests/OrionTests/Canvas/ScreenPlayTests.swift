@@ -32,6 +32,25 @@ struct ScreenPlayTests {
         return session
     }
 
+    /// The owner couldn't see which screen was which: only the play button was drawn.
+    @Test func aDesignScreenIsNamedFromTheProjectScreens() {
+        let screens = [StreamScreen(id: "AB12", name: "Settings", state: .built, versionID: "v1",
+                                    formFactor: "mobile", createdAt: .distantPast, updating: false)]
+        #expect(ScreenPlayPlacement.designName(boardScreenID: "ds-ab12", screens: screens) == "Settings")
+        #expect(ScreenPlayPlacement.designName(boardScreenID: "ds-zz99", screens: screens) == nil)
+        #expect(ScreenPlayPlacement.designName(boardScreenID: "pasted-1", screens: screens) == nil)
+    }
+
+    @Test func theNameSitsLeftOfThePlayButtonOnTheSameRow() throws {
+        let box = CGRect(x: 100, y: 200, width: 390, height: 844)
+        let name = try #require(ScreenPlayPlacement.nameFrame(forScreen: box))
+        let play = try #require(ScreenPlayPlacement.frame(forScreen: box, in: CGSize(width: 2000, height: 2000)))
+        #expect(name.minX == box.minX)
+        #expect(name.maxX < play.minX)
+        #expect(name.midY == play.midY)
+        #expect(ScreenPlayPlacement.nameFrame(forScreen: CGRect(x: 0, y: 0, width: 40, height: 80)) == nil)
+    }
+
     @Test func aSleepingScreenShowsPlay() async {
         let f = await fixture()
         defer { withExtendedLifetime(f.source) {} }
