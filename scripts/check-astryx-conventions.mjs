@@ -176,8 +176,10 @@ function isOwnerApprovedPath(path) {
   return OWNER_APPROVED_PATHS.some((approved) => normalized.endsWith(approved));
 }
 
+// Test files, and sample-data files only tests import (`*-fixtures.ts`), may hold
+// pasted third-party markup with raw pixels and utility classes on purpose.
 function isTestFixturePath(path) {
-  return /\.(?:test|spec)\.(?:ts|tsx)$/i.test(path);
+  return /(?:\.(?:test|spec)|[.-]fixtures)\.(?:ts|tsx)$/i.test(path);
 }
 
 export function checkTree(root) {
