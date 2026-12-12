@@ -11,7 +11,11 @@ const Input = z.object({
   transcript: z.string().trim().min(1).max(10_000),
   context: z.string().max(10_000),
 });
-const DEADLINE_MS = 3_000;
+// Codex and Claude run on the owner's Mac and take 10–20 s to start and answer even a
+// one-line question, so a shorter wait cancels every request and Waly never acts.
+// Keep in step with the connector's waly_action timeout and the Mac's bridge race.
+const DEADLINE_MS = 30_000;
+const POLL_MS = 400;
 
 type Choice = "site_to_canvas" | "ask" | "fallback" | WalyActionResult;
 
@@ -61,7 +65,7 @@ async function classify({ roomId, transcript, context }: z.infer<typeof Input>, 
         if (result.data.action === "site_to_canvas") return result.data.confidence >= 0.7 ? "site_to_canvas" : "ask";
         return result.data;
       }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(120, Math.max(0, deadline - Date.now()))));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));
     }
     return "fallback";
   } finally {

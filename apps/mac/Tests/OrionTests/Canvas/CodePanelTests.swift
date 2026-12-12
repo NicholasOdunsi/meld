@@ -33,7 +33,7 @@ struct CodePanelTests {
         let loadID = session.loadID
         let model = CodePanelModel(session: session)
         model.noteTyping(path: "App.tsx", text: "const :")
-        try await Task.sleep(for: .milliseconds(900))
+        await waitUntil { model.problem != nil }
         #expect(engine.setCodes.count == 1)
         #expect(session.document == document)
         #expect(session.loadID == loadID)
@@ -96,7 +96,7 @@ struct CodePanelTests {
         let session = await opened(engine)
         let model = CodePanelModel(session: session)
         model.noteTyping(path: "theme.css", text: "body{}")
-        try await Task.sleep(for: .milliseconds(900))
+        await waitUntil { !engine.setCodes.isEmpty }
         #expect(engine.setCodes.count == 1)
         #expect(engine.setCodes.first?["App.tsx"] == "a")
         #expect(engine.setCodes.first?["theme.css"] == "body{}")
@@ -192,5 +192,15 @@ struct CodePanelTests {
         func livePaste(roomID: String, name: String, code: String, formFactor: String) async -> LivePasteResult {
             .error("Couldn't create that screen. Try again.")
         }
+    }
+}
+
+/// Waits for the typing pause to send, up to 5 s. A fixed sleep failed on the busy
+/// release build machine, where the pause can take longer than it does here.
+@MainActor
+private func waitUntil(_ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(50))
     }
 }

@@ -16,7 +16,8 @@ struct WalyListenerTests {
             resume?.resume()
         }
         #expect(gaveUp)
-        #expect(ContinuousClock.now - started < .seconds(2))
+        // Generous: the busy release build machine once took 2.07 s for a 0.2 s limit.
+        #expect(ContinuousClock.now - started < .seconds(5))
     }
 
     @Test func aQuickFinishDoesNotGiveUp() async {

@@ -207,7 +207,8 @@ const TASK_CONFIG = {
     responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
     envelopeKind: "waly_action" as const,
-    timeoutMs: 3_000,
+    // A CLI bot needs 10–20 s for even a one-line answer; matches the web's wait.
+    timeoutMs: 30_000,
   },
   star_route: {
     promptVersion: STAR_ROUTE_PROMPT_VERSION,

@@ -645,6 +645,8 @@ final class FrameModel {
         return result.succeeded
     }
 
+    /// Waits a little longer than the website's 30 s routing wait, so the website's own
+    /// fallback (which also cancels the bot's task) is what normally ends a slow request.
     func routeWalyAction(_ transcript: String, context: String, roomID: String) async -> WalyActionChoice {
         guard visibleStream?.roomID == roomID, let commander else { return .fallback }
         return await commander.callWalyAction(
@@ -655,7 +657,7 @@ final class FrameModel {
             try {
               return await Promise.race([
                 stream.walyAction({roomId, transcript, context}),
-                new Promise(resolve => { timer = setTimeout(() => resolve("fallback"), 3000); }),
+                new Promise(resolve => { timer = setTimeout(() => resolve("fallback"), 31000); }),
               ]);
             } finally {
               clearTimeout(timer);
