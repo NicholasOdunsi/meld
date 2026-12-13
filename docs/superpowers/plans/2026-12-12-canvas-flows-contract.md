@@ -93,3 +93,17 @@ The `design_flows` table, with columns as in spec 2a. `plan` jsonb has the same 
 - Mac tests: `cd apps/mac && swift test --no-parallel --filter <Suite>`; the full suite runs before the PR.
 - Web: `pnpm --filter @meld/web exec vitest run <file>`; connector: `pnpm --filter @meld/connector exec vitest run <file>`; prototype package: `pnpm --filter @meld/prototype exec vitest run <file>`.
 - Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; executors running another model use their own model name in that line.
+
+## Additions from the Part 2 plan (2026-12-13, binding)
+
+- `design_flows.side_build_task_id uuid null` (main and side batches claim separately).
+- `create_design_flow_plan(target_room_id, target_device_id, target_provider, target_instruction)` → `{flowId, taskId}`.
+- `start_design_flow_build(target_flow_id, target_batch 'main'|'side', target_name, target_plan, target_screen_name, target_instruction)` → `{taskId, claimed}`.
+- `finish_design_flow(flow, 'ready'|'failed')` and `read_design_flow_state(flow)` (security invoker).
+- `save_site_flows` returns `{status:'saved', flowIds}` and raises `invalid_site_flows`. It takes at most 4 flows, each with 1–12 screens and up to 40 links.
+- `designFlowStatus`:
+  - `building` adds `name`;
+  - `ready` is `{status:"ready", flowId, name, screenIds, total}`.
+- A partially built flow is stored as `failed`. The Mac still places its card once the first main screen exists.
+- `design_flow_plan` tasks are private to their requester. The `design_screen_generate` prompt version moves to v6.
+- `@meld/contracts` exports `DesignFlowPlanResultSchema`, `StoredFlowPlanSchema`, `toStoredFlowPlan`, `flowPlanProblems` and the `DESIGN_FLOW_*` limits.
