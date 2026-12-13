@@ -18,6 +18,7 @@ import type { RoomConstellation, RoomStarMetadata } from "@/features/rooms/star-
 import { reconcileMessage } from "@/features/rooms/reconcile-message";
 import type { RoomMessage } from "@/features/rooms/repository";
 import { generateDesignScreen, getDesignScreenGeneration, listRoomDesignScreens } from "@/features/design/design-screen-generation";
+import { generateDesignFlow, getDesignFlowStatus } from "@/features/design/design-flow-generation";
 import { dismissMessageProposal } from "@/features/rooms/proposals";
 import { loadRoomScreen } from "@/features/canvas-excalidraw/load-screen";
 import { readRoomExcalidrawBoard, saveRoomExcalidrawBoard } from "@/features/canvas-excalidraw/room-board-actions";
@@ -38,12 +39,14 @@ import {
   registerStreamHandler,
   type FrameResult,
   type StreamArtifact,
+  type StreamFlow,
 } from "./bridge";
 import { createBoardHandlers } from "./native-board-handlers";
 import { createLiveEngine } from "./native-live-engine";
 import { buildStreamSnapshot } from "./stream-snapshot";
 import { parseDesignMention } from "./design-intent";
 import { listRoomScreenFeed, type ScreenFeedRow } from "./screen-feed";
+import { listRoomFlowFeed } from "./flow-feed";
 
 const SEND_FAILED = {
   status: "error",
@@ -88,6 +91,7 @@ export function NativeStreamBridge({
   const [constellations, setConstellations] = useState<RoomConstellation[]>([]);
   const [buildState, setBuildState] = useState<Awaited<ReturnType<typeof readRoomBuilds>> | null>(null);
   const [screenRows, setScreenRows] = useState<ScreenFeedRow[]>([]);
+  const [flowRows, setFlowRows] = useState<StreamFlow[]>([]);
   const [failedDesignProposalId, setFailedDesignProposalId] = useState<string | null>(null);
   const latestTaskStatuses = useRef<RoomTaskStatus[]>([]);
   const pollerRef = useRef<RoomTaskStatusPoller | null>(null);
@@ -116,6 +120,9 @@ export function NativeStreamBridge({
   const refreshScreens = useCallback(async () => {
     try { setScreenRows(await listRoomScreenFeed(roomId)); } catch { /* The chat remains available. */ }
   }, [roomId]);
+  const refreshFlows = useCallback(async () => {
+    try { setFlowRows(await listRoomFlowFeed(roomId)); } catch { /* Flow cards wait for the next poll. */ }
+  }, [roomId]);
 
   useEffect(() => {
     const unsubscribe =
@@ -128,7 +135,7 @@ export function NativeStreamBridge({
   useEffect(() => {
     const poller = new RoomTaskStatusPoller({
       fetchStatuses: () => listRoomTaskStatuses(roomId),
-      onStatuses: (statuses) => { latestTaskStatuses.current = statuses; setTaskStatuses(statuses); void refreshStars(); void refreshScreens(); void refreshBuilds(); },
+      onStatuses: (statuses) => { latestTaskStatuses.current = statuses; setTaskStatuses(statuses); void refreshStars(); void refreshScreens(); void refreshFlows(); void refreshBuilds(); },
       // A failed read (for example revoked access) stops the poll; the chat
       // keeps working and replies still arrive over the subscription.
       onError: () => {},
@@ -139,7 +146,7 @@ export function NativeStreamBridge({
       poller.stop();
       pollerRef.current = null;
     };
-  }, [roomId, refreshStars, refreshScreens, refreshBuilds]);
+  }, [roomId, refreshStars, refreshScreens, refreshFlows, refreshBuilds]);
 
   useEffect(() => {
     const processProposals = () => { for (const message of messages) {
@@ -203,6 +210,7 @@ export function NativeStreamBridge({
         constellations,
         artifacts,
         screenRows,
+        flowRows,
         builds: buildState?.stars,
         buildCodeName: buildState?.link?.displayName,
         readiness,
@@ -211,7 +219,7 @@ export function NativeStreamBridge({
       ? { ...built, activity: [...built.activity, { taskId: failedDesignProposalId, starId: null, phase: "failed" as const, screenName: null, retryable: true }] }
       : built;
   },
-    [roomId, projectId, currentUser, participants, visibleMessages, taskStatuses, starMetadata, constellations, artifacts, screenRows, readiness, failedDesignProposalId, buildState],
+    [roomId, projectId, currentUser, participants, visibleMessages, taskStatuses, starMetadata, constellations, artifacts, screenRows, flowRows, readiness, failedDesignProposalId, buildState],
   );
 
   useEffect(() => {
@@ -299,6 +307,24 @@ export function NativeStreamBridge({
         if (!result?.versionId) return { status: "pending" };
         void refreshScreens();
         return { status: "ready", screenId: result.screenId, promoted: result.promoted === true };
+      },
+      designFlow: async (input) => {
+        if (input.roomId !== roomId) return SEND_FAILED;
+        const result = await generateDesignFlow(input);
+        if (result.status === "queued") {
+          pollerRef.current?.notifyQueued();
+          void refreshFlows();
+        }
+        return result;
+      },
+      designFlowStatus: async (input) => {
+        if (input.roomId !== roomId) return SEND_FAILED;
+        const result = await getDesignFlowStatus(input);
+        if (result.status !== "planning") {
+          void refreshFlows();
+          void refreshScreens();
+        }
+        return result;
       },
       route: async (input) => {
         if (input.roomId !== roomId) return { status: "route", decision: "new", starTaskId: null, title: null, intent: "answer" };
@@ -463,7 +489,7 @@ export function NativeStreamBridge({
         } catch { return { status: "error", message: "Could not rename Constellation." }; }
       },
     });
-  }, [roomId, live, messages, reconcile, refreshStars, refreshScreens, refreshBuilds]);
+  }, [roomId, live, messages, reconcile, refreshStars, refreshScreens, refreshFlows, refreshBuilds]);
 
   return null;
 }

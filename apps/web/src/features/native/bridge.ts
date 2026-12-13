@@ -1,4 +1,6 @@
 import type { WalyDocStatus } from "@/features/rooms/waly-doc";
+import type { DesignFlowStart, DesignFlowStatus } from "@/features/design/design-flow-generation";
+import type { StoredFlowPlan } from "@meld/contracts";
 import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent, WalyActionResult } from "@meld/contracts";
 import type { LiveEngineHandlers } from "./native-live-engine";
 
@@ -104,6 +106,16 @@ export type StreamScreen = {
   links: StreamScreenLink[];
 };
 
+/** A stored flow (design_flows row). Part 1 draws it as a flow card. */
+export type StreamFlow = {
+  id: string;
+  name: string;
+  kind: "design" | "site";
+  status: "planning" | "building" | "ready" | "failed";
+  starId: string | null;
+  plan: StoredFlowPlan;
+};
+
 export type StreamActivityPhase =
   "reading" | "replying" | "designing" | "offline" | "needs_signin" | "limit_reached" | "failed";
 
@@ -141,6 +153,7 @@ export type StreamSnapshot = {
   buildCodeName?: string | null;
   artifacts: StreamArtifact[];
   screens: StreamScreen[];
+  flows: StreamFlow[];
   activity: StreamActivity[];
   constellations: string[];
 };
@@ -170,6 +183,8 @@ export type StreamHandlers = {
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
   designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string }) => Promise<WalyDesignStatus>;
   designStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDesignStatus>;
+  designFlow?: (input: { roomId: string; instruction: string; docTitle?: string; docText?: string }) => Promise<DesignFlowStart>;
+  designFlowStatus?: (input: { roomId: string; flowId: string }) => Promise<DesignFlowStatus>;
   walyAction?: (input: { roomId: string; transcript: string; context: string }) => Promise<"site_to_canvas" | "ask" | "fallback" | WalyActionResult>;
   route: (input: {
     roomId: string; body: string; providerOverride?: string;

@@ -45,3 +45,14 @@ describe("deriveActivity", () => {
     expect(activity.starId).toBe("star1");
   });
 });
+
+describe("flow planning activity", () => {
+  it("shows a running plan task as designing", () => {
+    const plan: RoomTaskStatus = {
+      taskId: "plan-1", sourceMessageId: "m1", initiatingUserId: "u1", provider: "codex",
+      kind: "design_flow_plan", agentKind: "product", status: "running",
+      createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:01.000Z",
+    };
+    expect(deriveActivity([plan], [], [])[0]?.phase).toBe("designing");
+  });
+});

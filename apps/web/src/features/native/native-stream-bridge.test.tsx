@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   setRoomStarConstellation: vi.fn(),
   renameRoomConstellation: vi.fn(),
   generateDesignScreen: vi.fn(),
+  generateDesignFlow: vi.fn(),
+  getDesignFlowStatus: vi.fn(),
+  listRoomFlowFeed: vi.fn(),
   dismissMessageProposal: vi.fn(),
   listRoomScreenFeed: vi.fn(),
   loadRoomScreen: vi.fn(),
@@ -25,6 +28,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/design/design-screen-generation", () => ({ generateDesignScreen: mocks.generateDesignScreen }));
 vi.mock("@/features/rooms/proposals", () => ({ dismissMessageProposal: mocks.dismissMessageProposal }));
 vi.mock("./screen-feed", () => ({ listRoomScreenFeed: mocks.listRoomScreenFeed }));
+vi.mock("@/features/design/design-flow-generation", () => ({
+  generateDesignFlow: mocks.generateDesignFlow,
+  getDesignFlowStatus: mocks.getDesignFlowStatus,
+}));
+vi.mock("./flow-feed", () => ({ listRoomFlowFeed: mocks.listRoomFlowFeed }));
 vi.mock("@/features/canvas-excalidraw/load-screen", () => ({ loadRoomScreen: mocks.loadRoomScreen }));
 vi.mock("@/features/canvas/screen-preview-doc", () => ({ buildFramePreviewDoc: () => "<html>doc</html>" }));
 vi.mock("@/features/design/site-flows", () => ({ saveSiteFlows: mocks.saveSiteFlows }));
@@ -108,6 +116,7 @@ describe("NativeStreamBridge", () => {
     mocks.listRoomTaskStatuses.mockResolvedValue([]);
     mocks.listRoomStarMetadata.mockResolvedValue({ stars: [], constellations: [] });
     mocks.listRoomScreenFeed.mockResolvedValue([]);
+    mocks.listRoomFlowFeed.mockResolvedValue([]);
     mocks.generateDesignScreen.mockResolvedValue({ status: "queued", taskId: "d1", screenId: "s1" });
     mocks.dismissMessageProposal.mockResolvedValue({});
     (window as TestWindow).webkit = { messageHandlers: { orion: { postMessage: nativePost } } };
@@ -386,5 +395,32 @@ describe("NativeStreamBridge", () => {
     const docs = nativePost.mock.calls.map((call) => call[0]).filter((entry) => entry.type === "screen");
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({ v: 1, roomId: "r1", screenId: "s1", versionId: "v1", html: "<html>doc</html>" });
+  });
+
+  it("sends stored flows and plans flows through designFlow and designFlowStatus", async () => {
+    const plan = { screens: [{ key: "welcome", name: "Welcome", role: "main", from: null, purpose: "Say hi", samplePath: null }], links: [] };
+    const flow = { id: "f1", name: "Onboarding", kind: "design", status: "building", starId: null, plan };
+    mocks.listRoomFlowFeed.mockResolvedValue([flow]);
+    mocks.generateDesignFlow.mockResolvedValue({ status: "queued", flowId: "f1", taskId: "t1" });
+    mocks.getDesignFlowStatus.mockResolvedValue({ status: "building", name: "Onboarding", ready: 0, total: 1 });
+    render(<NativeStreamBridge {...props} />);
+    await act(async () => {});
+    await act(async () => {});
+    expect(streamPosts().at(-1).flows).toEqual([flow]);
+
+    const bridge = (window as TestWindow).__orionStream!;
+    let result: unknown;
+    await act(async () => { result = await bridge.designFlow!({ roomId: "other", instruction: "Design onboarding" }); });
+    expect(result).toMatchObject({ status: "error" });
+    expect(mocks.generateDesignFlow).not.toHaveBeenCalled();
+
+    const input = { roomId: "r1", instruction: "Design onboarding", docTitle: "Plan", docText: "Steps" };
+    await act(async () => { result = await bridge.designFlow!(input); });
+    expect(result).toEqual({ status: "queued", flowId: "f1", taskId: "t1" });
+    expect(mocks.generateDesignFlow).toHaveBeenCalledWith(input);
+
+    await act(async () => { result = await bridge.designFlowStatus!({ roomId: "r1", flowId: "f1" }); });
+    expect(result).toEqual({ status: "building", name: "Onboarding", ready: 0, total: 1 });
+    expect(mocks.getDesignFlowStatus).toHaveBeenCalledWith({ roomId: "r1", flowId: "f1" });
   });
 });

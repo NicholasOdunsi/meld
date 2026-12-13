@@ -297,3 +297,14 @@ describe("buildStreamSnapshot", () => {
     ]);
   });
 });
+
+describe("stream snapshot flows", () => {
+  it("passes stored flows through and defaults to none", () => {
+    const flows = [{
+      id: "f1", name: "Onboarding", kind: "design" as const, status: "ready" as const, starId: null,
+      plan: { screens: [{ key: "welcome", name: "Welcome", role: "main" as const, from: null, purpose: null, samplePath: null }], links: [] },
+    }];
+    expect(buildStreamSnapshot({ ...base, flowRows: flows }).flows).toEqual(flows);
+    expect(buildStreamSnapshot(base).flows).toEqual([]);
+  });
+});
