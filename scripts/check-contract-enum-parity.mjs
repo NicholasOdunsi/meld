@@ -65,6 +65,7 @@ export const ENUM_MIGRATIONS = [
   "supabase/migrations/20261127223628_waly_document_tasks.sql",
   "supabase/migrations/20261127224434_waly_drawing_tasks.sql",
   "supabase/migrations/20261130120000_grok_opencode_providers.sql",
+  "supabase/migrations/20261212120000_design_flow_plan_task_kind.sql",
 ];
 
 function enumName(typeName) {

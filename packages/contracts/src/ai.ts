@@ -131,6 +131,7 @@ export const AITaskKindSchema = z.enum([
   "user_flow_assist",
   "design_profile_distill",
   "design_screen_generate",
+  "design_flow_plan",
   "code_link",
   "build_turn",
   "build_approval",

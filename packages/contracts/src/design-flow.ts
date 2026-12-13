@@ -1,0 +1,108 @@
+import { z } from "zod";
+
+/** A flow has at most this many screens: what one design_screen_generate batch can build. */
+export const DESIGN_FLOW_MAX_SCREENS = 12;
+export const DESIGN_FLOW_MAX_LINKS = 40;
+export const DESIGN_FLOW_PURPOSE_MAX = 300;
+export const DESIGN_FLOW_LABEL_MAX = 80;
+
+/** The same slug as design_screens.screen_key. */
+export const FlowScreenKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+
+export type FlowPlanShape = {
+  screens: readonly { key: string; role: "main" | "side"; from: string | null }[];
+  links: readonly { from: string; to: string }[];
+};
+
+/**
+ * The plan rules from the spec (2b). Returns Meld's own descriptions (indexes,
+ * never model text), so they are safe to log. Empty means valid.
+ */
+export function flowPlanProblems(plan: FlowPlanShape): string[] {
+  const problems: string[] = [];
+  const byKey = new Map(plan.screens.map((screen) => [screen.key, screen]));
+  if (plan.screens.length < 1 || plan.screens.length > DESIGN_FLOW_MAX_SCREENS) problems.push("screen count");
+  if (byKey.size !== plan.screens.length) problems.push("duplicate key");
+  if (!plan.screens.some((screen) => screen.role === "main")) problems.push("no main screen");
+  plan.screens.forEach((screen, index) => {
+    if (screen.role === "main") {
+      if (screen.from !== null) problems.push(`screens.${index}.from set on a main screen`);
+      return;
+    }
+    if (screen.from === null || screen.from === screen.key || !byKey.has(screen.from)) {
+      problems.push(`screens.${index}.from missing`);
+      return;
+    }
+    // A side screen must reach the main path by following `from`.
+    let current = byKey.get(screen.from);
+    for (let steps = 0; current && current.role === "side" && steps <= DESIGN_FLOW_MAX_SCREENS; steps += 1) {
+      current = current.from === null ? undefined : byKey.get(current.from);
+    }
+    if (!current || current.role !== "main") problems.push(`screens.${index} never reaches the main path`);
+  });
+  plan.links.forEach((link, index) => {
+    if (!byKey.has(link.from) || !byKey.has(link.to)) problems.push(`links.${index} endpoint missing`);
+  });
+  return problems;
+}
+
+const PlannedScreenSchema = z.object({
+  key: FlowScreenKeySchema,
+  name: z.string().trim().min(1).max(120),
+  role: z.enum(["main", "side"]),
+  from: FlowScreenKeySchema.nullable(),
+  purpose: z.string().trim().max(DESIGN_FLOW_PURPOSE_MAX),
+}).strict();
+
+const PlannedLinkSchema = z.object({
+  from: FlowScreenKeySchema,
+  to: FlowScreenKeySchema,
+  label: z.string().trim().min(1).max(DESIGN_FLOW_LABEL_MAX),
+}).strict();
+
+/** What a design_flow_plan task returns. Main screens come first, in path order. */
+export const DesignFlowPlanResultSchema = z.object({
+  flowName: z.string().trim().min(1).max(120),
+  screens: z.array(PlannedScreenSchema).min(1).max(DESIGN_FLOW_MAX_SCREENS),
+  links: z.array(PlannedLinkSchema).max(DESIGN_FLOW_MAX_LINKS),
+}).strict().superRefine((plan, context) => {
+  for (const problem of flowPlanProblems(plan)) {
+    context.addIssue({ code: "custom", path: ["screens"], message: problem });
+  }
+});
+export type DesignFlowPlanResult = z.infer<typeof DesignFlowPlanResultSchema>;
+
+/**
+ * design_flows.plan: the contract's FlowPlan. Design keys are screen keys;
+ * site keys are routes like "/products/[id]", so keys allow 200 characters.
+ */
+export const StoredFlowPlanSchema = z.object({
+  screens: z.array(z.object({
+    key: z.string().min(1).max(200),
+    name: z.string().min(1).max(120),
+    role: z.enum(["main", "side"]),
+    from: z.string().min(1).max(200).nullable(),
+    purpose: z.string().max(DESIGN_FLOW_PURPOSE_MAX).nullable(),
+    samplePath: z.string().min(1).max(500).nullable(),
+  }).strict()).max(DESIGN_FLOW_MAX_SCREENS),
+  links: z.array(z.object({
+    from: z.string().min(1).max(200),
+    to: z.string().min(1).max(200),
+    label: z.string().min(1).max(DESIGN_FLOW_LABEL_MAX),
+  }).strict()).max(DESIGN_FLOW_MAX_LINKS),
+}).strict();
+export type StoredFlowPlan = z.infer<typeof StoredFlowPlanSchema>;
+
+export function toStoredFlowPlan(plan: DesignFlowPlanResult): StoredFlowPlan {
+  return {
+    screens: plan.screens.map((screen) => ({
+      key: screen.key,
+      name: screen.name,
+      role: screen.role,
+      from: screen.from,
+      purpose: screen.purpose.length > 0 ? screen.purpose : null,
+      samplePath: null,
+    })),
+    links: plan.links.map((link) => ({ from: link.from, to: link.to, label: link.label })),
+  };
+}
