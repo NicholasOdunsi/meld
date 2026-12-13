@@ -12,8 +12,9 @@ enum WalyDevelopment {
     environment variables or other setup you could not complete.
     """
 
-    /// What the setup Build is for: run the site, or just read the code and explain it.
-    enum Purpose { case run, explain, canvas }
+    /// What the setup Build is for: run the site, read the code and explain it, show the site on
+    /// Canvas, or read the code and map its pages into flows (`SiteFlowMapper`, in the background).
+    enum Purpose { case run, explain, canvas, mapFlows }
 
     static let explanationPrompt = """
     Read this linked repository and explain it to someone who is not a developer. Start directly with
@@ -22,8 +23,34 @@ enum WalyDevelopment {
     do not change anything, install anything or run the project.
     """
 
+    /// Reads the linked repo and answers with its pages grouped into flows (spec 3a).
+    /// `SiteFlowPlan.parse` reads the reply. The text must not change between runs:
+    /// `preparationStar` finds an earlier map Build by this exact message.
+    static let mapFlowsPrompt = """
+    Read this linked repository's web app and map its pages for Orion's Canvas. Only read files: \
+    do not change anything, install anything or run the project.
+    Find every page a person can open (for example app/**/page.tsx, pages/**, or the router setup) \
+    and the links and buttons that move between them. Group the pages into at most 4 flows a person \
+    would follow, such as "Shopping" or "Account", with at most 12 pages each. In each flow, list the \
+    main path first, in the order a person goes through it; the first page is where the flow starts. \
+    Pages off the main path, such as errors or "Forgot password", are side pages: give each one a \
+    "from" that is the route of the page it is reached from.
+    Reply with JSON only, no other text, in exactly this shape:
+    {"flows":[{"name":"Shopping","pages":[{"route":"/products/[id]","samplePath":"/products/gooseneck-kettle",\
+    "name":"Product","role":"main","from":null}],"links":[{"from":"/","to":"/products/[id]","label":"View product"}]}]}
+    "route" is the route as written in the code, with [param] for dynamic parts. "samplePath" is a real \
+    path that opens the page: fill every [param] with a real value from the code or its data, or repeat \
+    the route when it has no parameters. "role" is "main" or "side"; main pages have "from": null. \
+    Every link's "from" and "to" are routes in the same flow, and "label" is the link or button text, \
+    under 80 characters.
+    """
+
     private static func prompt(for purpose: Purpose) -> String {
-        purpose == .explain ? explanationPrompt : preparationPrompt
+        switch purpose {
+        case .explain: explanationPrompt
+        case .mapFlows: mapFlowsPrompt
+        case .run, .canvas: preparationPrompt
+        }
     }
 
     /// How long setup waits for the Build to finish or the connected Mac to apply an approval.
