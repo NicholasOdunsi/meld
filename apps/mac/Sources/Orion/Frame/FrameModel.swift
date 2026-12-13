@@ -186,6 +186,31 @@ final class FrameModel {
         )
     }
 
+    /// Asks the page to plan a flow. The doc is sent apart from the request so the plan
+    /// can read up to 12,000 characters of it.
+    func startWalyDesignFlow(roomID: String, instruction: String, docTitle: String?, docText: String?) async -> WalyDesignFlowStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesignFlow(
+            """
+            return await window.__orionStream?.designFlow?.({
+              roomId, instruction, docTitle: docTitle ?? undefined, docText: docText ?? undefined
+            });
+            """,
+            arguments: ["roomId": roomID, "instruction": instruction,
+                        "docTitle": docTitle ?? NSNull(), "docText": docText ?? NSNull()]
+        )
+    }
+
+    func walyDesignFlowStatus(roomID: String, flowID: String) async -> WalyDesignFlowStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesignFlow(
+            """
+            return (await window.__orionStream?.designFlowStatus?.({roomId, flowId})) ?? { status: "planning" };
+            """,
+            arguments: ["roomId": roomID, "flowId": flowID]
+        )
+    }
+
     func openBuildInBrowser(_ starID: String) async {
         guard let url = await buildPreview.start(starID) else { return }
         NSWorkspace.shared.open(url)

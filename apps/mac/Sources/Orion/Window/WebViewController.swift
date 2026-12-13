@@ -86,6 +86,11 @@ extension WebViewController: FrameCommanding {
         return WalyDesignStatus.parse(value)
     }
 
+    func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus {
+        let value = try? await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)
+        return WalyDesignFlowStatus.parse(value)
+    }
+
     func callStarRoute(_ functionBody: String, arguments: [String: any Sendable]) async -> StarRouteChoice {
         do {
             let value = try await webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: .page)

@@ -34,6 +34,15 @@ final class FakeFrameCommander: FrameCommanding {
         return designReplies.isEmpty ? .parse(nil) : designReplies.removeFirst()
     }
 
+    var flowReplies: [WalyDesignFlowStatus] = []
+    var flowCalls: [[String: any Sendable]] = []
+    var onFlowCall: (([String: any Sendable]) -> Void)?
+    func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus {
+        flowCalls.append(arguments)
+        onFlowCall?(arguments)
+        return flowReplies.isEmpty ? .parse(nil) : flowReplies.removeFirst()
+    }
+
     var stringReplies: [String?] = []
     var stringCalls: [(body: String, arguments: [String: any Sendable])] = []
     func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? {
