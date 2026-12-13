@@ -26,6 +26,7 @@ import { loadRuntimeBundle } from "@/features/canvas-excalidraw/live/runtime-bun
 import { createScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createCanvasScreen, readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
 import { nameCanvasScreen } from "@/features/design/canvas-screen-name";
+import { saveSiteFlows } from "@/features/design/site-flows";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
 import { previewChromeCss, previewTheme } from "@/features/canvas-next/preview-theme";
 import {
@@ -323,6 +324,13 @@ export function NativeStreamBridge({
         } catch {
           return { status: "error", message: "That approval is no longer available." };
         }
+      },
+      saveSiteFlows: async (input) => {
+        if (input.roomId !== roomId) return { status: "error" };
+        const result = await saveSiteFlows(input);
+        // The poller re-reads the room's flows, so the new cards arrive without waiting for the next tick.
+        if (result.status === "saved") pollerRef.current?.notifyQueued();
+        return result;
       },
       retryDesignProposal: async (input) => {
         if (input.roomId !== roomId || !messages.some((m) => m.id === input.messageId && m.proposedAction?.kind === "design_screen")) return SEND_FAILED;

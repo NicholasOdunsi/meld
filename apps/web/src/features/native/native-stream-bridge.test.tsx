@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   dismissMessageProposal: vi.fn(),
   listRoomScreenFeed: vi.fn(),
   loadRoomScreen: vi.fn(),
+  saveSiteFlows: vi.fn(),
   onMessage: undefined as ((message: unknown) => void) | undefined,
   unsubscribe: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("@/features/rooms/proposals", () => ({ dismissMessageProposal: mocks.dis
 vi.mock("./screen-feed", () => ({ listRoomScreenFeed: mocks.listRoomScreenFeed }));
 vi.mock("@/features/canvas-excalidraw/load-screen", () => ({ loadRoomScreen: mocks.loadRoomScreen }));
 vi.mock("@/features/canvas/screen-preview-doc", () => ({ buildFramePreviewDoc: () => "<html>doc</html>" }));
+vi.mock("@/features/design/site-flows", () => ({ saveSiteFlows: mocks.saveSiteFlows }));
 
 vi.mock("@/features/rooms/actions", () => ({
   postMessage: mocks.postMessage,
@@ -311,6 +313,18 @@ describe("NativeStreamBridge", () => {
       expect(await post({ roomId: "r1", body: "   " })).toMatchObject({ status: "error" });
     });
     expect(mocks.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("saves a site map for the current room only", async () => {
+    mocks.saveSiteFlows.mockResolvedValue({ status: "saved" });
+    render(<NativeStreamBridge {...props} />);
+    await act(async () => {});
+    const bridge = (window as TestWindow).__orionStream!;
+    const flows = [{ name: "Shopping", plan: { screens: [], links: [] } }];
+    expect(await bridge.saveSiteFlows!({ roomId: "other", starId: "s1", flows })).toEqual({ status: "error" });
+    expect(mocks.saveSiteFlows).not.toHaveBeenCalled();
+    expect(await bridge.saveSiteFlows!({ roomId: "r1", starId: "s1", flows })).toEqual({ status: "saved" });
+    expect(mocks.saveSiteFlows).toHaveBeenCalledExactlyOnceWith({ roomId: "r1", starId: "s1", flows });
   });
 
   it("unsubscribes and unregisters on unmount", async () => {

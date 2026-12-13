@@ -180,6 +180,7 @@ export type StreamHandlers = {
     target: { kind: "folder"; localSelectionId: string } | { kind: "github" | "new_github"; repository: string };
   }) => Promise<FrameResult>;
   answerBuildApproval?: (input: { roomId: string; starTaskId: string; requestId: string; decision: "accept" | "decline" }) => Promise<FrameResult>;
+  saveSiteFlows?: (input: { roomId: string; starId: string; flows: unknown }) => Promise<{ status: "saved" } | { status: "error" }>;
   retryDesignProposal: (input: { roomId: string; messageId: string }) => Promise<FrameResult>;
   post: (input: {
     roomId: string;
