@@ -47,7 +47,8 @@ enum FlowCardPlacement {
 }
 
 /// Every flow card's header and, while a card is open, its full map. A folded design card shows its
-/// screen through the board's sleeping picture and the live screen, like any screen frame.
+/// screen through the board's sleeping picture and the live screen, like any screen frame. A folded
+/// site card shows the live site or a cached picture.
 struct FlowCardLayer: View {
     let store: BoardStore
     let live: LiveScreenHost
@@ -55,6 +56,10 @@ struct FlowCardLayer: View {
     var screens: [StreamScreen] = []
     /// A sleeping screen's picture, by board screen id and size. The same one the board draws with.
     let screenPicture: (String, CGSize) -> SleepingScreen
+    let frame: FrameModel
+    /// The site card in use for each Star, by element id. Design cards use `live` instead: Part 1
+    /// never opens a live screen for a site card, and it doesn't remember a ▶ state for one.
+    @State private var playingSite: [String: String] = [:]
 
     private struct Card {
         let element: BoardElement
@@ -66,21 +71,32 @@ struct FlowCardLayer: View {
         ZStack {
             ForEach(cards, id: \.element.id) { card in
                 let box = store.camera.toView(BoardGeometry.box(of: card.element))
+                let starID = flows.first(where: { $0.id == card.flow.id })?.starID
+                let sitePlaying = starID.map { playingSite[$0.lowercased()] == card.element.id } ?? false
                 if card.state.expanded, let map = FlowCards.map(for: card.element, flow: card.flow) {
                     FlowMapView(map: map, flow: card.flow, origin: box.origin, zoom: store.camera.zoom,
                                 screenPicture: screenPicture,
                                 onNode: { open(card, key: $0) }, onChip: { showSides(card, of: $0) })
                 } else if card.flow.kind == .site, let node = card.flow.node(key: card.state.shown) {
-                    FlowCardSiteContent(element: card.element, flow: card.flow, node: node)
+                    FlowCardSiteContent(
+                        element: card.element, flow: card.flow, node: node, starID: starID ?? "",
+                        isPlaying: sitePlaying, viewSize: box.size, zoom: store.camera.zoom, frame: frame)
                         .frame(width: box.width, height: box.height)
                         .position(x: box.midX, y: box.midY)
                 }
                 if let header = FlowCardPlacement.header(forCard: box, in: store.viewSize) {
                     FlowCardHeader(
                         name: card.flow.name, count: card.flow.screenCount, expanded: card.state.expanded,
-                        canPlay: card.flow.kind == .design, playState: live.playState(of: card.element.id),
+                        canPlay: card.flow.kind == .design || (card.flow.kind == .site && starID != nil),
+                        playState: card.flow.kind == .site ? (sitePlaying ? .stop : .play) : live.playState(of: card.element.id),
                         canGoBack: live.canGoBack(card.element.id),
-                        onPlay: { live.togglePlay(card.element.id) },
+                        onPlay: {
+                            if card.flow.kind == .site, let starID {
+                                toggleSitePlay(elementID: card.element.id, starID: starID)
+                            } else {
+                                live.togglePlay(card.element.id)
+                            }
+                        },
                         onBack: { live.back(card.element.id) },
                         onToggle: { toggle(card) })
                         .frame(width: header.width, height: header.height)
@@ -96,6 +112,16 @@ struct FlowCardLayer: View {
             guard !element.isDeleted, let state = FlowCardState(element: element),
                   let flow = FlowCards.flow(for: element, flows: flows, screens: screens) else { return nil }
             return Card(element: element, state: state, flow: flow)
+        }
+    }
+
+    /// ▶/■ on a site card. It does not open a design screen; the folded content starts the site.
+    private func toggleSitePlay(elementID: String, starID: String) {
+        let key = starID.lowercased()
+        if playingSite[key] == elementID {
+            playingSite[key] = nil
+        } else {
+            playingSite[key] = elementID
         }
     }
 

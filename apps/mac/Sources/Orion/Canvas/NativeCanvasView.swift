@@ -76,7 +76,7 @@ struct NativeCanvasView: View {
             BoardEventCatcher(interaction: interaction)
             // Above the catcher so headers, map screens and chips take clicks; below the live page.
             FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
-                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture)
+                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame)
             // Above the catcher, but the page only accepts clicks inside its frame.
             if let session = live.session, let fit = liveFrame(for: session) {
                 let stage = wakeStage(of: session)
