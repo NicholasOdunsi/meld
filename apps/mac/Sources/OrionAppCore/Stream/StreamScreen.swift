@@ -1,6 +1,38 @@
 import CoreGraphics
 import Foundation
 
+/// One button on a screen that opens another screen, by that screen's key.
+public struct StreamScreenLink: Equatable, Sendable {
+    public static let maxPerScreen = 40
+    public static let maxLabel = 80
+
+    public let label: String
+    public let targetKey: String
+
+    public init(label: String, targetKey: String) {
+        self.label = label; self.targetKey = targetKey
+    }
+
+    /// The links the web sent for one screen. A row with a blank or long label, or a bad key, is dropped.
+    static func decodeList(_ value: Any?) -> [StreamScreenLink] {
+        let rows = value as? [[String: Any]] ?? []
+        let links = rows.compactMap { row -> StreamScreenLink? in
+            guard let label = row["label"] as? String,
+                  !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  label.utf16.count <= maxLabel,
+                  let key = row["targetKey"] as? String, BoardDocument.isValidScreenID(key) else { return nil }
+            return StreamScreenLink(label: label, targetKey: key)
+        }
+        return Array(links.prefix(maxPerScreen))
+    }
+
+    /// A screen's own key, or nil when it has none or it isn't a valid key.
+    static func decodeKey(_ value: Any?) -> String? {
+        guard let key = value as? String, BoardDocument.isValidScreenID(key) else { return nil }
+        return key
+    }
+}
+
 public struct StreamScreen: Identifiable, Equatable, Sendable {
     public enum State: String, Sendable { case building, built, failed }
     public let id: String
@@ -12,11 +44,17 @@ public struct StreamScreen: Identifiable, Equatable, Sendable {
     public let updating: Bool
     /// The Star whose reply asked for this screen, when known.
     public let starID: String?
+    /// The key other screens' buttons use to open this one. Nil when it has none.
+    public let screenKey: String?
+    /// Where this screen's buttons lead, by screen key.
+    public let links: [StreamScreenLink]
 
     public init(id: String, name: String, state: State, versionID: String?, formFactor: String,
-                createdAt: Date, updating: Bool, starID: String? = nil) {
+                createdAt: Date, updating: Bool, starID: String? = nil,
+                screenKey: String? = nil, links: [StreamScreenLink] = []) {
         self.id = id; self.name = name; self.state = state; self.versionID = versionID
         self.formFactor = formFactor; self.createdAt = createdAt; self.updating = updating; self.starID = starID
+        self.screenKey = screenKey; self.links = links
     }
 
     public var cacheKey: String? { versionID.map { "\(id)-\($0)" } }

@@ -184,7 +184,9 @@ public struct StreamSnapshot: Equatable, Sendable {
             return StreamScreen(id: id, name: name, state: state, versionID: row["versionId"] as? String,
                                 formFactor: row["formFactor"] as? String ?? "mobile", createdAt: date,
                                 updating: row["updating"] as? Bool ?? false,
-                                starID: (row["starId"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                                starID: (row["starId"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                screenKey: StreamScreenLink.decodeKey(row["screenKey"]),
+                                links: StreamScreenLink.decodeList(row["links"]))
         }.sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt }
         let activity = (fields["activity"] as? [[String: Any]] ?? []).compactMap { row -> StreamActivity? in
             guard let taskID = row["taskId"] as? String, !taskID.isEmpty,
