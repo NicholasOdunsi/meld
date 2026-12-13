@@ -1,4 +1,5 @@
 import {
+  DesignFlowPlanResultSchema,
   DesignProfileSchema,
   MAX_RESULT_BYTES,
   PRDDocumentSchema,
@@ -12,6 +13,7 @@ import {
   WalyDocResultSchema,
   WalyDrawingResultSchema,
   type PRDDocument,
+  type DesignFlowPlanResult,
   type DesignProfile,
   type FlowDocument,
   type PrdSectionAssistEnvelope,
@@ -72,7 +74,8 @@ export type ExecutableProviderTaskKind =
   | "prd_section_assist"
   | "user_flow_generate"
   | "design_profile_distill"
-  | "design_screen_generate";
+  | "design_screen_generate"
+  | "design_flow_plan";
 
 export interface ProviderAdapterRequest {
   workspace: TaskWorkspace;
@@ -476,6 +479,7 @@ export type TaskResultVerdict =
         | WalyDocResult
         | WalyDrawingResult
         | StarRouteResult
+        | DesignFlowPlanResult
         | { value: unknown };
     }
   | { ok: false; code: TaskErrorCode; reason?: string };
@@ -498,7 +502,7 @@ function schemaRejectionReason(error: {
 
 function contractVerdict(
   parsed:
-    | { success: true; data: WalyActionResult | WalyDocResult | WalyDrawingResult | StarRouteResult }
+    | { success: true; data: WalyActionResult | WalyDocResult | WalyDrawingResult | StarRouteResult | DesignFlowPlanResult }
     | { success: false; error: Parameters<typeof schemaRejectionReason>[0] },
 ): TaskResultVerdict {
   return parsed.success
@@ -524,6 +528,7 @@ export function validateTaskResult(
   if (kind === "waly_doc") return contractVerdict(WalyDocResultSchema.safeParse(value));
   if (kind === "waly_drawing") return contractVerdict(WalyDrawingResultSchema.safeParse(value));
   if (kind === "star_route") return contractVerdict(StarRouteResultSchema.safeParse(value));
+  if (kind === "design_flow_plan") return contractVerdict(DesignFlowPlanResultSchema.safeParse(value));
 
   // The adapter sees no selection scope, so it checks only what it can: that
   // the envelope is well formed and cites nothing the task was never shown.

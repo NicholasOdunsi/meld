@@ -8,6 +8,7 @@ protocol FrameCommanding: AnyObject {
     func callStarRoute(_ functionBody: String, arguments: [String: any Sendable]) async -> StarRouteChoice
     func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus
+    func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus
     /// Runs page code that answers with a string (used for JSON the app decodes itself).
@@ -63,6 +64,40 @@ enum WalyDesignStatus: Equatable {
     }
 }
 
+/// Where a planned flow is: planning, building its screens, or on Canvas.
+enum WalyDesignFlowStatus: Equatable {
+    case queued(flowID: String, taskID: String)
+    case planning
+    case building(name: String, ready: Int, total: Int)
+    case ready(flowID: String, name: String, screenIDs: [String], total: Int)
+    case failed(String)
+
+    static func parse(_ value: Any?) -> Self {
+        let failure = Self.failed("Waly couldn’t reach the flow planner. Try again.")
+        guard let fields = value as? [String: Any] else { return failure }
+        switch fields["status"] as? String {
+        case "queued":
+            guard let flowID = fields["flowId"] as? String, let taskID = fields["taskId"] as? String else { return failure }
+            return .queued(flowID: flowID, taskID: taskID)
+        case "planning":
+            return .planning
+        case "building":
+            guard let ready = fields["ready"] as? Int, let total = fields["total"] as? Int,
+                  total > 0, (0...total).contains(ready) else { return failure }
+            return .building(name: fields["name"] as? String ?? "", ready: ready, total: total)
+        case "ready":
+            guard let flowID = fields["flowId"] as? String else { return failure }
+            let screenIDs = fields["screenIds"] as? [String] ?? []
+            return .ready(flowID: flowID, name: fields["name"] as? String ?? "",
+                          screenIDs: screenIDs, total: fields["total"] as? Int ?? screenIDs.count)
+        case "error":
+            return (fields["message"] as? String).map(Self.failed) ?? failure
+        default:
+            return failure
+        }
+    }
+}
+
 enum WalyDocStatus: Equatable {
     case queued(String), pending, ready(WorkspaceDoc), failed(String)
 
@@ -104,6 +139,7 @@ enum WalyDrawingStatus: Equatable {
 extension FrameCommanding {
     func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice { .fallback }
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus { .parse(nil) }
+    func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus { .parse(nil) }
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus { .parse(nil) }
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus { .parse(nil) }
     func callString(_ functionBody: String, arguments: [String: any Sendable]) async -> String? { nil }

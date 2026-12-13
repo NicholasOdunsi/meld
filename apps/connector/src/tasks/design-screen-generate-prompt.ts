@@ -7,7 +7,7 @@ import {
 } from "@meld/prototype";
 
 export const DESIGN_SCREEN_GENERATE_PROMPT_VERSION =
-  "design-screen-generate-v5";
+  "design-screen-generate-v6";
 
 const BASE_RULES = `You generate a BATCH of one or more self-contained screens of a clickable prototype.
 
@@ -24,6 +24,7 @@ Ground rules:
 - Set each screen's formFactor to the device it is designed for: "mobile" for a phone-width layout (~390px wide, single column, no side nav), "tablet" for a tablet, "desktop" for a wide dashboard, modal, or multi-column layout. This sizes the canvas frame -- pick the one your markup actually targets. When the user asks for mobile / phone / iOS / Android, you MUST set formFactor to "mobile" and compose a phone layout, not a centered card on a wide desktop page.
 - Every interactive control that navigates references its action with data-meld-action="<id>". Never write navigation code, links, or window.location; Meld owns navigation.
 - Set each navigating action's targetScreenKey to another screen's key -- an existing screen, a screen elsewhere in this batch, or a listed dangling target -- or null if it does not navigate. Never invent a UUID.
+- When the instruction contains a FLOW PLAN block, build exactly the screens it lists for this batch, in its order, using each listed key as the screenKey and each listed name as the name. Include every action it lists, with exactly that label and targetScreenKey. Screens it lists as "other screens in this flow" are built separately: link to them by key and do not build them.
 - Markup is a fragment with no <html>, <head>, or <body>. Do not use <script src>, <iframe>, <form>, <link>, <base>, <meta>, remote URLs, imports, or workers. Images and fonts must use data: URIs.
 - For icons, emit <svg data-icon="NAME"></svg> where NAME is a kebab-case Lucide icon name (e.g. search, menu, chevron-down, bell, user, settings, plus, check, x, arrow-right). Set width/height to size it; the icon inherits the current text color. Do not hand-draw icon paths, and do not use icon fonts or external icon URLs.
 - The script field must be null. Do not use inline event handlers or place JavaScript inside markup.

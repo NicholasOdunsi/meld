@@ -2,7 +2,7 @@ import type { RoomTaskStatus } from "@/features/ai/room-task-status";
 import type { StreamActivity, StreamActivityPhase, StreamScreen } from "./bridge";
 
 function phaseFor(task: RoomTaskStatus, isLatest: boolean): StreamActivityPhase | null {
-  const design = task.kind === "design_screen_generate";
+  const design = task.kind === "design_screen_generate" || task.kind === "design_flow_plan";
   switch (task.status) {
     case "queued":
     case "ready_to_run":

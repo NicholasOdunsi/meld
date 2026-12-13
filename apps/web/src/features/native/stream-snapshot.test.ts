@@ -279,4 +279,32 @@ describe("buildStreamSnapshot", () => {
       ["from-star", "t1"], ["from-followup", "t1"], ["no-source", null], ["unknown", null],
     ]);
   });
+
+  it("carries each screen's key and the links its buttons make", () => {
+    const snapshot = buildStreamSnapshot({
+      ...base,
+      screenRows: [
+        { id: "s1", name: "Welcome", state: "built", updating: false, currentVersionId: "v1", formFactor: "mobile",
+          createdAt: "2026-11-15T10:00:00.000Z", screenKey: "welcome",
+          links: [{ label: "Get started", targetKey: "signup" }] },
+        { id: "s2", name: "Old", state: "built", updating: false, currentVersionId: "v2", formFactor: "mobile",
+          createdAt: "2026-11-15T10:01:00.000Z" },
+      ],
+    });
+    expect(snapshot.screens.map((screen) => [screen.id, screen.screenKey, screen.links])).toEqual([
+      ["s1", "welcome", [{ label: "Get started", targetKey: "signup" }]],
+      ["s2", null, []],
+    ]);
+  });
+});
+
+describe("stream snapshot flows", () => {
+  it("passes stored flows through and defaults to none", () => {
+    const flows = [{
+      id: "f1", name: "Onboarding", kind: "design" as const, status: "ready" as const, starId: null,
+      plan: { screens: [{ key: "welcome", name: "Welcome", role: "main" as const, from: null, purpose: null, samplePath: null }], links: [] },
+    }];
+    expect(buildStreamSnapshot({ ...base, flowRows: flows }).flows).toEqual(flows);
+    expect(buildStreamSnapshot(base).flows).toEqual([]);
+  });
 });

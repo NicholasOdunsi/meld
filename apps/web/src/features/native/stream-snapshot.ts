@@ -12,6 +12,7 @@ import type {
   StreamBuild,
   StreamModelChoice,
   StreamSend,
+  StreamFlow,
   StreamScreen,
   StreamSnapshot,
 } from "./bridge";
@@ -31,6 +32,7 @@ export type StreamSnapshotInput = {
   constellations?: RoomConstellation[];
   artifacts?: StreamArtifact[];
   screenRows?: ScreenFeedRow[];
+  flowRows?: StreamFlow[];
   buildCodeName?: string | null;
   builds?: StreamBuild[];
 };
@@ -155,6 +157,8 @@ export function buildStreamSnapshot(input: StreamSnapshotInput): StreamSnapshot 
     createdAt: row.createdAt,
     updating: row.updating,
     starId: starForMessage(row.sourceMessageId),
+    screenKey: row.screenKey ?? null,
+    links: row.links ?? [],
     }];
   });
   const activity = deriveActivity(input.taskStatuses, stars, screens);
@@ -173,6 +177,7 @@ export function buildStreamSnapshot(input: StreamSnapshotInput): StreamSnapshot 
     ...(input.buildCodeName ? { buildCodeName: input.buildCodeName } : {}),
     artifacts: linkArtifactsToStars(input.artifacts ?? [], stars, messages),
     screens,
+    flows: input.flowRows ?? [],
     activity,
     constellations: input.constellations?.map((item) => item.name) ?? [],
   };

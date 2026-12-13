@@ -24,7 +24,7 @@ describe("deriveActivity", () => {
   it("maps design tasks to designing with the building screen's name", () => {
     const building: StreamScreen = {
       id: "s1", name: "Balance", state: "building", versionId: null, formFactor: "mobile",
-      createdAt: "2026-11-15T10:00:00.000Z", updating: false,
+      createdAt: "2026-11-15T10:00:00.000Z", updating: false, screenKey: null, links: [],
     };
     const [activity] = deriveActivity([task({ kind: "design_screen_generate", status: "running" })], noStars, [building]);
     expect(activity).toMatchObject({ phase: "designing", screenName: "Balance" });
@@ -43,5 +43,16 @@ describe("deriveActivity", () => {
     const stars = [{ id: "star1", followupMessageIds: ["m2"] }];
     const [activity] = deriveActivity([task({ taskId: "t2", sourceMessageId: "m2", status: "running" })], stars, noScreens);
     expect(activity.starId).toBe("star1");
+  });
+});
+
+describe("flow planning activity", () => {
+  it("shows a running plan task as designing", () => {
+    const plan: RoomTaskStatus = {
+      taskId: "plan-1", sourceMessageId: "m1", initiatingUserId: "u1", provider: "codex",
+      kind: "design_flow_plan", agentKind: "product", status: "running",
+      createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:01.000Z",
+    };
+    expect(deriveActivity([plan], [], [])[0]?.phase).toBe("designing");
   });
 });

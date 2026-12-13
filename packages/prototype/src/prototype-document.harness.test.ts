@@ -196,4 +196,69 @@ describe("prototype document harness (runtime, jsdom)", () => {
       });
     }
   });
+
+  it("asks the host for a screen that isn't in this document by its key", () => {
+    const messages: unknown[] = [];
+    const originalParent = window.parent;
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: { postMessage: (data: unknown) => messages.push(data) },
+    });
+    try {
+      const base = { styles: "", script: null, layout: null };
+      const html = buildPrototypeDocument({
+        startScreenId: "g1",
+        tokenCss: "",
+        screens: [
+          {
+            ...base,
+            id: "g1",
+            name: "Welcome",
+            markup: '<button data-meld-action="to-signup">Get started</button><button data-meld-action="to-nowhere">Later</button>',
+            actions: [
+              { id: "to-signup", label: "Get started", targetScreenId: "33333333-3333-4333-8333-333333333333", targetScreenKey: "signup" },
+              { id: "to-nowhere", label: "Later", targetScreenId: null },
+            ],
+          },
+        ],
+      });
+      render(html);
+      (document.querySelector('[data-meld-action="to-signup"]') as HTMLElement).click();
+      expect(messages).toContainEqual({ source: "orion-frame", type: "goto", screenKey: "signup" });
+      expect(document.body.getAttribute("data-meld-unresolved")).toBe("to-signup");
+      const before = messages.length;
+      (document.querySelector('[data-meld-action="to-nowhere"]') as HTMLElement).click();
+      const gotos = messages.slice(before).filter((message) => (message as { type?: string }).type === "goto");
+      expect(gotos).toEqual([]);
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
+    }
+  });
+
+  it("asks the host for a layout nav target that isn't in this document", () => {
+    const messages: unknown[] = [];
+    const originalParent = window.parent;
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: { postMessage: (data: unknown) => messages.push(data) },
+    });
+    try {
+      const layout = {
+        id: "L9",
+        shellMarkup: '<nav><a data-meld-action="nav-settings">Settings</a></nav><main data-meld-slot></main>',
+        shellStyles: "",
+        actions: [{ id: "nav-settings", label: "Settings", targetScreenId: null, targetScreenKey: "settings" }],
+      };
+      const html = buildPrototypeDocument({
+        startScreenId: "h1",
+        tokenCss: "",
+        screens: [{ styles: "", script: null, id: "h1", name: "Home", markup: "<p>home</p>", actions: [], layout }],
+      });
+      render(html);
+      (document.querySelector('[data-meld-action="layout__nav-settings"]') as HTMLElement).click();
+      expect(messages).toContainEqual({ source: "orion-frame", type: "goto", screenKey: "settings" });
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
+    }
+  });
 });

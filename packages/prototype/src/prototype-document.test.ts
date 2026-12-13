@@ -231,7 +231,8 @@ describe("buildPrototypeDocument", () => {
     const html = buildPrototypeDocument(document);
 
     expect(html).not.toContain('window["loc" + "ation"]');
-    expect(html.match(/<script(?:\s|>)/g)).toHaveLength(2);
+    // routes, route keys, and the harness. A generated screen script would be a fourth tag.
+    expect(html.match(/<script(?:\s|>)/g)).toHaveLength(3);
   });
 
   it("neutralizes </style in screen styles to prevent breakout", () => {

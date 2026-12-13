@@ -17,8 +17,13 @@ import {
 describe("design screen generate prompt", () => {
   it("is versioned", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v5",
+      "design-screen-generate-v6",
     );
+  });
+
+  it("follows a FLOW PLAN block when the instruction has one", () => {
+    expect(DESIGN_SCREEN_GENERATE_SYSTEM_PROMPT).toContain("When the instruction contains a FLOW PLAN block");
+    expect(DESIGN_SCREEN_GENERATE_SYSTEM_PROMPT).toContain("link to them by key and do not build them");
   });
 
   it("layout rules forbid baked screen-specific state and require targeted nav", () => {
@@ -300,7 +305,7 @@ describe("design screen generate prompt", () => {
     // rules, token CSS, wrapper text); it grows slowly as BASE_RULES gains
     // rules across prompt versions.
     expect(Buffer.byteLength(prompt, "utf8")).toBeLessThan(
-      MAX_COMPONENT_PROMPT_BYTES + 5500,
+      MAX_COMPONENT_PROMPT_BYTES + 5900,
     );
     expect(prompt).toMatch(/component rules omitted/i);
   });
@@ -444,7 +449,7 @@ describe("design screen generate prompt", () => {
 describe("design screen generate prompt — icons", () => {
   it("is bumped to v4", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v5",
+      "design-screen-generate-v6",
     );
   });
 

@@ -1,5 +1,6 @@
 import {
   AIContextPackageSchema,
+  DesignFlowPlanResultSchema,
   DesignProfileSchema,
   MAX_ACTIVE_TASKS,
   PRDDocumentSchema,
@@ -14,6 +15,7 @@ import {
   WalyDocResultSchema,
   WalyDrawingResultSchema,
   type AIContextPackage,
+  type DesignFlowPlanResult,
   type DesignProfileDistillResult,
   type PrdAssistScope,
   type PrdSectionAssistResult,
@@ -97,6 +99,11 @@ import {
 import { WALY_ACTION_RESPONSE_SCHEMA, WALY_ACTION_SYSTEM_PROMPT } from "./waly-action-prompt";
 import { WALY_DOC_RESPONSE_SCHEMA, WALY_DOC_SYSTEM_PROMPT } from "./waly-doc-prompt";
 import { WALY_DRAWING_RESPONSE_SCHEMA, WALY_DRAWING_SYSTEM_PROMPT } from "./waly-drawing-prompt";
+import {
+  DESIGN_FLOW_PLAN_PROMPT_VERSION,
+  DESIGN_FLOW_PLAN_RESPONSE_SCHEMA,
+  DESIGN_FLOW_PLAN_SYSTEM_PROMPT,
+} from "./design-flow-plan-prompt";
 import {
   USER_FLOW_GENERATE_PROMPT_VERSION,
   USER_FLOW_GENERATE_RESPONSE_SCHEMA,
@@ -185,6 +192,13 @@ function parsedRoomReply(result: unknown) {
 }
 
 const TASK_CONFIG = {
+  design_flow_plan: {
+    promptVersion: DESIGN_FLOW_PLAN_PROMPT_VERSION,
+    systemPrompt: DESIGN_FLOW_PLAN_SYSTEM_PROMPT,
+    responseSchema: () => DESIGN_FLOW_PLAN_RESPONSE_SCHEMA,
+    parseResult: (result: unknown) => DesignFlowPlanResultSchema.parse(result),
+    envelopeKind: "design_flow_plan" as const,
+  },
   waly_drawing: {
     promptVersion: "waly-drawing-v1",
     systemPrompt: WALY_DRAWING_SYSTEM_PROMPT,
@@ -389,7 +403,8 @@ export interface TaskResultEnvelope {
     | "prd_section_assist"
     | "user_flow_generate"
     | "design_profile_distill"
-    | "design_screen_generate";
+    | "design_screen_generate"
+    | "design_flow_plan";
   payload:
     | WalyDrawingResult
     | WalyDocResult
@@ -401,7 +416,8 @@ export interface TaskResultEnvelope {
     | { value: unknown }
     | ReturnType<typeof FlowDocumentSchema.parse>
     | DesignProfileDistillResult
-    | DesignScreenBatch;
+    | DesignScreenBatch
+    | DesignFlowPlanResult;
   partial: false;
 }
 

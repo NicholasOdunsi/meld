@@ -73,6 +73,9 @@ final class WalyController {
         case .canvas:
             guard let onRunSiteOnCanvas else { return }
             beginSetup(onRunSiteOnCanvas)
+        case .mapFlows:
+            // Mapping runs in the background (`SiteFlowMapper`) and never owns the bubble.
+            break
         }
     }
 

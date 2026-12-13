@@ -71,6 +71,31 @@ extension ScreenSnapshotter {
     }
 }
 
+extension ScreenSnapshotter {
+    /// A picture of a running site page (a GitHub flow card that isn't live). Loads `url` in an
+    /// offscreen window at `size`, waits for the load plus `settle`, then takes the picture.
+    static func renderSite(url: URL, size: CGSize, settle: Duration = .milliseconds(800)) async -> NSImage? {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
+        let window = NSWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: size.width, height: size.height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderBack(nil)
+        defer { window.close() }
+
+        let waiter = LoadWaiter()
+        view.navigationDelegate = waiter
+        view.load(URLRequest(url: url))
+        guard await waiter.finished(timeout: .seconds(15)) else { return nil }
+        try? await Task.sleep(for: settle)
+        let snapshot = WKSnapshotConfiguration()
+        snapshot.rect = CGRect(origin: .zero, size: size)
+        return try? await view.takeSnapshot(configuration: snapshot)
+    }
+}
+
 @MainActor
 private final class LiveReadyHandler: NSObject, WKScriptMessageHandler {
     private var isReady = false

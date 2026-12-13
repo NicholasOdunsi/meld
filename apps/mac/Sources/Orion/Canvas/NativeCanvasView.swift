@@ -40,6 +40,11 @@ struct NativeCanvasView: View {
         self.frame = frame
         let live = LiveScreenHost(store: store, engine: engine)
         live.onStill = onStill
+        live.screens = { [weak frame] in frame?.visibleStream?.screens ?? [] }
+        live.flowHome = { [weak frame] element in
+            FlowCards.shownBoardScreenID(of: element, flows: frame?.visibleStream?.flows ?? [],
+                                         screens: frame?.visibleStream?.screens ?? [])
+        }
         let interaction = BoardInteraction(store: store)
         interaction.onOpenScreen = { [weak live] id in live?.open(id) }
         _live = State(initialValue: live)
@@ -69,19 +74,30 @@ struct NativeCanvasView: View {
             }
             .accessibilityLabel("Canvas")
             BoardEventCatcher(interaction: interaction)
+            // Above the catcher so headers, map screens and chips take clicks; below the live page.
+            FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
+                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame)
             // Above the catcher, but the page only accepts clicks inside its frame.
-            if let session = live.session, let box = liveBox(for: session) {
+            if let session = live.session, let fit = liveFrame(for: session) {
                 let stage = wakeStage(of: session)
+                if live.pageSize != nil {
+                    // A screen of another shape sits in the middle of the box; the rest is plain canvas.
+                    Rectangle()
+                        .fill(OrionColorRole.canvas.resolve(in: scheme))
+                        .frame(width: fit.box.width, height: fit.box.height)
+                        .position(x: fit.box.midX, y: fit.box.midY)
+                        .allowsHitTesting(false)
+                }
                 LiveScreenView(
-                    document: session.document, loadID: session.loadID, zoom: CGFloat(store.camera.zoom),
-                    commands: session.hostCommands, box: box, state: session.state, showsPage: stage.showsLivePage,
+                    document: session.document, loadID: session.loadID, zoom: fit.zoom,
+                    commands: session.hostCommands, box: fit.page, state: session.state, showsPage: stage.showsLivePage,
                     focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
                     session: session, passThrough: interaction.handleZones())
                     // A new screen gets a new web view, never the last one's page.
                     .id(ObjectIdentifier(session))
                 if stage.showsOpeningHint {
                     LiveOpeningHint()
-                        .position(x: box.midX, y: box.midY)
+                        .position(x: fit.page.midX, y: fit.page.midY)
                         .allowsHitTesting(false)
                 }
             }
@@ -129,12 +145,15 @@ struct NativeCanvasView: View {
             hasDocument: !session.document.isEmpty, painted: session.hasPainted)
     }
 
-    /// The screen's frame in view points, so the page moves and scales with the camera.
-    private func liveBox(for session: LiveScreenSession) -> CGRect? {
+    /// The element's box and the live page's place in it, in view points, so the page moves and scales
+    /// with the camera. A page of another shape is letterboxed, and its zoom keeps its own CSS width.
+    private func liveFrame(for session: LiveScreenSession) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
         guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
         let box = store.camera.toView(BoardGeometry.box(of: element))
         guard box.width >= 1, box.height >= 1 else { return nil }
-        return box
+        guard let size = live.pageSize, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
+        let page = ScreenPlayRoute.letterbox(size, in: box)
+        return (box, page, page.width / size.width)
     }
 
     private var renderer: BoardRenderer {
@@ -142,7 +161,11 @@ struct NativeCanvasView: View {
             camera: store.camera, dark: scheme == .dark, screenPicture: screenPicture, libraryImage: images.image(for:),
             textColor: OrionColorRole.textPrimary.resolve(in: scheme),
             gridColor: OrionColorRole.border.resolve(in: scheme),
-            selectionColor: OrionColorRole.selection.resolve(in: scheme)
+            selectionColor: OrionColorRole.selection.resolve(in: scheme),
+            flowScreen: { [frame] element in
+                FlowCards.shownBoardScreenID(of: element, flows: frame.visibleStream?.flows ?? [],
+                                             screens: frame.visibleStream?.screens ?? [])
+            }
         )
     }
 

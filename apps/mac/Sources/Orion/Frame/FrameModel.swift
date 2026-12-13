@@ -14,6 +14,8 @@ final class FrameModel {
     private(set) var snapshot: FrameSnapshot?
     private(set) var stream: StreamSnapshot?
     let buildPreview = BuildPreview()
+    /// Reads a GitHub site's code into flows in the background (Canvas prototype flows, Part 3).
+    let siteFlowMapper = SiteFlowMapper()
     /// One store for every Star. The canvas host is recreated with the view, so the store lives here.
     let checkpoints = CheckpointStore()
     let checkpointing: CheckpointCoordinator
@@ -184,6 +186,46 @@ final class FrameModel {
             """,
             arguments: ["roomId": roomID, "taskId": taskID]
         )
+    }
+
+    /// Asks the page to plan a flow. The doc is sent apart from the request so the plan
+    /// can read up to 12,000 characters of it.
+    func startWalyDesignFlow(roomID: String, instruction: String, docTitle: String?, docText: String?) async -> WalyDesignFlowStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesignFlow(
+            """
+            return await window.__orionStream?.designFlow?.({
+              roomId, instruction, docTitle: docTitle ?? undefined, docText: docText ?? undefined
+            });
+            """,
+            arguments: ["roomId": roomID, "instruction": instruction,
+                        "docTitle": docTitle ?? NSNull(), "docText": docText ?? NSNull()]
+        )
+    }
+
+    func walyDesignFlowStatus(roomID: String, flowID: String) async -> WalyDesignFlowStatus {
+        guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
+        return await commander.callWalyDesignFlow(
+            """
+            return (await window.__orionStream?.designFlowStatus?.({roomId, flowId})) ?? { status: "planning" };
+            """,
+            arguments: ["roomId": roomID, "flowId": flowID]
+        )
+    }
+
+    /// Saves the site map a Build read for one Star. True only when the page says it saved.
+    func saveSiteFlows(roomID: String, starID: String, flowsJSON: String) async -> Bool {
+        guard visibleStream?.roomID == roomID, let commander else { return false }
+        let status = await commander.callString(
+            """
+            const stream = window.__orionStream;
+            if (!stream?.saveSiteFlows) return null;
+            const result = await stream.saveSiteFlows({ roomId, starId, flows: JSON.parse(flowsJSON) });
+            return result?.status ?? null;
+            """,
+            arguments: ["roomId": roomID, "starId": starID, "flowsJSON": flowsJSON]
+        )
+        return status == "saved"
     }
 
     func openBuildInBrowser(_ starID: String) async {

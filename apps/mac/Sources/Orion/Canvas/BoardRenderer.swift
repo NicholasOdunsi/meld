@@ -12,6 +12,8 @@ struct BoardRenderer {
     let textColor: Color
     let gridColor: Color
     let selectionColor: Color
+    /// The board screen id a folded flow card shows, or nil. The canvas view supplies it.
+    var flowScreen: (BoardElement) -> String? = { _ in nil }
 
     func draw(_ elements: [BoardElement], selection: Set<String>, marquee: CGRect?, editingTextID: String?,
               in context: inout GraphicsContext, size: CGSize) {
@@ -71,7 +73,10 @@ struct BoardRenderer {
         case .image:
             drawImage(element.customData?["orionLibraryItemId"]?.stringValue.flatMap(libraryImage), in: box, context: context)
         case .embeddable:
-            let screen = BoardFactory.screenID(fromLink: element.link).map { screenPicture($0, box.size) }
+            // An open flow card's map is drawn by FlowCardLayer.
+            if FlowCardState(element: element)?.expanded == true { break }
+            let id = BoardFactory.screenID(fromLink: element.link) ?? flowScreen(element)
+            let screen = id.map { screenPicture($0, box.size) }
             drawSleepingScreen(screen ?? .unavailable, in: box, context: context)
         case .frame:
             drawFrame(element, box: box, in: context)

@@ -15,11 +15,22 @@ struct CanvasLivePreview: NSViewRepresentable {
         var active: Bool
     }
 
+    /// Ask the page to go to `path`. A new request (new `id`) moves it even to the same path again.
+    struct PathRequest: Equatable {
+        let path: String
+        let id = UUID()
+    }
+
     let url: URL
     let editing: Bool
     let textEditable: Bool
     let resizable: Bool
     var circle: CircleAnchor? = nil
+    /// Where the page opens, relative to `url` (flow cards open a page's sample path).
+    var initialPath: String? = nil
+    var pathRequest: PathRequest? = nil
+    /// The page's path after every navigation, client-side ones included.
+    var onPath: (@MainActor (String) -> Void)? = nil
     let onMessage: @MainActor (PreviewMessage) -> Void
 
     func makeCoordinator() -> Navigation {
@@ -49,7 +60,16 @@ struct CanvasLivePreview: NSViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = coordinator
         coordinator.webView = view
-        view.load(URLRequest(url: url))
+        coordinator.onPath = onPath
+        coordinator.lastPathRequestID = pathRequest?.id
+        coordinator.pathObservation = view.observe(\.url, options: [.new]) { [weak coordinator] view, _ in
+            MainActor.assumeIsolated {
+                guard let path = view.url?.path(percentEncoded: false), !path.isEmpty else { return }
+                coordinator?.onPath?(path)
+            }
+        }
+        let start = initialPath.flatMap { PageRoute.url(base: url, route: $0) } ?? url
+        view.load(URLRequest(url: start))
         return view
     }
 
@@ -57,6 +77,11 @@ struct CanvasLivePreview: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.webView = view
         coordinator.onMessage = onMessage
+        coordinator.onPath = onPath
+        if let pathRequest, pathRequest.id != coordinator.lastPathRequestID {
+            coordinator.lastPathRequestID = pathRequest.id
+            coordinator.open(route: pathRequest.path, values: [:])
+        }
         let changed = coordinator.editing != editing || coordinator.textEditable != textEditable || coordinator.resizable != resizable
         coordinator.editing = editing
         coordinator.textEditable = textEditable
@@ -69,6 +94,8 @@ struct CanvasLivePreview: NSViewRepresentable {
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "orionPreview")
+        coordinator.pathObservation?.invalidate()
+        coordinator.pathObservation = nil
         coordinator.detach()
     }
 
@@ -81,6 +108,9 @@ struct CanvasLivePreview: NSViewRepresentable {
         var resizable: Bool
         var circle: CircleAnchor?
         var onMessage: @MainActor (PreviewMessage) -> Void
+        var onPath: (@MainActor (String) -> Void)?
+        var lastPathRequestID: UUID?
+        var pathObservation: NSKeyValueObservation?
         weak var webView: WKWebView?
 
         init(origin: URL, editing: Bool, textEditable: Bool, resizable: Bool, circle: CircleAnchor?,

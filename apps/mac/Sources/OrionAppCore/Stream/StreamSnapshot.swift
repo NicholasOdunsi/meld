@@ -120,6 +120,8 @@ public struct StreamSnapshot: Equatable, Sendable {
     public let screens: [StreamScreen]
     public let activity: [StreamActivity]
     public let constellations: [String]
+    /// Stored flows (Part 2 design flows, Part 3 site flows). Empty when the web sends none.
+    public let flows: [StreamFlow]
 
     public static func decode(_ fields: [String: Any]) -> Self? {
         guard let roomID = fields["roomId"] as? String, !roomID.isEmpty,
@@ -184,7 +186,9 @@ public struct StreamSnapshot: Equatable, Sendable {
             return StreamScreen(id: id, name: name, state: state, versionID: row["versionId"] as? String,
                                 formFactor: row["formFactor"] as? String ?? "mobile", createdAt: date,
                                 updating: row["updating"] as? Bool ?? false,
-                                starID: (row["starId"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                                starID: (row["starId"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                screenKey: StreamScreenLink.decodeKey(row["screenKey"]),
+                                links: StreamScreenLink.decodeList(row["links"]))
         }.sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt }
         let activity = (fields["activity"] as? [[String: Any]] ?? []).compactMap { row -> StreamActivity? in
             guard let taskID = row["taskId"] as? String, !taskID.isEmpty,
@@ -193,6 +197,7 @@ public struct StreamSnapshot: Equatable, Sendable {
                                   screenName: row["screenName"] as? String,
                                   retryable: row["retryable"] as? Bool ?? false)
         }
+        let flows = (fields["flows"] as? [[String: Any]] ?? []).compactMap(StreamFlow.decode)
         return Self(roomID: roomID, projectID: projectID, currentUserName: currentUserName,
                     orionBusy: fields["orionBusy"] as? Bool ?? false,
                     canSend: send["canSend"] as? Bool ?? false, blockedReason: send["reason"] as? String,
@@ -200,7 +205,8 @@ public struct StreamSnapshot: Equatable, Sendable {
                     choices: choices, messages: Array(messages.suffix(1_000)), stars: stars,
                     buildCodeName: fields["buildCodeName"] as? String, artifacts: artifacts,
                     screens: screens, activity: activity,
-                    constellations: fields["constellations"] as? [String] ?? [])
+                    constellations: fields["constellations"] as? [String] ?? [],
+                    flows: flows)
     }
 
     /// Three or more screens made close together read as one group.

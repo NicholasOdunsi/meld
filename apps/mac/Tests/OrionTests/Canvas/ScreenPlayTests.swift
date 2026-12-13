@@ -149,6 +149,128 @@ struct ScreenPlayTests {
         #expect(retry.usingIt)
     }
 
+    // MARK: Following buttons
+
+    private let flowScreens = [
+        StreamScreen(id: "1", name: "Welcome", state: .built, versionID: "v1", formFactor: "mobile",
+                     createdAt: .distantPast, updating: false, screenKey: "welcome"),
+        StreamScreen(id: "2", name: "Sign up", state: .built, versionID: "v2", formFactor: "mobile",
+                     createdAt: .distantPast, updating: false, screenKey: "signup"),
+        StreamScreen(id: "3", name: "Dashboard", state: .built, versionID: "v3", formFactor: "desktop",
+                     createdAt: .distantPast, updating: false, screenKey: "dashboard"),
+    ]
+
+    private func playing(_ f: Fixture) async throws -> LiveScreenSession {
+        let screens = flowScreens
+        f.host.screens = { screens }
+        f.host.togglePlay(f.frameID)
+        return try #require(await awake(f.host))
+    }
+
+    @Test func aButtonOpensItsScreenInTheSameFrame() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("signup"))
+        let second = try #require(await awake(f.host))
+        #expect(second !== first)
+        #expect(second.elementID == f.frameID)
+        #expect(second.boardScreenID == "ds-2")
+        #expect(second.usingIt)
+        #expect(f.engine.openedScreens == ["ds-1", "ds-2"])
+        #expect(f.host.canGoBack(f.frameID))
+        #expect(f.host.canGoBack(f.otherID) == false)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        #expect(f.store.selection == [f.frameID])
+    }
+
+    @Test func backReturnsToTheScreenBefore() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("signup"))
+        _ = try #require(await awake(f.host))
+        f.host.back(f.frameID)
+        let third = try #require(await awake(f.host))
+        #expect(third.boardScreenID == "ds-1")
+        #expect(third.usingIt)
+        #expect(f.host.canGoBack(f.frameID) == false)
+    }
+
+    @Test func aButtonWithNoScreenSaysSo() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("pricing"))
+        #expect(f.host.session === first)
+        #expect(f.store.notice == "That button doesn't lead anywhere yet")
+        #expect(f.host.canGoBack(f.frameID) == false)
+    }
+
+    @Test func gotoIsIgnoredWhileTweaking() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = flowScreens
+        f.host.screens = { screens }
+        f.host.open(f.frameID)
+        let session = try #require(await awake(f.host))
+        session.receive(.goto("signup"))
+        #expect(f.host.session === session)
+        #expect(f.engine.openedScreens == ["ds-1"])
+    }
+
+    @Test func stopReturnsToTheFramesOwnScreenInTweakMode() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("signup"))
+        _ = try #require(await awake(f.host))
+        f.host.togglePlay(f.frameID)
+        let home = try #require(await awake(f.host))
+        #expect(home.boardScreenID == "ds-1")
+        #expect(home.usingIt == false)
+        #expect(f.host.route == nil)
+        #expect(f.host.playState(of: f.frameID) == .play)
+    }
+
+    @Test func aScreenOfAnotherShapeLetterboxes() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        #expect(f.host.pageSize == nil)
+        first.receive(.goto("dashboard"))
+        _ = try #require(await awake(f.host))
+        #expect(f.host.pageSize == BoardScreenFrames.size(for: "desktop"))
+        f.host.back(f.frameID)
+        _ = try #require(await awake(f.host))
+        #expect(f.host.pageSize == nil)
+    }
+
+    @Test func playFromStartReopensTheOwnScreenInUseItMode() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("signup"))
+        _ = try #require(await awake(f.host))
+        f.host.playFromStart(f.frameID)
+        let again = try #require(await awake(f.host))
+        #expect(again.boardScreenID == "ds-1")
+        #expect(again.usingIt)
+        #expect(f.host.route == nil)
+    }
+
+    @Test func theBackButtonSitsLeftOfPlayAndTheNameMakesRoom() throws {
+        let box = CGRect(x: 100, y: 200, width: 390, height: 844)
+        let play = try #require(ScreenPlayPlacement.frame(forScreen: box, in: CGSize(width: 2000, height: 2000)))
+        let back = ScreenPlayPlacement.backFrame(besidePlay: play)
+        #expect(back.maxX < play.minX)
+        #expect(back.midY == play.midY)
+        #expect(back.size == play.size)
+        let name = try #require(ScreenPlayPlacement.nameFrame(forScreen: box, buttons: 2))
+        #expect(name.maxX < back.minX)
+        #expect(ScreenPlayPlacement.nameFrame(forScreen: box) == ScreenPlayPlacement.nameFrame(forScreen: box, buttons: 1))
+    }
+
     // MARK: Placement
 
     private let view = CGSize(width: 1000, height: 700)

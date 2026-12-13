@@ -139,6 +139,9 @@ struct WorkspaceScreen: View {
                 await WalyDevelopment.open(frame: frame, model: frame.workspace(for: project.id), waly: controller,
                                            session: session, purpose: .canvas, startPreview: frame.buildPreview.start)
             }
+            frame.siteFlowMapper.onFailure = { [weak controller] in
+                controller?.say(.init(text: "I couldn't map this site's pages", style: .bubble))
+            }
             controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller, let project = frame.currentProject else { return }
                 let session = controller.session

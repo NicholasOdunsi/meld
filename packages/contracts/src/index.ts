@@ -13,6 +13,7 @@ export * from "./design-profile";
 export * from "./design-events";
 export * from "./design-references";
 export * from "./design-handoff";
+export * from "./design-flow";
 export * from "./inspiration";
 export * from "./inspiration-labels";
 export * from "./taste";

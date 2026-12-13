@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ createClient: vi.fn(), readiness: vi.fn(), loadTasteBoard: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
+vi.mock("@/features/ai/agent-readiness", () => ({ resolveAgentReadiness: mocks.readiness }));
+vi.mock("@/features/inspiration/picking/load-taste-board", () => ({ loadTasteBoard: mocks.loadTasteBoard }));
+
+import { generateDesignFlow, getDesignFlowStatus } from "./design-flow-generation";
+
+const roomId = "40000000-0000-4000-8000-000000000001";
+const flowId = "50000000-0000-4000-8000-000000000001";
+const taskId = "60000000-0000-4000-8000-000000000001";
+const buildId = "60000000-0000-4000-8000-000000000002";
+const sideId = "60000000-0000-4000-8000-000000000003";
+const id = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
+
+let rpcResults: Record<string, unknown>;
+let tables: Record<string, unknown[]>;
+const rpc = vi.fn(async (name: string, _args?: Record<string, unknown>) => ({ data: rpcResults[name] ?? null, error: null }));
+function table(rows: unknown[]) {
+  const builder: Record<string, unknown> = {};
+  for (const method of ["select", "eq", "neq", "is", "not", "order", "limit"]) builder[method] = () => builder;
+  builder.then = (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null });
+  return builder;
+}
+const from = vi.fn((name: string) => table(tables[name] ?? []));
+const calls = (name: string) => rpc.mock.calls.filter(([called]) => called === name).map(([, args]) => args ?? {});
+
+beforeEach(() => {
+  rpc.mockClear();
+  from.mockClear();
+  rpcResults = {};
+  tables = {};
+  mocks.createClient.mockResolvedValue({ rpc, from });
+  mocks.readiness.mockResolvedValue({
+    ready: true, defaultProvider: "codex", defaultDeviceId: "mac", providers: [{ provider: "codex", deviceId: "mac" }],
+  });
+  mocks.loadTasteBoard.mockResolvedValue(null);
+});
+
+const brief = JSON.stringify({
+  request: "Design onboarding from my doc",
+  doc: { title: "Plan", text: "1. Welcome 2. Verify" },
+  existingScreens: [],
+  existingFlows: [],
+});
+
+const planResult = {
+  flowName: "Onboarding",
+  screens: [
+    { key: "welcome", name: "Welcome", role: "main", from: null, purpose: "Say hello." },
+    { key: "verify", name: "Verify Phone", role: "main", from: null, purpose: "Enter the code." },
+    { key: "forgot", name: "Forgot Password", role: "side", from: "welcome", purpose: "" },
+  ],
+  links: [
+    { from: "welcome", to: "verify", label: "Get started" },
+    { from: "welcome", to: "forgot", label: "Forgot password" },
+  ],
+};
+
+const s = (key: string, role: "main" | "side" = "main", fromKey: string | null = null) =>
+  ({ key, name: key.toUpperCase(), role, from: fromKey, purpose: null, samplePath: null });
+const bigPlan = {
+  screens: [...["a", "b", "c", "d", "e", "f"].map((key) => s(key)), s("g", "side", "a"), s("h", "side", "b")],
+  links: [{ from: "a", to: "b", label: "Next" }],
+};
+const smallPlan = { screens: [s("a"), s("b"), s("c")], links: [] };
+
+function state(overrides: Record<string, unknown> = {}, flow: Record<string, unknown> = {}) {
+  return {
+    flow: {
+      id: flowId, roomId, name: "New flow", status: "planning", plan: { screens: [], links: [] },
+      buildTaskId: null, sideBuildTaskId: null, ...flow,
+    },
+    planTask: null, mainBuild: null, sideBuild: null,
+    builtScreens: [], takenKeys: [], existingScreens: [], existingLayouts: [],
+    ...overrides,
+  };
+}
+
+describe("generateDesignFlow", () => {
+  it("queues a plan with the doc and what the room already has", async () => {
+    tables.design_screens = [{ screen_key: "home", name: "Home" }];
+    tables.design_flows = [{ name: "Checkout" }];
+    rpcResults.create_design_flow_plan = { flowId, taskId };
+    const result = await generateDesignFlow({
+      roomId, instruction: "Design onboarding from my doc", docTitle: "Plan", docText: "1. Verify phone",
+    });
+    expect(result).toEqual({ status: "queued", flowId, taskId });
+    const [args] = calls("create_design_flow_plan");
+    expect(args).toMatchObject({ target_room_id: roomId, target_device_id: "mac", target_provider: "codex" });
+    expect(JSON.parse(String(args?.target_instruction))).toEqual({
+      request: "Design onboarding from my doc",
+      doc: { title: "Plan", text: "1. Verify phone" },
+      existingScreens: [{ key: "home", name: "Home" }],
+      existingFlows: ["Checkout"],
+    });
+  });
+
+  it("asks for an agent when none is ready", async () => {
+    mocks.readiness.mockResolvedValue({ ready: false, reason: "offline" });
+    expect(await generateDesignFlow({ roomId, instruction: "Design onboarding" }))
+      .toEqual({ status: "error", message: "Connect an agent on your Mac to have Waly design." });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects bad input without calling the database", async () => {
+    expect((await generateDesignFlow({ roomId, instruction: " " })).status).toBe("error");
+    expect((await generateDesignFlow({ roomId, instruction: "x", docText: "y".repeat(12_001) })).status).toBe("error");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("getDesignFlowStatus", () => {
+  it("waits while the plan is being written", async () => {
+    rpcResults.read_design_flow_state = state({ planTask: { state: "pending", result: null, instruction: brief } });
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({ status: "planning" });
+    expect(rpc).toHaveBeenCalledWith("read_design_flow_state", { target_flow_id: flowId });
+    expect(calls("start_design_flow_build")).toEqual([]);
+  });
+
+  it("claims the build once the plan is in, renaming a key the room already uses", async () => {
+    rpcResults.read_design_flow_state = state({
+      planTask: { state: "completed", result: planResult, instruction: brief },
+      takenKeys: ["welcome"],
+      existingLayouts: [{ key: "app", name: "App shell" }],
+    });
+    rpcResults.start_design_flow_build = { taskId: buildId, claimed: true };
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "building", name: "Onboarding", ready: 0, total: 3 });
+    const [claim] = calls("start_design_flow_build");
+    expect(claim).toMatchObject({ target_flow_id: flowId, target_batch: "main", target_name: "Onboarding", target_screen_name: "Welcome" });
+    const plan = claim?.target_plan as typeof bigPlan;
+    expect(plan.screens.map((item) => item.key)).toEqual(["welcome-2", "verify", "forgot"]);
+    expect(plan.screens[2]?.from).toBe("welcome-2");
+    expect(plan.links[0]?.from).toBe("welcome-2");
+    const instruction = String(claim?.target_instruction);
+    expect(instruction.startsWith("Design onboarding from my doc")).toBe(true);
+    expect(instruction).toContain("FLOW PLAN");
+    expect(instruction).toContain('- on welcome-2: "Get started" -> verify');
+    expect(instruction.length).toBeLessThanOrEqual(4_000);
+  });
+
+  it.each([
+    ["a plan that breaks the rules", { state: "completed", result: { ...planResult, screens: [planResult.screens[0], { ...planResult.screens[2], from: "nowhere" }] }, instruction: brief }],
+    ["a plan task that failed", { state: "failed", result: null, instruction: brief }],
+  ])("marks the flow failed for %s", async (_name, planTask) => {
+    rpcResults.read_design_flow_state = state({ planTask });
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "error", message: "I couldn't plan that flow. Try again." });
+    expect(calls("finish_design_flow")).toEqual([{ target_flow_id: flowId, target_status: "failed" }]);
+    expect(calls("start_design_flow_build")).toEqual([]);
+  });
+
+  it("builds the side screens of a big flow after the main path", async () => {
+    rpcResults.read_design_flow_state = state({
+      planTask: { state: "completed", result: null, instruction: brief },
+      mainBuild: "completed",
+      builtScreens: ["a", "b", "c", "d", "e", "f"].map((key, index) => ({ id: id(index + 1), key })),
+    }, { status: "building", name: "Onboarding", plan: bigPlan, buildTaskId: buildId });
+    rpcResults.start_design_flow_build = { taskId: sideId, claimed: true };
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "building", name: "Onboarding", ready: 6, total: 8 });
+    const [claim] = calls("start_design_flow_build");
+    expect(claim).toMatchObject({ target_batch: "side", target_screen_name: "G" });
+    expect(String(claim?.target_instruction)).toContain('- g "G" (side screen under a)');
+    expect(String(claim?.target_instruction)).toContain("Other screens in this flow");
+  });
+
+  it("finishes when every batch is done, listing screens in plan order", async () => {
+    rpcResults.read_design_flow_state = state({
+      mainBuild: "completed", sideBuild: "completed",
+      builtScreens: ["h", "g", "f", "e", "d", "c", "b", "a"].map((key, index) => ({ id: id(index + 1), key })),
+    }, { status: "building", name: "Onboarding", plan: bigPlan, buildTaskId: buildId, sideBuildTaskId: sideId });
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({
+      status: "ready", flowId, name: "Onboarding", total: 8,
+      screenIds: [id(8), id(7), id(6), id(5), id(4), id(3), id(2), id(1)],
+    });
+    expect(calls("finish_design_flow")).toEqual([{ target_flow_id: flowId, target_status: "ready" }]);
+  });
+
+  it("stores a flow with a missing screen as failed so the card shows it as Not built", async () => {
+    rpcResults.read_design_flow_state = state({
+      mainBuild: "completed",
+      builtScreens: [{ id: id(1), key: "a" }, { id: id(2), key: "b" }],
+    }, { status: "building", name: "Steps", plan: smallPlan, buildTaskId: buildId });
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "ready", flowId, name: "Steps", total: 3, screenIds: [id(1), id(2)] });
+    expect(calls("finish_design_flow")).toEqual([{ target_flow_id: flowId, target_status: "failed" }]);
+  });
+
+  it("keeps what was built when a batch fails, and says so when nothing was", async () => {
+    rpcResults.read_design_flow_state = state({
+      mainBuild: "failed", builtScreens: [{ id: id(2), key: "b" }, { id: id(1), key: "a" }],
+    }, { status: "building", name: "Onboarding", plan: bigPlan, buildTaskId: buildId });
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "ready", flowId, name: "Onboarding", total: 8, screenIds: [id(1), id(2)] });
+    expect(calls("finish_design_flow")).toEqual([{ target_flow_id: flowId, target_status: "failed" }]);
+
+    rpc.mockClear();
+    rpcResults.read_design_flow_state = state({ mainBuild: "failed" },
+      { status: "building", name: "Onboarding", plan: bigPlan, buildTaskId: buildId });
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({
+      status: "error", message: "The flow’s screens couldn’t be built. Check your connected agent and try again.",
+    });
+  });
+
+  it("won't answer for a flow in another room", async () => {
+    rpcResults.read_design_flow_state = state({}, { roomId: "40000000-0000-4000-8000-000000000002" });
+    expect((await getDesignFlowStatus({ roomId, flowId })).status).toBe("error");
+    expect(calls("start_design_flow_build")).toEqual([]);
+  });
+});

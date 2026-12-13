@@ -22,11 +22,18 @@ enum ScreenPlayPlacement {
     }
 
     /// The screen's name, on the play button's row: from the frame's left edge to just short of
-    /// the button. In view points; nil when the frame is too small on screen for a readable name.
-    static func nameFrame(forScreen box: CGRect) -> CGRect? {
-        let width = box.width - side - gap
+    /// the buttons (play, and ‹ while there's a screen to go back to). In view points; nil when the
+    /// frame is too small on screen for a readable name.
+    static func nameFrame(forScreen box: CGRect, buttons: Int = 1) -> CGRect? {
+        let count = CGFloat(max(1, buttons))
+        let width = box.width - count * side - gap - (count - 1) * OrionSpacing.xxs
         guard box.width.isFinite, width >= minimumFrameWidth else { return nil }
         return CGRect(x: box.minX, y: box.minY - gap - side, width: width, height: side)
+    }
+
+    /// The ‹ button, just left of the play button on the same row.
+    static func backFrame(besidePlay play: CGRect) -> CGRect {
+        play.offsetBy(dx: -(side + OrionSpacing.xxs), dy: 0)
     }
 
     /// A design screen's name from the project's screens ("ds-<id>" on the board).
@@ -67,7 +74,9 @@ struct ScreenPlayLayer: View {
             ForEach(screenElements, id: \.id) { element in
                 let box = store.camera.toView(BoardGeometry.box(of: element))
                 if let rect = ScreenPlayPlacement.frame(forScreen: box, in: store.viewSize) {
-                    if let name = name(of: element), let label = ScreenPlayPlacement.nameFrame(forScreen: box) {
+                    let canGoBack = live.canGoBack(element.id)
+                    if let name = name(of: element),
+                       let label = ScreenPlayPlacement.nameFrame(forScreen: box, buttons: canGoBack ? 2 : 1) {
                         Text(name)
                             .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
                             .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
@@ -76,6 +85,11 @@ struct ScreenPlayLayer: View {
                             .frame(width: label.width, height: label.height, alignment: .leading)
                             .position(x: label.midX, y: label.midY)
                             .allowsHitTesting(false)
+                    }
+                    if canGoBack {
+                        let back = ScreenPlayPlacement.backFrame(besidePlay: rect)
+                        ScreenBackButton { live.back(element.id) }
+                            .position(x: back.midX, y: back.midY)
                     }
                     ScreenPlayButton(state: live.playState(of: element.id)) { live.togglePlay(element.id) }
                         .position(x: rect.midX, y: rect.midY)
@@ -113,5 +127,28 @@ struct ScreenPlayButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// ‹ on a playing screen's header row: back to the screen before.
+struct ScreenBackButton: View {
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            OrionIconView(.caretLeft, weight: .bold)
+                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme).opacity(hovering ? 1 : 0.7))
+                .frame(width: ScreenPlayPlacement.side, height: ScreenPlayPlacement.side)
+                .background(
+                    OrionColorRole.surfaceStrong.resolve(in: scheme).opacity(hovering ? 1 : 0),
+                    in: .rect(cornerRadius: OrionRadius.small))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Back")
+        .accessibilityLabel("Back")
     }
 }
