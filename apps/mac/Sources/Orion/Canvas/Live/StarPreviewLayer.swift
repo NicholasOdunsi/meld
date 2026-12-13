@@ -150,6 +150,7 @@ private struct PlacedStarPreview: View {
         let interactive = store.tool == .select && showsPage
         StarAreaPreview(
             title: page.title,
+            mapStatus: SiteFlowMapper.statusText(frame.siteFlowMapper.phase(for: page.taskID)),
             page: page.rect,
             editing: editing,
             editEnabled: editing || lock == nil,
@@ -229,6 +230,8 @@ private struct PlacedStarPreview: View {
 
 struct StarAreaPreview<Page: View>: View {
     let title: String
+    /// "Reading your code…" while the site's pages are being mapped into flows.
+    var mapStatus: String? = nil
     let page: CGRect
     let editing: Bool
     let editEnabled: Bool
@@ -256,6 +259,12 @@ struct StarAreaPreview<Page: View>: View {
                 Text(title)
                     .lineLimit(1)
                     .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+            }
+            if let mapStatus {
+                Text(mapStatus)
+                    .font(OrionFont.ui(size: 12))
+                    .lineLimit(1)
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
             }
             Spacer(minLength: OrionSpacing.xs)
             SizesToggleButton(on: sizesOn, enabled: sizesEnabled, action: onSizes)

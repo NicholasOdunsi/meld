@@ -45,6 +45,7 @@ struct NativeCanvasHost: View {
             .id(roomID)
             .onChange(of: focusKey(for: store), initial: true) { focus(store) }
             .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }
+            .onChange(of: siteFlowKey(for: store), initial: true) { placeSiteFlows(in: store) }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,6 +76,37 @@ struct NativeCanvasHost: View {
         store.edit { $0.append(contentsOf: added) }
     }
 
+    /// Changes when a Star's site flows arrive, or a Star area's site starts running.
+    private func siteFlowKey(for store: BoardStore) -> String {
+        let flows = frame.visibleStream?.flows
+            .filter { $0.kind == .site }
+            .map { "\($0.id):\($0.starID ?? "")" }
+            .joined(separator: ",") ?? ""
+        let running = frame.visibleStream?.stars
+            .filter { frame.buildPreview.runningURL(for: $0.id) != nil }
+            .map(\.id)
+            .joined(separator: ",") ?? ""
+        return "\(store.roomID)|\(store.load == .ready)|\(flows)|\(running)"
+    }
+
+    /// The first time a Star's site runs in its area, read its code into flows. Once a Star
+    /// has site flows, its area is replaced in place by one card per flow.
+    private func placeSiteFlows(in store: BoardStore) {
+        guard store.load == .ready, store.canEdit, let stream = frame.visibleStream else { return }
+        let sections = Set(store.elements.filter { $0.kind == .frame && !$0.isDeleted }.compactMap { starSectionTaskID($0.id) })
+        for star in stream.stars where sections.contains(star.id.lowercased()) && frame.buildPreview.runningURL(for: star.id) != nil {
+            frame.siteFlowMapper.startIfNeeded(starID: star.id, frame: frame)
+        }
+        let siteFlows = stream.flows.filter { $0.kind == .site }
+        let stars = Set(siteFlows.compactMap { $0.starID?.lowercased() })
+        for star in stars.sorted() {
+            let ids = siteFlows.filter { $0.starID?.lowercased() == star }.map(\.id)
+            guard let next = SiteFlowPlacement.place(starID: star, flowIDs: ids, elements: store.elements, ids: store.ids)
+            else { continue }
+            store.edit { $0 = next }
+        }
+    }
+
     /// Changes when a new focus is asked for, and when the board finishes loading and its first fit.
     private func focusKey(for store: BoardStore) -> String {
         let ready = store.load == .ready && !store.needsInitialFit
@@ -101,6 +133,13 @@ struct NativeCanvasHost: View {
     private func focusStar(_ starID: String, in store: BoardStore) {
         // The web only names areas after uuid Star ids (`starSectionId`).
         guard UUID(uuidString: starID) != nil else { return }
+        // A mapped site lives in its flow cards, not its old area: fit those and don't add an area back.
+        let star = starID.lowercased()
+        let flowIDs = frame.visibleStream?.flows.filter { $0.kind == .site && $0.starID?.lowercased() == star }.map(\.id) ?? []
+        if let cards = BoardGeometry.bounds(of: SiteFlowPlacement.cards(flowIDs: flowIDs, elements: store.elements)) {
+            store.camera = BoardCamera.fitting(cards, in: store.viewSize, maxZoom: 1)
+            return
+        }
         let sectionID = "star-section-" + starID.lowercased()
         let exists = store.elements.contains { $0.id == sectionID && $0.kind == .frame && !$0.isDeleted }
         if !exists, store.canEdit {
