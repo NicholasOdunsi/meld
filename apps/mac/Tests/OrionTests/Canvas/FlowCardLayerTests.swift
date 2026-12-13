@@ -49,9 +49,26 @@ struct FlowCardLayerTests {
         #expect(header.minX == box.minX)
         #expect(header.width == box.width)
         #expect(header.maxY < box.minY)
-        #expect(FlowCardPlacement.header(forCard: CGRect(x: 0, y: 100, width: 60, height: 120), in: CGSize(width: 2000, height: 2000)) == nil)
+        #expect(FlowCardPlacement.header(forCard: CGRect(x: 0, y: 100, width: 40, height: 120), in: CGSize(width: 2000, height: 2000)) == nil)
         #expect(FlowCardPlacement.header(forCard: CGRect(x: 3000, y: 100, width: 390, height: 844), in: CGSize(width: 2000, height: 2000)) == nil)
         #expect(FlowCardPlacement.countLabel(1) == "1 screen")
+    }
+
+    @Test func aPhoneCardKeepsItsHeaderAtAQuarterZoom() throws {
+        // 390 points wide at 25%: a single screen shows its ▶ here, so the flow card does too.
+        let box = CGRect(x: 100, y: 200, width: 97.5, height: 211)
+        #expect(FlowCardPlacement.header(forCard: box, in: CGSize(width: 2000, height: 2000)) != nil)
+    }
+
+    @Test func anOpenMapsHeaderStaysOnScreenAboveTheNames() throws {
+        let view = CGSize(width: 1200, height: 800)
+        let map = CGRect(x: 300, y: 200, width: 3000, height: 500)
+        let header = try #require(FlowCardPlacement.header(forCard: map, in: view, expanded: true))
+        #expect(header.minX == 300 && header.maxX == 1200 - FlowCardPlacement.edgeInset)
+        let folded = try #require(FlowCardPlacement.header(forCard: map, in: view))
+        #expect(header.minY == folded.minY - FlowCardPlacement.mapNameRow)
+        let leftOff = try #require(FlowCardPlacement.header(forCard: CGRect(x: -500, y: 200, width: 900, height: 500), in: view))
+        #expect(leftOff.minX == FlowCardPlacement.edgeInset && leftOff.maxX == 400)
         #expect(FlowCardPlacement.countLabel(7) == "7 screens")
     }
 

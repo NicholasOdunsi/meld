@@ -47,7 +47,8 @@ struct FlowMapLayoutTests {
         #expect(close(chip.rect.midX, 799.5))
         #expect(close(chip.rect.minY, 860))
         #expect(chip.rect.size == FlowMapLayout.chipSize)
-        #expect(close(map.size.width, 1599) && close(map.size.height, 892))
+        // The "Start over" arrow dips under the row; its label sits 0.15 of a screen below, and the map holds it.
+        #expect(close(map.size.width, 1599) && close(map.size.height, 844 + 126.6 + 16))
         #expect(map.edges.map(\.label) == ["Get started", "Continue", "Start over"])
     }
 
@@ -81,8 +82,17 @@ struct FlowMapLayoutTests {
         #expect(close(edge.start.x, 390) && close(edge.end.x, 604.5))
         #expect(close(edge.start.y, 523.28) && close(edge.end.y, 523.28))
         #expect(close(edge.labelPoint.x, 497.25) && close(edge.labelPoint.y, 509.28))
+    }
+
+    @Test func arrowsBackToAnEarlierScreenRunUnderTheRow() throws {
+        let map = FlowMapLayout.layout(flow: flow, openSides: [], frameSize: frame)
         let back = try #require(map.edges.first { $0.label == "Start over" })
-        #expect(close(back.start.x, 1209) && close(back.end.x, 390))
+        #expect(close(back.start.x, 1209 + 331.5) && close(back.start.y, 844))
+        #expect(close(back.end.x, 331.5) && close(back.end.y, 844))
+        #expect(back.control1.map { close($0.y, 844 + 168.8) } == true)
+        #expect(close(back.labelPoint.x, 936) && close(back.labelPoint.y, 844 + 126.6))
+        // Clear of the "+N more" chip in the middle of a screen's bottom.
+        #expect(back.end.x > 195 + FlowMapLayout.chipSize.width / 2)
     }
 
     @Test func sideEdgesCurveFromBottomToTop() throws {
@@ -93,9 +103,14 @@ struct FlowMapLayoutTests {
         #expect(close(edge.end.x, 760.5) && close(edge.end.y, 1055))
         #expect(edge.control1.map { close($0.x, 799.5) } == true)
         #expect(edge.control2.map { close($0.x, 760.5) } == true)
-        #expect(close(edge.labelPoint.x, 780) && close(edge.labelPoint.y, 949.5))
+        // A third of the way down, nearer the screen it leaves.
+        #expect(edge.labelPoint.y > 844 && edge.labelPoint.y < 949.5)
         let up = try #require(map.edges.first { $0.label == "Back to sign up" })
         #expect(close(up.start.y, 1055) && close(up.end.y, 844))
+        // The way back up runs right of the way down, and its label sits nearer the side screen.
+        #expect(close(up.start.x, 760.5 + 0.22 * 312) && close(up.end.x, 799.5 + 0.22 * 390))
+        #expect(up.labelPoint.y > 949.5)
+        #expect(up.labelPoint.y - edge.labelPoint.y > FlowMapLayout.chipSize.height)
     }
 
     @Test func labelsHideBelowFortyPercentZoom() {

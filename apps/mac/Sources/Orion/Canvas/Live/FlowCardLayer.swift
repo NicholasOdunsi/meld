@@ -32,14 +32,24 @@ enum FlowCards {
 enum FlowCardPlacement {
     static let height = OrionSpacing.lg
     static let gap = ScreenPlayPlacement.gap
-    /// A card narrower than this on screen has no room for its header, so it hides.
-    static let minimumCardWidth = OrionSpacing.xxl * 3
+    /// A card narrower than this on screen has no room for its header, so it hides. The same as a
+    /// screen frame's ▶, so a flow card can be played at every zoom a single screen can.
+    static let minimumCardWidth = ScreenPlayPlacement.minimumFrameWidth
+    /// An open map draws each screen's name just above it, so the header moves up one row more.
+    static let mapNameRow = OrionSpacing.lg
+    /// A header cut off by the board's edge stops this far inside it, clear of the board's border.
+    static let edgeInset = OrionSpacing.lg
 
-    /// The header row above the card, as wide as the card, or nil when it wouldn't fit or is off the board's view.
-    static func header(forCard box: CGRect, in viewSize: CGSize) -> CGRect? {
-        guard box.width.isFinite, box.height.isFinite, box.width >= minimumCardWidth else { return nil }
-        let rect = CGRect(x: box.minX, y: box.minY - gap - height, width: box.width, height: height)
-        guard rect.maxX > 0, rect.maxY > 0, rect.minX < viewSize.width, rect.minY < viewSize.height else { return nil }
+    /// The header row above the card, as wide as the part of the card that is on screen, or nil when
+    /// it wouldn't fit or is off the board's view. Keeping it on screen keeps Fold in reach on a wide map.
+    static func header(forCard box: CGRect, in viewSize: CGSize, expanded: Bool = false) -> CGRect? {
+        guard box.width.isFinite, box.height.isFinite else { return nil }
+        let minX = max(box.minX, edgeInset)
+        let maxX = min(box.maxX, viewSize.width - edgeInset)
+        guard maxX - minX >= minimumCardWidth else { return nil }
+        let lift = gap + height + (expanded ? mapNameRow : 0)
+        let rect = CGRect(x: minX, y: box.minY - lift, width: maxX - minX, height: height)
+        guard rect.maxY > 0, rect.minY < viewSize.height else { return nil }
         return rect
     }
 
@@ -84,7 +94,7 @@ struct FlowCardLayer: View {
                         .frame(width: box.width, height: box.height)
                         .position(x: box.midX, y: box.midY)
                 }
-                if let header = FlowCardPlacement.header(forCard: box, in: store.viewSize) {
+                if let header = FlowCardPlacement.header(forCard: box, in: store.viewSize, expanded: card.state.expanded) {
                     FlowCardHeader(
                         name: card.flow.name, count: card.flow.screenCount, expanded: card.state.expanded,
                         canPlay: card.flow.kind == .design || (card.flow.kind == .site && starID != nil),
@@ -153,6 +163,8 @@ struct FlowCardLayer: View {
 }
 
 /// A flow card's header row: name, screen count, ‹ and ▶/■ while folded, and See full flow / Fold.
+/// On a narrow card it drops the count, then turns See full flow / Fold into an icon, and finally
+/// shortens the name, so ▶ and the map stay in reach at every zoom.
 struct FlowCardHeader: View {
     let name: String
     let count: Int
@@ -166,23 +178,82 @@ struct FlowCardHeader: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(showsCount: true, iconToggle: false)
+            row(showsCount: false, iconToggle: false)
+            row(showsCount: false, iconToggle: true)
+            HStack(spacing: OrionSpacing.xs) {
+                title.truncationMode(.tail)
+                Spacer(minLength: 0)
+                buttons(iconToggle: true)
+            }
+        }
+    }
+
+    private func row(showsCount: Bool, iconToggle: Bool) -> some View {
         HStack(spacing: OrionSpacing.xs) {
-            Text(name)
-                .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
-                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Text(FlowCardPlacement.countLabel(count))
-                .font(OrionFont.ui(size: OrionTextStyle.caption.size))
-                .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                .lineLimit(1)
+            title.fixedSize()
+            if showsCount {
+                Text(FlowCardPlacement.countLabel(count))
+                    .font(OrionFont.ui(size: OrionTextStyle.caption.size))
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             Spacer(minLength: OrionSpacing.xs)
+            buttons(iconToggle: iconToggle)
+        }
+    }
+
+    private var title: some View {
+        Text(name)
+            .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+            .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func buttons(iconToggle: Bool) -> some View {
+        HStack(spacing: OrionSpacing.xxs) {
             if !expanded && canPlay && canGoBack { ScreenBackButton(action: onBack) }
             if !expanded && canPlay { ScreenPlayButton(state: playState, action: onPlay) }
-            Button(expanded ? "Fold" : "See full flow", action: onToggle)
-                .buttonStyle(.borderless)
-                .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
-                .lineLimit(1)
+            if iconToggle {
+                FlowMapToggleButton(expanded: expanded, action: onToggle)
+            } else {
+                Button(FlowCardHeader.toggleLabel(expanded: expanded), action: onToggle)
+                    .buttonStyle(.borderless)
+                    .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
+        .fixedSize()
+    }
+
+    static func toggleLabel(expanded: Bool) -> String { expanded ? "Fold" : "See full flow" }
+}
+
+/// See full flow / Fold as an icon, for a card too narrow for the words. Hovering shows the words.
+struct FlowMapToggleButton: View {
+    let expanded: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        let label = FlowCardHeader.toggleLabel(expanded: expanded)
+        Button(action: action) {
+            OrionIconView(expanded ? .arrowsInLineHorizontal : .arrowsOutLineHorizontal)
+                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme).opacity(hovering ? 1 : 0.7))
+                .frame(width: ScreenPlayPlacement.side, height: ScreenPlayPlacement.side)
+                .background(
+                    OrionColorRole.surfaceStrong.resolve(in: scheme).opacity(hovering ? 1 : 0),
+                    in: .rect(cornerRadius: OrionRadius.small))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

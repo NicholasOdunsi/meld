@@ -41,6 +41,15 @@ public struct FlowMapLayout: Equatable, Sendable {
     public static let sideGapRatio = 0.2
     public static let chipSize = CGSize(width: 112, height: 32)
     public static let chipGap = 16.0
+    /// A main arrow going back left leaves and enters this far across its screens' bottoms, clear of
+    /// the "+N more" chip in the middle, and dips below the row by `backDipRatio` of a screen's height.
+    public static let backInsetRatio = 0.85
+    public static let backDipRatio = 0.2
+    /// A side screen's arrow back up runs this far right of the arrow down, so the two don't overlap.
+    public static let upOffsetRatio = 0.22
+    /// Where along a side arrow its label sits: a third of the way from its start, so a pair of arrows
+    /// between the same two screens keep their labels apart.
+    public static let sideLabelT = 0.35
     /// Below this zoom only the arrows show.
     public static let labelMinZoom = 0.4
 
@@ -104,33 +113,55 @@ public struct FlowMapLayout: Equatable, Sendable {
         var paths: [EdgePath] = []
         for edge in flow.edges {
             guard let a = rects[edge.from], let b = rects[edge.to] else { continue }
-            if mainKeys.contains(edge.from) && mainKeys.contains(edge.to) {
+            if mainKeys.contains(edge.from) && mainKeys.contains(edge.to), b.minX >= a.maxX {
                 let y = Double(a.minY) + arrowHeightRatio * h
-                let forward = b.minX >= a.maxX
-                let start = CGPoint(x: forward ? a.maxX : a.minX, y: y)
-                let end = CGPoint(x: forward ? b.minX : b.maxX, y: y)
+                let start = CGPoint(x: a.maxX, y: y)
+                let end = CGPoint(x: b.minX, y: y)
                 let label = CGPoint(x: (start.x + end.x) / 2, y: y - labelLift)
                 paths.append(EdgePath(from: edge.from, to: edge.to, label: edge.label, isSide: edge.isSide,
                                       start: start, end: end, control1: nil, control2: nil, labelPoint: label))
+            } else if mainKeys.contains(edge.from) && mainKeys.contains(edge.to) {
+                // Back to an earlier main screen: under the row, so it never sits on the arrows going forward.
+                let start = CGPoint(x: Double(a.minX) + backInsetRatio * Double(a.width), y: Double(a.maxY))
+                let end = CGPoint(x: Double(b.minX) + backInsetRatio * Double(b.width), y: Double(b.maxY))
+                let dip = max(Double(a.maxY), Double(b.maxY)) + backDipRatio * h
+                let c1 = CGPoint(x: start.x, y: dip)
+                let c2 = CGPoint(x: end.x, y: dip)
+                paths.append(EdgePath(from: edge.from, to: edge.to, label: edge.label, isSide: edge.isSide,
+                                      start: start, end: end, control1: c1, control2: c2,
+                                      labelPoint: point(at: 0.5, start, c1, c2, end)))
             } else if edge.isSide {
                 paths.append(curve(edge, from: CGPoint(x: a.midX, y: a.maxY), to: CGPoint(x: b.midX, y: b.minY)))
             } else {
-                // A side screen leading back up: from its top to the target's bottom.
-                paths.append(curve(edge, from: CGPoint(x: a.midX, y: a.minY), to: CGPoint(x: b.midX, y: b.maxY)))
+                // A side screen leading back up: from its top to the target's bottom, right of the arrow down.
+                paths.append(curve(edge, from: CGPoint(x: Double(a.midX) + upOffsetRatio * Double(a.width), y: Double(a.minY)),
+                                   to: CGPoint(x: Double(b.midX) + upOffsetRatio * Double(b.width), y: Double(b.maxY))))
             }
         }
 
         let all = boxes.map(\.rect) + chips.map(\.rect)
         let width = all.map { Double($0.maxX) }.max() ?? w
-        let height = all.map { Double($0.maxY) }.max() ?? h
+        // An arrow back under the row reaches below the screens, and its label below that.
+        let backLabels = paths.filter { $0.control1 != nil && $0.start.y == $0.end.y }
+            .map { Double($0.labelPoint.y) + Double(chipSize.height) / 2 }
+        let height = (all.map { Double($0.maxY) } + backLabels).max() ?? h
         return FlowMapLayout(nodes: boxes, chips: chips, edges: paths, size: CGSize(width: width, height: height))
     }
 
-    /// A cubic that leaves and arrives vertically. Its midpoint, where the label sits, is halfway between the ends.
+    /// A cubic that leaves and arrives vertically. Its label sits `sideLabelT` of the way along.
     private static func curve(_ edge: PrototypeFlow.Edge, from start: CGPoint, to end: CGPoint) -> EdgePath {
         let midY = (start.y + end.y) / 2
+        let c1 = CGPoint(x: start.x, y: midY)
+        let c2 = CGPoint(x: end.x, y: midY)
         return EdgePath(from: edge.from, to: edge.to, label: edge.label, isSide: edge.isSide, start: start, end: end,
-                        control1: CGPoint(x: start.x, y: midY), control2: CGPoint(x: end.x, y: midY),
-                        labelPoint: CGPoint(x: (start.x + end.x) / 2, y: midY))
+                        control1: c1, control2: c2, labelPoint: point(at: sideLabelT, start, c1, c2, end))
+    }
+
+    /// The point `t` of the way along a cubic.
+    static func point(at t: Double, _ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint) -> CGPoint {
+        let u = 1 - t
+        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(x: a * Double(p0.x) + b * Double(p1.x) + c * Double(p2.x) + d * Double(p3.x),
+                       y: a * Double(p0.y) + b * Double(p1.y) + c * Double(p2.y) + d * Double(p3.y))
     }
 }
