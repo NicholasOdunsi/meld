@@ -24,7 +24,7 @@ describe("deriveActivity", () => {
   it("maps design tasks to designing with the building screen's name", () => {
     const building: StreamScreen = {
       id: "s1", name: "Balance", state: "building", versionId: null, formFactor: "mobile",
-      createdAt: "2026-11-15T10:00:00.000Z", updating: false,
+      createdAt: "2026-11-15T10:00:00.000Z", updating: false, screenKey: null, links: [],
     };
     const [activity] = deriveActivity([task({ kind: "design_screen_generate", status: "running" })], noStars, [building]);
     expect(activity).toMatchObject({ phase: "designing", screenName: "Balance" });

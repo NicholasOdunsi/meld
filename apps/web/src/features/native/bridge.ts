@@ -89,12 +89,19 @@ export type StreamArtifact = {
   createdAt: string | null;
 };
 
+/** One button on a screen that opens another screen, by that screen's key. */
+export type StreamScreenLink = { label: string; targetKey: string };
+
 export type StreamScreen = {
   id: string; name: string; state: "building" | "built" | "failed";
   versionId: string | null; formFactor: "mobile" | "tablet" | "desktop";
   createdAt: string; updating: boolean;
   /** The Star whose reply asked for this screen, when known. */
   starId?: string | null;
+  /** The key other screens' buttons use to open this one, when it has one. */
+  screenKey: string | null;
+  /** Where this screen's buttons lead (at most 40). */
+  links: StreamScreenLink[];
 };
 
 export type StreamActivityPhase =

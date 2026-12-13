@@ -279,4 +279,21 @@ describe("buildStreamSnapshot", () => {
       ["from-star", "t1"], ["from-followup", "t1"], ["no-source", null], ["unknown", null],
     ]);
   });
+
+  it("carries each screen's key and the links its buttons make", () => {
+    const snapshot = buildStreamSnapshot({
+      ...base,
+      screenRows: [
+        { id: "s1", name: "Welcome", state: "built", updating: false, currentVersionId: "v1", formFactor: "mobile",
+          createdAt: "2026-11-15T10:00:00.000Z", screenKey: "welcome",
+          links: [{ label: "Get started", targetKey: "signup" }] },
+        { id: "s2", name: "Old", state: "built", updating: false, currentVersionId: "v2", formFactor: "mobile",
+          createdAt: "2026-11-15T10:01:00.000Z" },
+      ],
+    });
+    expect(snapshot.screens.map((screen) => [screen.id, screen.screenKey, screen.links])).toEqual([
+      ["s1", "welcome", [{ label: "Get started", targetKey: "signup" }]],
+      ["s2", null, []],
+    ]);
+  });
 });

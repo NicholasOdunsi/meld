@@ -155,6 +155,8 @@ export function buildStreamSnapshot(input: StreamSnapshotInput): StreamSnapshot 
     createdAt: row.createdAt,
     updating: row.updating,
     starId: starForMessage(row.sourceMessageId),
+    screenKey: row.screenKey ?? null,
+    links: row.links ?? [],
     }];
   });
   const activity = deriveActivity(input.taskStatuses, stars, screens);
