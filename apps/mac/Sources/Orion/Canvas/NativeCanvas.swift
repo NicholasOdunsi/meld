@@ -58,7 +58,10 @@ struct NativeCanvasHost: View {
         let screens = frame.visibleStream?.screens
             .map { "\($0.id):\($0.state.rawValue):\($0.formFactor)" }
             .joined(separator: ",") ?? ""
-        return "\(store.roomID)|\(ready)|\(screens)"
+        let flows = frame.visibleStream?.flows
+            .map { "\($0.id):\($0.status.rawValue)" }
+            .joined(separator: ",") ?? ""
+        return "\(store.roomID)|\(ready)|\(screens)|\(flows)"
     }
 
     /// The website places every built design that isn't on the board yet. With the
@@ -66,7 +69,8 @@ struct NativeCanvasHost: View {
     private func placeMissingDesigns(in store: BoardStore) {
         guard store.load == .ready, store.canEdit else { return }
         let added = BoardScreenFrames.missing(
-            screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids)
+            screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids,
+            flows: frame.visibleStream?.flows ?? [])
         guard !added.isEmpty else { return }
         store.edit { $0.append(contentsOf: added) }
     }
@@ -115,9 +119,12 @@ struct NativeCanvasHost: View {
         fit(store) { $0.id == sectionID }
     }
 
+    /// Fits the screen's own frame, or the card of the flow it belongs to.
     private func focusScreen(_ screenID: String, in store: BoardStore) {
-        let link = BoardFactory.screenLinkPrefix + "ds-" + screenID.lowercased()
-        fit(store) { $0.kind == .embeddable && $0.link == link }
+        guard let element = BoardScreenFrames.element(
+            showing: screenID, elements: store.elements, screens: frame.visibleStream?.screens ?? [],
+            flows: frame.visibleStream?.flows ?? []) else { return }
+        fit(store) { $0.id == element.id }
     }
 
     private func fit(_ store: BoardStore, to matches: (BoardElement) -> Bool) {
@@ -214,12 +221,21 @@ enum BoardScreenFrames {
         }
     }
 
-    static func missing(screens: [StreamScreen], elements: [BoardElement], ids: BoardIDs) -> [BoardElement] {
-        let present = Set(elements.filter { !$0.isDeleted && $0.kind == .embeddable }
-            .compactMap { BoardFactory.screenID(fromLink: $0.link) })
-        var right = BoardGeometry.bounds(of: elements.filter { !$0.isDeleted })?.maxX
+    /// New frames for built screens, and one folded card per stored design flow. A screen that belongs to
+    /// a flow gets no frame of its own. A card waits until its flow's start screen is built, so it can
+    /// take that screen's size. A flow stored as `failed` still gets its card once that start screen exists.
+    static func missing(screens: [StreamScreen], elements: [BoardElement], ids: BoardIDs,
+                        flows: [StreamFlow] = []) -> [BoardElement] {
+        let live = elements.filter { !$0.isDeleted }
+        let embeds = live.filter { $0.kind == .embeddable }
+        let present = Set(embeds.compactMap { BoardFactory.screenID(fromLink: $0.link) })
+        let cards = Set(embeds.compactMap { BoardFactory.flowID(fromLink: $0.link) })
+        let designFlows = flows.filter { $0.kind == .design }
+        let inFlows = Set(designFlows.flatMap { $0.plan.screens.map(\.key) })
+        var right = BoardGeometry.bounds(of: live)?.maxX
         var added: [BoardElement] = []
         for screen in screens where screen.state == .built {
+            if let key = screen.screenKey, inFlows.contains(key) { continue }
             let boardID = "ds-" + screen.id.lowercased()
             guard BoardFactory.screenID(fromLink: BoardFactory.screenLinkPrefix + boardID) == boardID,
                   !present.contains(boardID) else { continue }
@@ -228,6 +244,27 @@ enum BoardScreenFrames {
             added.append(BoardFactory.screenFrame(screenID: boardID, rect: CGRect(origin: origin, size: size), ids: ids))
             right = origin.x + size.width
         }
+        for flow in designFlows where !cards.contains(flow.id) {
+            guard let startKey = flow.plan.screens.first(where: { $0.role == .main })?.key,
+                  let start = screens.first(where: { $0.state == .built && $0.screenKey == startKey }) else { continue }
+            let size = size(for: start.formFactor)
+            let origin = CGPoint(x: Double(right ?? -gap) + gap, y: 0)
+            added.append(BoardFactory.flowCard(flowID: flow.id, rect: CGRect(origin: origin, size: size), ids: ids))
+            right = origin.x + size.width
+        }
         return added
+    }
+
+    /// The element that shows a design screen: its own frame, or else the card of the flow it belongs to.
+    static func element(showing screenID: String, elements: [BoardElement], screens: [StreamScreen],
+                        flows: [StreamFlow]) -> BoardElement? {
+        let id = screenID.lowercased()
+        let link = BoardFactory.screenLinkPrefix + "ds-" + id
+        let live = elements.filter { !$0.isDeleted && $0.kind == .embeddable }
+        if let frame = live.first(where: { $0.link == link }) { return frame }
+        guard let key = screens.first(where: { $0.id.lowercased() == id })?.screenKey,
+              let flow = flows.first(where: { $0.kind == .design && $0.plan.screens.contains { $0.key == key } })
+        else { return nil }
+        return live.first { BoardFactory.flowID(fromLink: $0.link) == flow.id }
     }
 }
