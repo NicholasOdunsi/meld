@@ -103,6 +103,8 @@ function escapeAttribute(value: string): string {
 const HARNESS = `
 (function () {
   var routes = JSON.parse(document.getElementById("meld-routes").textContent);
+  var keysEl = document.getElementById("meld-route-keys");
+  var keys = keysEl ? JSON.parse(keysEl.textContent) : {};
   var screens = Array.prototype.slice.call(
     document.querySelectorAll("[data-meld-screen]")
   );
@@ -168,6 +170,13 @@ const HARNESS = `
       ? table[action]
       : null;
     if (target === null || !show(target)) {
+      // The screen isn't in this document. If the action names one by key,
+      // ask the host to open it. A top-level page is its own parent.
+      var keyTable = screenId && keys[screenId] ? keys[screenId] : {};
+      var key = Object.prototype.hasOwnProperty.call(keyTable, action) ? keyTable[action] : null;
+      if (typeof key === "string" && key && typeof window !== "undefined" && window.parent) {
+        window.parent.postMessage({ source: "orion-frame", type: "goto", screenKey: key }, "*");
+      }
       document.body.setAttribute("data-meld-unresolved", action);
       return;
     }
@@ -195,8 +204,10 @@ export function buildPrototypeDocument(input: PrototypeDocumentInput): string {
   );
 
   const routes: Record<string, Record<string, string | null>> = {};
+  const keys: Record<string, Record<string, string | null>> = {};
   for (const screen of input.screens) {
     routes[screen.id] = composedByScreen.get(screen.id)!.routes;
+    keys[screen.id] = composedByScreen.get(screen.id)!.keys;
   }
 
   const hoisted: string[] = [];
@@ -264,6 +275,7 @@ export function buildPrototypeDocument(input: PrototypeDocumentInput): string {
     picker,
     ...sections,
     `<script type="application/json" id="meld-routes">${embedJson(routes)}</script>`,
+    `<script type="application/json" id="meld-route-keys">${embedJson(keys)}</script>`,
     `<script>${HARNESS}</script>`,
     "</body>",
     "</html>",

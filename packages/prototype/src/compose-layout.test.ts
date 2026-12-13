@@ -75,4 +75,16 @@ describe("composeScreen", () => {
     // Both routes survive, pointing at their own distinct targets.
     expect(r.routes).toEqual({ back: "s-content-target", "layout__back": "s-layout-target" });
   });
+
+  it("keeps each action's screen key beside its route", () => {
+    const r = composeScreen({
+      ...base, markup: '<a data-meld-action="go">Go</a>',
+      actions: [{ id: "go", label: "Go", targetScreenId: null, targetScreenKey: "two" }],
+      layout: {
+        id: "L1", shellStyles: "", shellMarkup: shell,
+        actions: [{ id: "nav-home", label: "Home", targetScreenId: "s1", targetScreenKey: "home" }],
+      },
+    });
+    expect(r.keys).toEqual({ go: "two", "layout__nav-home": "home" });
+  });
 });

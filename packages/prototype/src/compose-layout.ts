@@ -43,10 +43,16 @@ export function composeScreen(
   },
 ) {
   const routes: Record<string, string | null> = {};
-  for (const a of screen.actions) routes[a.id] = a.targetScreenId ?? null;
+  // The screen key each action asked for, resolved or not. When the target
+  // screen isn't in the document, the harness hands this key to the host.
+  const keys: Record<string, string | null> = {};
+  for (const a of screen.actions) {
+    routes[a.id] = a.targetScreenId ?? null;
+    keys[a.id] = a.targetScreenKey ?? null;
+  }
 
   if (!screen.layout) {
-    return { markup: screen.markup, contentStyles: screen.styles, layoutStyles: null as { id: string; css: string } | null, routes };
+    return { markup: screen.markup, contentStyles: screen.styles, layoutStyles: null as { id: string; css: string } | null, routes, keys };
   }
 
   const layout = screen.layout;
@@ -61,7 +67,10 @@ export function composeScreen(
   const markup = injected.ok ? injected.markup : screen.markup;
 
   if (injected.ok) {
-    for (const a of layout.actions) routes[namespaceLayoutActionId(a.id)] = a.targetScreenId ?? null;
+    for (const a of layout.actions) {
+      routes[namespaceLayoutActionId(a.id)] = a.targetScreenId ?? null;
+      keys[namespaceLayoutActionId(a.id)] = a.targetScreenKey ?? null;
+    }
   }
 
   return {
@@ -69,5 +78,6 @@ export function composeScreen(
     contentStyles: screen.styles,
     layoutStyles: injected.ok ? { id: layout.id, css: layout.shellStyles } : null,
     routes,
+    keys,
   };
 }
