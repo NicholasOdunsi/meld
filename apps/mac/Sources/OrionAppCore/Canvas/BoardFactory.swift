@@ -5,6 +5,7 @@ import Foundation
 public enum BoardFactory {
     public static let defaultSize = 120.0
     public static let screenLinkPrefix = "orion-screen://"
+    public static let flowLinkPrefix = "orion-flow://"
 
     public static func shape(_ kind: BoardElementKind, rect: CGRect, style: BoardStyle, ids: BoardIDs) -> BoardElement {
         var fields = base(rect: rect, style: style, ids: ids)
@@ -97,6 +98,30 @@ public enum BoardFactory {
         guard let link, link.hasPrefix(screenLinkPrefix) else { return nil }
         let id = String(link.dropFirst(screenLinkPrefix.count))
         return BoardDocument.isValidScreenID(id) ? id : nil
+    }
+
+    /// A folded flow card. `rect` is the start screen's size, kept as the card's folded size.
+    public static func flowCard(flowID: String, rect: CGRect, ids: BoardIDs) -> BoardElement {
+        var style = BoardStyle()
+        style.strokeColor = "transparent"
+        let r = rect.standardized
+        var fields = base(rect: r, style: style, ids: ids)
+        fields["link"] = .string(flowLinkPrefix + flowID.lowercased())
+        fields["customData"] = .object([
+            FlowCardState.expandedKey: .bool(false),
+            FlowCardState.openSidesKey: .array([]),
+            FlowCardState.shownKey: .null,
+            FlowCardState.foldedWidthKey: .numeric(Double(r.width)),
+            FlowCardState.foldedHeightKey: .numeric(Double(r.height)),
+        ])
+        return BoardElement(id: "flow-\(ids.makeID())", type: "embeddable", fields: fields)
+    }
+
+    /// The flow a card stands for: a valid uuid, lowercased.
+    public static func flowID(fromLink link: String?) -> String? {
+        guard let link, link.hasPrefix(flowLinkPrefix),
+              let uuid = UUID(uuidString: String(link.dropFirst(flowLinkPrefix.count))) else { return nil }
+        return uuid.uuidString.lowercased()
     }
 
     // MARK: Pieces
