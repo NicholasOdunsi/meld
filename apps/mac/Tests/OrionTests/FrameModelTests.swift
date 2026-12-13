@@ -197,11 +197,14 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        commander.designReplies = [.queued("task"), .ready(screenID: screen.id, promoted: true)]
+        // Something new is planned as a flow (here a one-screen flow); only a circled screen
+        // goes through designScreen.
+        commander.flowReplies = [.queued(flowID: "flow", taskID: "plan"),
+                                 .ready(flowID: "flow", name: "Settings", screenIDs: [screen.id], total: 1)]
         await WalyDesign.generate("Design settings", title: "Settings", screen: nil, roomID: "main",
-                                  frame: frame, model: model, waly: waly, session: waly.session)
-        #expect(commander.designCalls.first?["name"] as? String == "Settings")
-        #expect(commander.designCalls.first?["screenId"] is NSNull)
+                                  frame: frame, model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(commander.flowCalls.first?["instruction"] as? String == "Design settings")
+        #expect(commander.designCalls.isEmpty)
         #expect(model.panes.tools.contains(.canvas))
         #expect(frame.workspaceScreenFocus?.screenID == screen.id)
 
@@ -210,8 +213,8 @@ struct FrameModelTests {
         commander.designReplies = [.queued("edit"), .ready(screenID: screen.id, promoted: true)]
         await WalyDesign.generate("Make the header bigger", title: nil, screen: selected, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
-        #expect(commander.designCalls[2]["screenId"] as? String == screen.id)
-        #expect(commander.designCalls[2]["instruction"] as? String == "Make the header bigger")
+        #expect(commander.designCalls[0]["screenId"] as? String == screen.id)
+        #expect(commander.designCalls[0]["instruction"] as? String == "Make the header bigger")
         #expect(frame.workspaceScreenFocus?.screenID == screen.id)
     }
 
