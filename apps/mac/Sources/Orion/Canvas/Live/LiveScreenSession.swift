@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import OrionAppCore
@@ -71,9 +72,12 @@ final class LiveScreenSession {
     @ObservationIgnored var stillProvider: (@MainActor () async -> String?)?
     /// Takes that copy, to become the screen's sleeping picture.
     @ObservationIgnored var onStill: (@MainActor (String) -> Void)?
+    /// A button in the page asked for another screen by its key. Only sent while the screen is in use.
+    @ObservationIgnored var onGoto: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let roomID: String
-    @ObservationIgnored private let boardScreenID: String
+    /// The screen this session shows ("ds-<id>" for a design screen). Not always the element's own screen.
+    @ObservationIgnored let boardScreenID: String
     @ObservationIgnored private let boardHTML: String?
     @ObservationIgnored private let engine: any LiveEngine
     @ObservationIgnored private var closed = false
@@ -203,8 +207,9 @@ final class LiveScreenSession {
             }
         case .error(let message):
             state = .failed(message)
-        case .goto:
-            break
+        case .goto(let key):
+            guard !closed, usingIt else { return }
+            onGoto?(key)
         case .history(let undo):
             track { await self.history(undo: undo) }
         }
@@ -380,14 +385,23 @@ enum LiveScreenRegistry {
 }
 
 /// Owns the single live screen for one board and puts it to sleep when the selection leaves it.
+/// While a screen is in use, its buttons can open other screens in the same element's box.
 @MainActor
 @Observable
 final class LiveScreenHost {
     private(set) var session: LiveScreenSession?
+    /// Where the playing element has got to after its buttons were followed. Nil on a fresh wake.
+    private(set) var route: ScreenPlayRoute?
+    /// The live page's own size when its shape doesn't match the element's box; the page letterboxes.
+    private(set) var pageSize: CGSize?
     @ObservationIgnored private let store: BoardStore
     @ObservationIgnored private let engine: any LiveEngine
     /// A live screen's page, as the sleeping picture for the board screen with this id.
     @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String) -> Void)?
+    /// The project's design screens, to follow a button's key. The canvas view supplies them.
+    @ObservationIgnored var screens: @MainActor () -> [StreamScreen] = { [] }
+    /// The screen a folded flow card shows, as a board screen id. Nil for anything else. The canvas view supplies it.
+    @ObservationIgnored var flowHome: @MainActor (BoardElement) -> String? = { _ in nil }
 
     init(store: BoardStore, engine: any LiveEngine) {
         self.store = store
@@ -406,10 +420,23 @@ final class LiveScreenHost {
         return session.usingIt ? .stop : .play
     }
 
+    /// True while ‹ has somewhere to go for this element.
+    func canGoBack(_ elementID: String) -> Bool {
+        guard let session, session.elementID == elementID, let route else { return false }
+        return route.canGoBack
+    }
+
     /// The play button. A sleeping screen wakes straight into use-it mode; an awake one flips between
-    /// use-it and tweak mode. The screen is selected so its tweak panel follows, and Select becomes the tool.
+    /// use-it and tweak mode. Stopping on another screen goes back to the element's own screen, in
+    /// tweak mode. The screen is selected so its tweak panel follows, and Select becomes the tool.
     func togglePlay(_ elementID: String) {
         if let session, session.elementID == elementID, !session.isFailed {
+            if session.usingIt, let route, route.current != route.home {
+                self.route = nil
+                show(route.home, on: elementID, usingIt: false)
+                return
+            }
+            if session.usingIt { route = nil }
             session.usingIt.toggle()
             return
         }
@@ -418,27 +445,37 @@ final class LiveScreenHost {
         wake(elementID, usingIt: true)
     }
 
-    private func wake(_ elementID: String, usingIt: Bool) {
+    /// ‹: the screen before, in the same box.
+    func back(_ elementID: String) {
+        guard let session, session.elementID == elementID, var route, let previous = route.goBack() else { return }
+        self.route = route
+        show(previous, on: elementID, usingIt: true)
+    }
+
+    /// Plays the element from its own screen again, whatever was live on it.
+    func playFromStart(_ elementID: String) {
         guard let element = store.document.element(id: elementID), !element.isDeleted,
-              let screenID = BoardFactory.screenID(fromLink: element.link) else { return }
-        if let session, session.elementID == elementID, !session.isFailed { return }
-        let previous = session
-        let next = LiveScreenSession(
-            elementID: elementID, roomID: store.roomID, boardScreenID: screenID,
-            boardHTML: store.document.screens.first { $0.id == screenID }?.html, engine: engine)
-        // Set before opening, so the page's first "ready" already asks for the right mode.
-        next.usingIt = usingIt
-        next.onSleep = { [weak self, weak next] in
-            guard let self, let next, self.session === next else { return }
-            self.session = nil
+              let home = homeScreen(of: element) else { return }
+        store.tool = .select
+        store.select([elementID])
+        route = nil
+        show(home, on: elementID, usingIt: true)
+    }
+
+    /// A button in the live screen asked for another screen by its key. A key with no built screen
+    /// says so on the board instead.
+    func follow(_ key: String, from source: LiveScreenSession) {
+        guard session === source, source.usingIt else { return }
+        guard let target = ScreenPlayRoute.target(forKey: key, among: screens()) else {
+            store.say(ScreenPlayRoute.deadLinkMessage)
+            return
         }
-        next.onStill = { [weak self] html in self?.onStill?(screenID, html) }
-        session = next
-        Task {
-            await previous?.close()
-            guard self.session === next else { return }
-            await next.open()
-        }
+        let boardID = ScreenPlayRoute.boardScreenID(for: target)
+        var next = route ?? ScreenPlayRoute(home: source.boardScreenID)
+        guard boardID != next.current else { return }
+        next.go(to: boardID)
+        route = next
+        show(boardID, on: source.elementID, usingIt: true)
     }
 
     func closeIfDeselected(_ selection: Set<String>) {
@@ -451,8 +488,65 @@ final class LiveScreenHost {
         guard let closing = session else { return }
         Task {
             await closing.captureStill()
-            if self.session === closing { self.session = nil }
+            if self.session === closing {
+                self.session = nil
+                self.route = nil
+                self.pageSize = nil
+            }
             await closing.close()
         }
+    }
+
+    /// The element's own screen: its screen link, or the screen a folded flow card shows.
+    private func homeScreen(of element: BoardElement) -> String? {
+        BoardFactory.screenID(fromLink: element.link) ?? flowHome(element)
+    }
+
+    private func wake(_ elementID: String, usingIt: Bool) {
+        guard let element = store.document.element(id: elementID), !element.isDeleted,
+              let home = homeScreen(of: element) else { return }
+        if let session, session.elementID == elementID, !session.isFailed { return }
+        route = nil
+        show(home, on: elementID, usingIt: usingIt)
+    }
+
+    /// Opens `boardScreenID` live in the element's box and closes whatever was live before.
+    private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool) {
+        guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
+        let previous = session
+        let next = LiveScreenSession(
+            elementID: elementID, roomID: store.roomID, boardScreenID: boardScreenID,
+            boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html, engine: engine)
+        // Set before opening, so the page's first "ready" already asks for the right mode.
+        next.usingIt = usingIt
+        next.onSleep = { [weak self, weak next] in
+            guard let self, let next, self.session === next else { return }
+            self.session = nil
+            self.route = nil
+            self.pageSize = nil
+        }
+        next.onGoto = { [weak self, weak next] key in
+            guard let self, let next else { return }
+            self.follow(key, from: next)
+        }
+        // Only the element's own linked screen becomes its sleeping picture.
+        if boardScreenID == BoardFactory.screenID(fromLink: element.link) {
+            next.onStill = { [weak self] html in self?.onStill?(boardScreenID, html) }
+        }
+        pageSize = Self.pageSize(of: boardScreenID, in: element, screens: screens())
+        session = next
+        Task {
+            await previous?.close()
+            guard self.session === next else { return }
+            await next.open()
+        }
+    }
+
+    /// A design screen shown in an element that isn't its own keeps its own size when the shapes differ.
+    private static func pageSize(of boardScreenID: String, in element: BoardElement, screens: [StreamScreen]) -> CGSize? {
+        guard boardScreenID != BoardFactory.screenID(fromLink: element.link),
+              let screen = screens.first(where: { ScreenPlayRoute.boardScreenID(for: $0) == boardScreenID }) else { return nil }
+        return ScreenPlayRoute.pageSize(content: BoardScreenFrames.size(for: screen.formFactor),
+                                        box: BoardGeometry.box(of: element).size)
     }
 }

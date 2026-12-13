@@ -99,6 +99,22 @@ struct LiveScreenSessionTests {
         #expect(engine.closes == ["abc"])
     }
 
+    @Test func gotoAsksTheHostOnlyWhileTheScreenIsInUse() async {
+        let engine = FakeLiveEngine()
+        let session = session(engine)
+        var asked: [String] = []
+        session.onGoto = { asked.append($0) }
+        await session.open()
+        session.receive(.goto("signup"))
+        #expect(asked.isEmpty, "tweak mode picks elements; buttons don't navigate")
+        session.usingIt = true
+        session.receive(.goto("signup"))
+        #expect(asked == ["signup"])
+        await session.close()
+        session.receive(.goto("home"))
+        #expect(asked == ["signup"])
+    }
+
     private func session(_ engine: FakeLiveEngine) -> LiveScreenSession {
         LiveScreenSession(elementID: "frame-1", roomID: "room", boardScreenID: "screen", boardHTML: "<p>Hi</p>", engine: engine)
     }
@@ -114,8 +130,12 @@ final class FakeLiveEngine: LiveEngine {
     var inspectedSources: [String] = []
     var tweakSources: [String] = []
     var closes: [String] = []
+    var openedScreens: [String] = []
 
-    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult { opened }
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
+        openedScreens.append(boardScreenID)
+        return opened
+    }
 
     func liveInspect(session: String, src: String) async -> LiveInspectResult {
         inspectedSources.append(src)
