@@ -41,6 +41,10 @@ struct NativeCanvasView: View {
         let live = LiveScreenHost(store: store, engine: engine)
         live.onStill = onStill
         live.screens = { [weak frame] in frame?.visibleStream?.screens ?? [] }
+        live.flowHome = { [weak frame] element in
+            FlowCards.shownBoardScreenID(of: element, flows: frame?.visibleStream?.flows ?? [],
+                                         screens: frame?.visibleStream?.screens ?? [])
+        }
         let interaction = BoardInteraction(store: store)
         interaction.onOpenScreen = { [weak live] id in live?.open(id) }
         _live = State(initialValue: live)
@@ -70,6 +74,9 @@ struct NativeCanvasView: View {
             }
             .accessibilityLabel("Canvas")
             BoardEventCatcher(interaction: interaction)
+            // Above the catcher so headers, map screens and chips take clicks; below the live page.
+            FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
+                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture)
             // Above the catcher, but the page only accepts clicks inside its frame.
             if let session = live.session, let fit = liveFrame(for: session) {
                 let stage = wakeStage(of: session)
@@ -154,7 +161,11 @@ struct NativeCanvasView: View {
             camera: store.camera, dark: scheme == .dark, screenPicture: screenPicture, libraryImage: images.image(for:),
             textColor: OrionColorRole.textPrimary.resolve(in: scheme),
             gridColor: OrionColorRole.border.resolve(in: scheme),
-            selectionColor: OrionColorRole.selection.resolve(in: scheme)
+            selectionColor: OrionColorRole.selection.resolve(in: scheme),
+            flowScreen: { [frame] element in
+                FlowCards.shownBoardScreenID(of: element, flows: frame.visibleStream?.flows ?? [],
+                                             screens: frame.visibleStream?.screens ?? [])
+            }
         )
     }
 
