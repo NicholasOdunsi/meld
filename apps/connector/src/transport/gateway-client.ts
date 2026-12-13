@@ -98,7 +98,8 @@ export interface TaskResultEnvelope {
     | "prd_section_assist"
     | "user_flow_generate"
     | "design_profile_distill"
-    | "design_screen_generate";
+    | "design_screen_generate"
+    | "design_flow_plan";
   payload: unknown;
   partial: false;
 }

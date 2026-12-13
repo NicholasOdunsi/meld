@@ -656,3 +656,33 @@ describe("fallbackRoomReplyFromProse proposed action recovery", () => {
     expect(fallback?.proposedAction ?? null).toBeNull();
   });
 });
+
+describe("design flow plan result validation", () => {
+  const plan = {
+    flowName: "Onboarding",
+    screens: [
+      { key: "welcome", name: "Welcome", role: "main", from: null, purpose: "Say hello." },
+      { key: "verify", name: "Verify Phone", role: "main", from: null, purpose: "Enter the code." },
+      { key: "help", name: "Help", role: "side", from: "verify", purpose: "" },
+    ],
+    links: [
+      { from: "welcome", to: "verify", label: "Get started" },
+      { from: "verify", to: "help", label: "I didn't get a code" },
+    ],
+  };
+
+  // Without its own branch a plan falls through to the PRD schema and every
+  // correct answer comes back malformed_output (the #67 lesson).
+  it("accepts a valid plan", () => {
+    expect(validateTaskResult(plan, MANIFEST, "design_flow_plan")).toEqual({ ok: true, result: plan });
+  });
+
+  it("rejects a plan that breaks the rules", () => {
+    const broken = { ...plan, screens: [...plan.screens.slice(0, 2), { key: "help", name: "Help", role: "side", from: "nowhere", purpose: "" }] };
+    expect(validateTaskResult(broken, MANIFEST, "design_flow_plan")).toMatchObject({ ok: false, code: "malformed_output" });
+  });
+
+  it("rejects a malformed plan", () => {
+    expect(validateTaskResult({ unexpected: true }, MANIFEST, "design_flow_plan")).toMatchObject({ ok: false, code: "malformed_output" });
+  });
+});

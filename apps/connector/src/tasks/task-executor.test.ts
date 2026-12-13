@@ -1267,3 +1267,29 @@ describe("task executor: PRD section assistance", () => {
     ).rejects.toMatchObject({ code: "malformed_output" });
   });
 });
+
+describe("design flow plan task", () => {
+  it("plans with the flow prompt and settles the validated plan", async () => {
+    const result = {
+      flowName: "Onboarding",
+      screens: [
+        { key: "welcome", name: "Welcome", role: "main", from: null, purpose: "Say hello." },
+        { key: "signup", name: "Sign Up", role: "main", from: null, purpose: "" },
+      ],
+      links: [{ from: "welcome", to: "signup", label: "Get started" }],
+    };
+    const codex = recordingAdapter("codex", [{ type: "completed", result }]);
+    const { executor, created } = executorWith({ codex });
+    const instruction = JSON.stringify({ request: "Design onboarding", doc: null, existingScreens: [], existingFlows: [] });
+    const envelope = await executor.execute({
+      ...payload(),
+      context: roomContext({ kind: "design_flow_plan", instruction }),
+    }, undefined, () => {});
+
+    expect(envelope).toEqual({ kind: "design_flow_plan", payload: result, partial: false });
+    expect(created[0]?.contents.responseSchema).toMatchObject({ required: ["flowName", "screens", "links"] });
+    expect(codex.requests[0]?.kind).toBe("design_flow_plan");
+    expect(codex.requests[0]?.systemPrompt).toContain("Plan one clickable prototype flow");
+    expect(codex.requests[0]?.prompt).toContain(JSON.stringify(instruction));
+  });
+});
