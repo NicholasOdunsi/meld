@@ -484,6 +484,125 @@ struct WalyRecentMemoryTests {
     }
 }
 
+struct WalyResultSummaryTests {
+    @Test func anEditNamesTheScreenAndTheChange() {
+        let record = WalyResultSummary.record(
+            step: .editScreen(id: "choose-your-vibe", brief: "Add a new button 'Pick my vibe' and a new heading"),
+            ok: true,
+            note: WalyStepNote("saved", name: "Choose Your Vibe", focus: .screen("screen-1"))
+        )
+        #expect(record.gist == "new button 'Pick my vibe' and a new heading")
+        let message = WalyResultSummary.message(for: [record])
+        #expect(message?.text == "Updated Choose Your Vibe: new button 'Pick my vibe' and a new heading")
+        #expect(message?.focus == .screen("screen-1"))
+    }
+
+    @Test func aBoardSaysItWasAddedToCanvas() {
+        let record = WalyResultSummary.record(
+            step: .makeBoard(brief: "Show the design system as one visual board.", title: "Design system"),
+            ok: true,
+            note: "saved"
+        )
+        #expect(WalyResultSummary.message(for: [record]) == WalyResultMessage(
+            text: "Added Design system to Canvas", focus: .canvas
+        ))
+    }
+
+    @Test func aFailureNamesTheReason() {
+        let record = WalyStepRecord(tool: "edit_screen", ok: false, detail: "Another update took priority.",
+                                   name: "Choose Your Vibe", gist: "a new button", focus: .screen("screen-1"))
+        #expect(WalyResultSummary.message(for: [record])?.text
+                == "Couldn't update Choose Your Vibe: Another update took priority")
+        #expect(WalyResultSummary.message(for: [record])?.focus == .screen("screen-1"))
+    }
+
+    @Test func aFailureIsKeptBesideALaterSuccess() {
+        let failed = WalyStepRecord(tool: "edit_screen", ok: false, detail: "Another update took priority.",
+                                    name: "Choose Your Vibe", focus: .screen("screen-1"))
+        let added = WalyStepRecord(tool: "make_board", ok: true, detail: "ok", name: "Design system", focus: .canvas)
+        let message = WalyResultSummary.message(for: [failed, added])
+        #expect(message?.text == "Couldn't update Choose Your Vibe: Another update took priority. Added Design system to Canvas")
+        #expect(message?.focus == .canvas)
+    }
+
+    @Test func openingAPaneIsLeftOutWhenSomethingChanged() {
+        let opened = WalyResultSummary.record(step: .open(.canvas), ok: true, note: "Opened Canvas")
+        let edited = WalyResultSummary.record(
+            step: .editScreen(id: "home", brief: "Add a new heading"),
+            ok: true,
+            note: WalyStepNote("saved", name: "Home", focus: .screen("home"))
+        )
+        #expect(WalyResultSummary.message(for: [opened, edited])?.text == "Updated Home: new heading")
+        #expect(WalyResultSummary.message(for: [opened]) == WalyResultMessage(text: "Opened Canvas", focus: .canvas))
+    }
+
+    @Test func aLookOnItsOwnSaysNothing() {
+        #expect(WalyResultSummary.message(for: []) == nil)
+        let read = WalyStepRecord(tool: "read_doc", ok: true, detail: "The plan.")
+        #expect(WalyResultSummary.message(for: [read]) == nil)
+        #expect(WalyResultSummary.lifetime == .seconds(6))
+    }
+
+    @Test func twoChangesAreBothNamed() {
+        let doc = WalyResultSummary.record(
+            step: .writeDoc(brief: "A short doc about the colours.", title: "Colours"),
+            ok: true,
+            note: "wrote"
+        )
+        let board = WalyResultSummary.record(
+            step: .makeBoard(brief: "Show the design system.", title: "Design system"),
+            ok: true,
+            note: "made"
+        )
+        #expect(WalyResultSummary.message(for: [doc, board])?.text == "Added Colours to Docs. Added Design system to Canvas")
+        #expect(WalyResultSummary.message(for: [doc, board])?.focus == .canvas)
+    }
+}
+
+@MainActor
+struct WalyResultHistoryTests {
+    @Test func aSilentPlanStillKeepsTheBriefForTheResult() async {
+        let stop = await WalyAgentLoop.run(
+            request: "update choose your vibe",
+            snapshot: { "" },
+            plan: { _, _, _, _ in
+                WalyStepPlan(say: nil, steps: [
+                    .editScreen(id: "choose-your-vibe", brief: "Add a new button 'Pick my vibe' and a new heading"),
+                ], done: true)
+            },
+            perform: { _ in .ok("saved") },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(WalyResultSummary.message(for: stop.history)?.text
+                == "Updated choose-your-vibe: new button 'Pick my vibe' and a new heading")
+        #expect(WalyResultSummary.message(for: stop.history)?.focus == .screen("choose-your-vibe"))
+    }
+
+    @Test func aFailedStepIsSaidEvenWhenThePlanSaidNothing() async {
+        var calls = 0
+        let stop = await WalyAgentLoop.run(
+            request: "update choose your vibe",
+            snapshot: { "" },
+            plan: { _, _, _, _ in
+                calls += 1
+                if calls == 1 {
+                    return WalyStepPlan(say: nil, steps: [
+                        .editScreen(id: "choose-your-vibe", brief: "Add a new heading"),
+                    ], done: true)
+                }
+                return WalyStepPlan(say: nil, steps: [], done: true)
+            },
+            perform: { _ in .failed("Another update took priority.") },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(WalyResultSummary.containsFailure(stop.history))
+        #expect(WalyResultSummary.message(for: stop.history)?.text
+                == "Couldn't update choose-your-vibe: Another update took priority")
+    }
+}
+
 private let makeBoard = #"{"say":"I'll put your colours and fonts on the canvas.","steps":[{"tool":"make_board","brief":"Show the project's colours and fonts as one visual board.","title":"Colours and fonts"}],"done":true}"#
 private let designFlow = #"{"say":"I'll plan onboarding.","steps":[{"tool":"design_flow","brief":"A proper onboarding flow.","title":"Onboarding","docIds":["doc-picnic"],"reuseKeys":["choose-your-vibe"],"endOn":"home"}],"done":true}"#
 private let writeThenDesign = #"{"say":"I'll write the plan, then design the flow.","steps":[{"tool":"write_doc","brief":"A plan.","title":"Picnic plan"},{"tool":"design_flow","brief":"The flow.","title":"Picnic","docIds":[],"reuseKeys":[],"endOn":null}],"done":true}"#

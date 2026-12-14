@@ -229,11 +229,45 @@ public struct WalyStepRecord: Equatable, Sendable, Codable {
     public var tool: String
     public var ok: Bool
     public var detail: String
+    /// Display name of the screen, doc, flow, or board this step touched.
+    public var name: String
+    /// Short form of the brief, used when Waly says what changed.
+    public var gist: String
+    /// Where a click on the result message should go.
+    public var focus: WalyResultFocus
 
-    public init(tool: String, ok: Bool, detail: String) {
+    public init(tool: String, ok: Bool, detail: String, name: String = "", gist: String = "",
+                focus: WalyResultFocus = .none) {
         self.tool = tool
         self.ok = ok
         self.detail = detail
+        self.name = name
+        self.gist = gist
+        self.focus = focus
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tool, ok, detail, name, gist, focus
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tool = try values.decode(String.self, forKey: .tool)
+        ok = try values.decode(Bool.self, forKey: .ok)
+        detail = try values.decode(String.self, forKey: .detail)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+        gist = try values.decodeIfPresent(String.self, forKey: .gist) ?? ""
+        focus = try values.decodeIfPresent(WalyResultFocus.self, forKey: .focus) ?? .none
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(tool, forKey: .tool)
+        try values.encode(ok, forKey: .ok)
+        try values.encode(detail, forKey: .detail)
+        try values.encode(name, forKey: .name)
+        try values.encode(gist, forKey: .gist)
+        try values.encode(focus, forKey: .focus)
     }
 }
 

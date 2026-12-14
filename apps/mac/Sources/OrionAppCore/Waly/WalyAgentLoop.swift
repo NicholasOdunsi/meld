@@ -12,8 +12,8 @@ public struct WalyAgentBudget: Equatable, Sendable {
 
 /// What running one step did. A look or a failure makes the loop plan again.
 public enum WalyStepEffect: Equatable, Sendable {
-    case ok(String)
-    case failed(String)
+    case ok(WalyStepNote)
+    case failed(WalyStepNote)
     case looked(String)
     case asked(question: String, answers: [String])
     case cancelled
@@ -123,12 +123,12 @@ public enum WalyAgentLoop {
                     history.append(WalyStepRecord(tool: step.tool, ok: true, detail: capped(text, lookCharacters)))
                     replan = budget.steps < maxSteps && budget.rounds < maxRounds
                     stopBatch = true
-                case .failed(let detail):
-                    history.append(WalyStepRecord(tool: step.tool, ok: false, detail: capped(detail, 500)))
+                case .failed(let note):
+                    history.append(WalyResultSummary.record(step: step, ok: false, note: noted(note, cap: 500)))
                     replan = budget.steps < maxSteps && budget.rounds < maxRounds
                     stopBatch = true
-                case .ok(let detail):
-                    history.append(WalyStepRecord(tool: step.tool, ok: true, detail: capped(detail, 500)))
+                case .ok(let note):
+                    history.append(WalyResultSummary.record(step: step, ok: true, note: noted(note, cap: 500)))
                 }
                 if stopBatch { break }
             }
@@ -144,5 +144,9 @@ public enum WalyAgentLoop {
             }
         }
         return WalyAgentStop(kind: .finished, history: history, budget: budget)
+    }
+
+    private static func noted(_ note: WalyStepNote, cap: Int) -> WalyStepNote {
+        WalyStepNote(capped(note.detail, cap), name: note.name, gist: note.gist, focus: note.focus)
     }
 }

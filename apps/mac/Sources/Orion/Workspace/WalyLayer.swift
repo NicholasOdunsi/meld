@@ -9,6 +9,12 @@ struct WalyLayer: View {
     let controller: WalyController
     let bounds: CGSize
     var showsActions = false
+    @State private var resultFrame: CGRect = .zero
+
+    private var figureState: WalyState {
+        if controller.resultIsShowing, !controller.state.isVisible { return .done }
+        return controller.state
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -18,15 +24,25 @@ struct WalyLayer: View {
                     ? "Getting Waly's ears ready…"
                     : (transcript.isEmpty ? "Listening…" : transcript)
                 VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-                    if let reply = controller.reply, reply.style == .bubble { WalyBubble(text: reply.text) }
+                    if controller.resultIsShowing, let text = controller.reply?.text {
+                        WalyResultPill(text: text)
+                    } else if let reply = controller.reply, reply.style == .bubble {
+                        WalyBubble(text: reply.text)
+                    }
                     WalyPill(text: live, isLive: true)
                 }
                 .offset(x: clampX(controller.pointer.x + 30, width: 280), y: clampLiveY(controller.pointer.y + 26))
-            } else if !showsActions && (controller.state.isVisible || controller.reply != nil) {
+            } else if controller.resultIsShowing || (!showsActions && (controller.state.isVisible || controller.reply != nil)) {
                 HStack(alignment: .top, spacing: OrionSpacing.xs) {
-                    WalyFigure(state: controller.state, level: controller.listener.level)
+                    WalyFigure(state: figureState, level: controller.listener.level)
                     if let reply = controller.reply {
-                        if reply.style == .bubble { WalyBubble(text: reply.text) } else { WalyPill(text: reply.text) }
+                        if controller.resultIsShowing {
+                            WalyResultPill(text: reply.text)
+                        } else if reply.style == .bubble {
+                            WalyBubble(text: reply.text)
+                        } else {
+                            WalyPill(text: reply.text)
+                        }
                     }
                 }
                 .offset(x: clampX(controller.anchor.x, width: 300), y: clampY(controller.anchor.y))
@@ -38,7 +54,15 @@ struct WalyLayer: View {
                     .offset(x: clampX(controller.anchor.x, width: 220),
                             y: clampY(controller.anchor.y) + WalyFigure.size.height + OrionSpacing.sm)
             }
+            if controller.resultIsShowing, resultFrame.width > 1 {
+                WalyResultSensor(hot: resultFrame,
+                                 onHover: { controller.setResultHover($0) },
+                                 onClick: { controller.openResult() })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .coordinateSpace(name: WalyResultPill.space)
+        .onPreferenceChange(WalyResultFrameKey.self) { resultFrame = $0 }
         // Fills whatever it is laid over; `bounds` is only for clamping, so it never sizes the workspace.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.snappy(duration: OrionMotion.standard), value: controller.state)

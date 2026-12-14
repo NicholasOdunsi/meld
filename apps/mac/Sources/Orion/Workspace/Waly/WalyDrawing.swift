@@ -5,7 +5,7 @@ import OrionAppCore
 enum WalyDrawing {
     /// `native` is the Settings switch, read once when the drawing starts.
     static func draw(_ instruction: String, roomID: String, frame: FrameModel, model: WorkspaceModel,
-                     waly: WalyController, session: Int, native: Bool = NativeCanvas.isOn) async {
+                     waly: WalyController, session: Int, native: Bool = NativeCanvas.isOn, reports: Bool = true) async {
         func wanted() -> Bool {
             !Task.isCancelled && !waly.isStopped(session) && frame.workspaceCanvasRoomID == roomID
         }
@@ -13,7 +13,7 @@ enum WalyDrawing {
         defer { waly.endJob(session: session) }
         func fail(_ message: String) {
             waly.noteJobFailure(session: session, message)
-            guard owns() else { return }
+            guard reports, owns() else { return }
             waly.say(.init(text: message, style: .bubble))
             waly.apply(.needsYou)
         }
@@ -74,10 +74,10 @@ enum WalyDrawing {
             }
         }
         if placedOnBoard {
-            if owns() {
+            if reports, owns() {
                 waly.say(.pill("Added your drawing to Canvas"))
                 waly.apply(.done)
-            } else if !waly.state.isListening, waly.state != .working {
+            } else if reports, !waly.state.isListening, waly.state != .working {
                 waly.say(.pill("Added your drawing to Canvas"))
             }
             return

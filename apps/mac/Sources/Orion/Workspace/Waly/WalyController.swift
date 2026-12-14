@@ -7,7 +7,18 @@ import OrionAppCore
 @MainActor @Observable
 final class WalyController {
     private(set) var state: WalyState = .resting
-    private(set) var reply: WalyReply?
+    private(set) var reply: WalyReply? {
+        didSet {
+            if reply == nil {
+                resultIsShowing = false
+                resultFocus = .none
+                resultHovering = false
+            }
+        }
+    }
+    /// The reply is the end-of-request result. It stays up longer, and a click opens what changed.
+    private(set) var resultIsShowing = false
+    private(set) var resultFocus: WalyResultFocus = .none
     var anchor: CGPoint = .zero
     var pointer: CGPoint = .zero
     /// Hands over (and clears) the current project's question about a dropped file, shown on summon.
@@ -20,6 +31,8 @@ final class WalyController {
     /// Called with what was heard and the circles drawn while listening (workspace coordinates).
     @ObservationIgnored var onRunSiteOnCanvas: (@MainActor (Int) async -> Void)?
     @ObservationIgnored var onSend: (@MainActor (String, [[CGPoint]]) async -> Void)?
+    /// A click on the result message. The workspace opens the screen, doc, or canvas it names.
+    @ObservationIgnored var onOpenResult: (@MainActor (WalyResultFocus) -> Void)?
     /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
     /// Never called while Waly is listening, so the microphone doesn't hear it.
     @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
@@ -32,6 +45,7 @@ final class WalyController {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var stateTimer: Task<Void, Never>?
     @ObservationIgnored private var replyTimer: Task<Void, Never>?
+    @ObservationIgnored private var resultHovering = false
     @ObservationIgnored private var fadeTimer: Task<Void, Never>?
     /// Bumped by every summon and cancel; a start or stop from an older summon
     /// checks it and does nothing.
@@ -287,13 +301,51 @@ final class WalyController {
     }
 
     func say(_ reply: WalyReply) {
+        say(reply, result: false)
+    }
+
+    /// The request's result. It stays for about six seconds, and longer while the pointer is on it.
+    func showResult(_ message: WalyResultMessage) {
+        resultFocus = message.focus
+        resultHovering = false
+        say(.pill(message.text), result: true)
+    }
+
+    /// The pointer entered or left the result. While it rests there, the message does not fade.
+    func setResultHover(_ hovering: Bool) {
+        guard resultIsShowing, let reply else { return }
+        resultHovering = hovering
+        replyTimer?.cancel()
+        guard !hovering else { return }
+        armReplyTimer(reply, after: WalyResultSummary.lifetime)
+    }
+
+    func openResult() {
+        guard resultIsShowing else { return }
+        onOpenResult?(resultFocus)
+    }
+
+    private func say(_ reply: WalyReply, result: Bool) {
+        if !result {
+            resultIsShowing = false
+            resultFocus = .none
+            resultHovering = false
+        } else {
+            resultIsShowing = true
+        }
         self.reply = reply
         if !state.isListening { speaker?(reply.text) }
         replyTimer?.cancel()
-        guard reply.style == .pill else { return }
+        let lifetime = result ? WalyResultSummary.lifetime : (reply.style == .pill ? Self.pillLifetime : nil)
+        guard let lifetime else { return }
+        armReplyTimer(reply, after: lifetime)
+    }
+
+    private func armReplyTimer(_ reply: WalyReply, after: Duration) {
+        replyTimer?.cancel()
         replyTimer = Task { [weak self] in
-            try? await Task.sleep(for: Self.pillLifetime)
-            guard !Task.isCancelled, let self, self.reply == reply else { return }
+            try? await Task.sleep(for: after)
+            guard !Task.isCancelled, let self, self.reply == reply, !self.resultHovering else { return }
             self.reply = nil
         }
     }

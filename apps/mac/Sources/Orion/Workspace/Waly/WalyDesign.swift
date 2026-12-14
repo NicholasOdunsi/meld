@@ -206,10 +206,10 @@ enum WalyDesign {
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
                          frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                         banner: String? = nil, poll: Duration = .seconds(2)) async {
+                         banner: String? = nil, poll: Duration = .seconds(2), reports: Bool = true) async {
         guard let screen else {
             await designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
-                             waly: waly, session: session, poll: poll)
+                             waly: waly, session: session, poll: poll, reports: reports)
             return
         }
         /// Still wanted: no esc, same project. Summoning Waly for something else doesn't stop it.
@@ -220,7 +220,7 @@ enum WalyDesign {
         defer { waly.endJob(session: session) }
         func fail(_ text: String) {
             waly.noteJobFailure(session: session, text)
-            guard current() else { return }
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
@@ -266,7 +266,9 @@ enum WalyDesign {
                 }
                 guard owns() else {
                     // You moved on to something else: the screen is on Canvas; don't pull you away.
-                    if !waly.state.isListening, waly.state != .working { waly.say(.pill("Updated \(screen.name) on Canvas")) }
+                    if reports, !waly.state.isListening, waly.state != .working {
+                        waly.say(.pill("Updated \(screen.name) on Canvas"))
+                    }
                     return
                 }
                 model.request(.canvas)
@@ -275,8 +277,10 @@ enum WalyDesign {
                     return
                 }
                 frame.focusWorkspaceScreen(screenID, roomID: roomID)
-                waly.say(.pill("Updated \(screen.name) on Canvas"))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill("Updated \(screen.name) on Canvas"))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)
@@ -292,14 +296,15 @@ enum WalyDesign {
     /// Plan the flow (reading the project's plan doc), then build it: "Planning <name>…" →
     /// "Designing N screens… (k of N ready)" → "Added <name> to Canvas", then focus the flow card.
     static func designFlow(_ instruction: String, title: String?, roomID: String, frame: FrameModel,
-                           model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration) async {
+                           model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration,
+                           reports: Bool = true) async {
         func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
         defer { waly.endJob(session: session) }
         func fail(_ text: String) {
             waly.noteJobFailure(session: session, text)
-            guard current() else { return }
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
@@ -348,7 +353,7 @@ enum WalyDesign {
                 let pill = addedText(name: label, built: screenIDs.count, total: total)
                 guard owns() else {
                     // You moved on to something else: the flow is on Canvas; don't pull you away.
-                    if !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
+                    if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
                     return
                 }
                 model.request(.canvas)
@@ -358,8 +363,10 @@ enum WalyDesign {
                 }
                 // Part 1 fits the flow's card when the screen belongs to a flow.
                 if let first = screenIDs.first { frame.focusWorkspaceScreen(first, roomID: roomID) }
-                waly.say(.pill(pill))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill(pill))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)
@@ -380,14 +387,14 @@ enum WalyDesign {
     /// and the open doc. Not a flow, and not app screens.
     static func board(_ request: String, title: String?, brief: String, roomID: String,
                       frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                      poll: Duration = .seconds(2)) async {
+                      poll: Duration = .seconds(2), reports: Bool = true) async {
         func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
         defer { waly.endJob(session: session) }
         func fail(_ text: String) {
             waly.noteJobFailure(session: session, text)
-            guard current() else { return }
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
@@ -431,7 +438,7 @@ enum WalyDesign {
                 }
                 let pill = boardAddedText(title)
                 guard owns() else {
-                    if !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
+                    if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
                     return
                 }
                 model.request(.canvas)
@@ -440,8 +447,10 @@ enum WalyDesign {
                     return
                 }
                 frame.focusWorkspaceScreen(screenID, roomID: roomID)
-                waly.say(.pill(pill))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill(pill))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)

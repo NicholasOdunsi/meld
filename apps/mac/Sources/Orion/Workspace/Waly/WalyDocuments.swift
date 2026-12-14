@@ -4,7 +4,7 @@ import OrionAppCore
 @MainActor
 enum WalyDocuments {
     static func write(_ request: String, edit: Bool, roomID: String, frame: FrameModel,
-                      model: WorkspaceModel, waly: WalyController, session: Int) async {
+                      model: WorkspaceModel, waly: WalyController, session: Int, reports: Bool = true) async {
         /// The job is still wanted: no esc, same project. A new summon doesn't stop it.
         func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         /// Waly's bubble still belongs to this job (nothing newer was asked).
@@ -13,7 +13,7 @@ enum WalyDocuments {
         defer { waly.endJob(session: session) }
         func fail(_ text: String) {
             waly.noteJobFailure(session: session, text)
-            guard current() else { return }
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
@@ -89,7 +89,7 @@ enum WalyDocuments {
                     }
                     model.walyDocUndo = .init(previous: original, applied: .init(id: original.id, doc: revised))
                     model.request(.docs)
-                    if owns() { waly.apply(.needsYou) } else { quietlyAnnounce("Updated “\(revised.title)” in Docs") }
+                    if owns() { waly.apply(.needsYou) } else if reports { quietlyAnnounce("Updated “\(revised.title)” in Docs") }
                 } else {
                     guard model.docs.create(generated) else {
                         fail(model.docs.saveError ?? "I couldn’t save the new document.")
@@ -101,9 +101,11 @@ enum WalyDocuments {
                     let opened = model.panes.tools.contains(.docs)
                     let note = opened ? "Wrote “\(generated.title)” in Docs" : "Saved “\(generated.title)”. Open Docs to read it."
                     if owns() {
-                        waly.say(.pill(note))
-                        waly.apply(.done)
-                    } else {
+                        if reports {
+                            waly.say(.pill(note))
+                            waly.apply(.done)
+                        }
+                    } else if reports {
                         quietlyAnnounce(note)
                     }
                 }

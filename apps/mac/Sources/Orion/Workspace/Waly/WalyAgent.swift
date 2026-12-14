@@ -52,12 +52,7 @@ enum WalyAgent {
             return true
         case .finished:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
-            if ownsBubble(), stop.history.last?.ok == true {
-                let waitingOnOwner = model.developmentSetup == .siteNotRunning || model.walyDocUndo != nil
-                if !waitingOnOwner, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
-                    waly.apply(.done)
-                }
-            }
+            report(stop.history, owns: ownsBubble(), model: model, waly: waly)
             return true
         case .waiting(let question, let answers):
             guard ownsBubble() else { return true }
@@ -97,6 +92,32 @@ enum WalyAgent {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
                       marks: marks, memory: memory, history: history, budget: budget)
+    }
+
+    /// Says what the request changed. A failure is said even when the bubble belongs to a newer request.
+    private static func report(_ history: [WalyStepRecord], owns: Bool, model: WorkspaceModel, waly: WalyController) {
+        let asking = model.developmentSetup == .siteNotRunning || model.walyQuestion != nil
+        let undo = model.walyDocUndo != nil
+        guard !asking, let message = WalyResultSummary.message(for: history) else {
+            finishQuietly(owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, waly: waly)
+            return
+        }
+        let failed = WalyResultSummary.containsFailure(history)
+        let free = !waly.state.isListening && waly.state != .working
+        if (owns || failed || free), !(waly.state.isListening && !failed) {
+            waly.showResult(message)
+        }
+        // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
+        if owns, !undo, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
+            waly.apply(.done)
+        }
+    }
+
+    private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, waly: WalyController) {
+        guard owns, succeeded, !hold else { return }
+        if waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
+            waly.apply(.done)
+        }
     }
 
     private static func remember(_ history: [WalyStepRecord], request: String, projectID: String, memory: WalyRecentMemory) {
@@ -181,8 +202,11 @@ enum WalyAgent {
             guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
-            await WalyDocuments.write(brief, edit: false, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+            await WalyDocuments.write(brief, edit: false, roomID: roomID, frame: frame, model: model, waly: waly,
+                                     session: session, reports: false)
+            let written = model.docs.current?.title ?? ""
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: written, focus: .docs)
         case .editDoc(let id, let brief):
             guard let entry = document(id, in: model) else { return .failed("Unknown doc \(id).") }
             guard await reserve(step, session: session, title: entry.title, waly: waly, stillWanted: stillWanted) else {
@@ -194,8 +218,10 @@ enum WalyAgent {
             }
             model.request(.docs)
             model.focused = .docs
-            await WalyDocuments.write(brief, edit: true, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+            await WalyDocuments.write(brief, edit: true, roomID: roomID, frame: frame, model: model, waly: waly,
+                                     session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: entry.title, focus: .doc(entry.id.uuidString))
         case .designFlow(let brief, let title, let docIds, let reuseKeys, let endOn):
             guard let instruction = flowInstruction(brief, docIds: docIds, reuseKeys: reuseKeys, endOn: endOn,
                                                     frame: frame, model: model) else {
@@ -205,8 +231,9 @@ enum WalyAgent {
                 return .cancelled
             }
             await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
-                                        waly: waly, session: session, poll: .seconds(2))
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+                                        waly: waly, session: session, poll: .seconds(2), reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: title ?? "", focus: .canvas)
         case .editScreen(let id, let brief):
             guard let screen = screen(id, in: frame.visibleStream?.screens ?? []) else {
                 return .failed("Unknown screen \(id).")
@@ -215,40 +242,46 @@ enum WalyAgent {
                 return .cancelled
             }
             await WalyDesign.generate(brief, title: nil, screen: screen, roomID: roomID, frame: frame,
-                                      model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+                                      model: model, waly: waly, session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: screen.name, focus: .screen(screen.id))
         case .makeBoard(let brief, let title):
             guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
             await WalyDesign.board(request, title: title, brief: brief, roomID: roomID, frame: frame,
-                                   model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+                                   model: model, waly: waly, session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: title ?? "", focus: .canvas)
         case .draw(let brief):
             guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
-            await WalyDrawing.draw(brief, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+            await WalyDrawing.draw(brief, roomID: roomID, frame: frame, model: model, waly: waly, session: session,
+                                   reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           focus: .canvas)
         case .editElement(let edit):
             guard !marks.isEmpty else { return .failed("Circle the element to change.") }
             var fellBack = false
-            await WalyElementEditor.perform(edit, marks: marks, session: session, frame: frame, model: model, waly: waly) { _ in
+            await WalyElementEditor.perform(edit, marks: marks, session: session, frame: frame, model: model, waly: waly,
+                                            reports: false) { _ in
                 fellBack = true
             }
             if !stillWanted() { return .cancelled }
             if fellBack { return .failed("No circled element to change.") }
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .showSite:
-            await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
+            await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           focus: .canvas)
         case .ask(let question, let answers):
             return .asked(question: question, answers: answers)
         case .say(let text):
             if waly.isCurrent(session), !waly.isStopped(session) {
                 waly.say(.init(text: text, style: .bubble))
             }
-            return .ok(text)
+            return .ok(WalyStepNote(text))
         }
     }
 
@@ -373,24 +406,28 @@ enum WalyAgent {
     /// A handler reports failure through the bubble. A saved doc revision and a site that
     /// still needs starting are the two successes that also leave Waly waiting.
     private static func settled(undoBefore: UUID?, session: Int, model: WorkspaceModel, waly: WalyController,
-                                stillWanted: () -> Bool) -> WalyStepEffect {
+                                stillWanted: () -> Bool, name: String = "", focus: WalyResultFocus = .none) -> WalyStepEffect {
+        func note(_ detail: String, failed: Bool) -> WalyStepEffect {
+            let built = WalyStepNote(detail, name: name, focus: focus)
+            return failed ? .failed(built) : .ok(built)
+        }
         guard stillWanted() else { return .cancelled }
         if let failure = waly.takeJobFailure(session: session) {
             if waly.state == .needsYou { model.walyQuestion = nil }
-            return .failed(failure)
+            return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
-            return .ok("The site isn't running yet.")
+            return note("The site isn't running yet.", failed: false)
         }
         if model.walyDocUndo?.applied.id != undoBefore {
-            return .ok(waly.reply?.text ?? "Updated the doc")
+            return note(waly.reply?.text ?? "Updated the doc", failed: false)
         }
         if waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
-            return .failed(text)
+            return note(text, failed: true)
         }
-        return .ok(waly.reply?.text ?? "Done")
+        return note(waly.reply?.text ?? "Done", failed: false)
     }
 
     private static func json(_ history: [WalyStepRecord]) -> String {
