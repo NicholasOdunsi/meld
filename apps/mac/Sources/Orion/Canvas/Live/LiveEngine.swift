@@ -12,7 +12,9 @@ struct LiveWarmTarget: Equatable, Sendable {
 protocol LiveEngine: AnyObject {
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult
     /// `urgent` is a tap. A warm-up passes false, so a later tap can jump ahead of it.
-    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool,
+                  external: Bool, documentless: Bool) async -> LiveOpenResult
+    func liveRuntime() async -> LiveRuntime?
     /// Pulls a screen that is still queued behind warm-ups out to the front.
     func liveBoost(boardScreenID: String) async
     /// Reads and compiles these screens in the background. Does not open a page.
@@ -31,9 +33,12 @@ extension LiveEngine {
         await liveHistory(session: session, undo: undo, src: nil)
     }
 
-    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult {
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool,
+                  external: Bool, documentless: Bool) async -> LiveOpenResult {
         await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML)
     }
+
+    func liveRuntime() async -> LiveRuntime? { nil }
 
     func liveBoost(boardScreenID: String) async {}
 
@@ -47,28 +52,48 @@ private enum LiveEngineCopy {
 
 extension FrameModel: LiveEngine {
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
-        await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML, versionID: nil, urgent: true)
+        await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML, versionID: nil, urgent: true,
+                       external: false, documentless: false)
     }
 
-    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult {
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool,
+                  external: Bool, documentless: Bool) async -> LiveOpenResult {
         guard visibleStream?.roomID == roomID else { return .error(LiveEngineCopy.loadFailed) }
         var arguments: [String: any Sendable] = [
             "roomId": roomID, "boardScreenId": boardScreenID, "priority": urgent ? "now" : "warm",
         ]
         if let boardHTML { arguments["boardHtml"] = boardHTML }
         if let versionID, UUID(uuidString: versionID) != nil { arguments["versionId"] = versionID.lowercased() }
-        let reply = await liveReply(
-            "return await window.__orionStream?.live?.open({roomId, boardScreenId, priority, ...(typeof boardHtml === \"string\" ? {boardHtml} : {}), ...(typeof versionId === \"string\" ? {versionId} : {})}) ?? null;",
-            arguments: arguments)
-        let result = reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
-        guard case .error = result, visibleStream?.roomID == roomID else { return result }
-        // A page deployed before `priority` and `versionId` existed refuses them. Ask the old way once.
-        var plain: [String: any Sendable] = ["roomId": roomID, "boardScreenId": boardScreenID]
-        if let boardHTML { plain["boardHtml"] = boardHTML }
-        let retry = await liveReply(
-            "return await window.__orionStream?.live?.open({roomId, boardScreenId, ...(typeof boardHtml === \"string\" ? {boardHtml} : {})}) ?? null;",
-            arguments: plain)
-        return retry.map(LiveOpenResult.parse) ?? result
+        if external { arguments["runtime"] = "external" }
+        if documentless { arguments["documentless"] = true }
+        func attempt() async -> LiveOpenResult {
+            let reply = await liveReply(
+                """
+                const live = window.__orionStream?.live;
+                if (!live || (input.runtime && typeof live.runtime !== "function")) return null;
+                return await live.open(input);
+                """, arguments: ["input": arguments])
+            return reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
+        }
+
+        var result = await attempt()
+        // Older pages strictly reject fields they don't know.
+        if external, case .error = result, visibleStream?.roomID == roomID {
+            arguments.removeValue(forKey: "runtime")
+            arguments.removeValue(forKey: "documentless")
+            result = await attempt()
+        }
+        if case .error = result, visibleStream?.roomID == roomID {
+            arguments.removeValue(forKey: "versionId")
+            arguments.removeValue(forKey: "priority")
+            result = await attempt()
+        }
+        return result
+    }
+
+    func liveRuntime() async -> LiveRuntime? {
+        let reply = await liveReply("return await window.__orionStream?.live?.runtime?.() ?? null;", arguments: [:])
+        return reply.flatMap(LiveRuntime.parse)
     }
 
     func liveBoost(boardScreenID: String) async {

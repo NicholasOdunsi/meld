@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { frameSizeForFormFactor, type FormFactor } from "@meld/prototype";
+import type { CompiledScreen } from "@meld/screen-runtime";
 import { assembleScreenDocument } from "@meld/screen-runtime/document";
 import { FIELDS, MAX_TEXT_RUNS } from "@meld/screen-runtime/edit/types";
 import { MAX_SCREEN_SOURCE_BYTES, ScreenFilesSchema, ScreenSourceSchema, type ScreenSource } from "@meld/screen-runtime/source";
@@ -25,10 +26,11 @@ import {
 // edits back. The compiling, editing and saving all reuse what the web Canvas
 // already does. Every answer is a JSON string, like the board handlers.
 export type LiveEngineHandlers = {
+  runtime(): Promise<string>;
   // boardScreenId is the id in the board link, e.g. "ds-<uuid>" or a board-only id.
   // `versionId` lets a screen already compiled at that version open from the cache. `priority` defaults to "now".
-  open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: "now" | "warm" }): Promise<string>;
-  //  → { status: "ok", session: string, document: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
+  open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: OpenPriority; runtime?: "external"; documentless?: boolean }): Promise<string>;
+  //  → { status: "ok", session: string, document?: string, versionId?: string, runtimeHash?: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
   //  | { status: "error", message: string }
   inspect(input: { session: string; src: string }): Promise<string>;
   //  → { status: "ok", fields: Record<Field, FieldState> | null, label: string, tag: string | null }
@@ -60,7 +62,7 @@ export type LiveEngineDeps = {
   // Best-effort name, as the web paste dialog does. Absent in tests.
   nameScreen?: (input: { screenId: string; placeholder: string; source: ScreenSource }) => Promise<unknown>;
   compiler: ScreenCompiler;
-  // The vendored runtime that goes inside every live document.
+  // The vendored runtime shared by live documents.
   runtimeBundle: () => Promise<string>;
   now: () => number;
 };
@@ -84,6 +86,8 @@ const Schemas = {
     boardScreenId: BoardId,
     boardHtml: z.string().max(MAX_SCREEN_HTML_CHARS).optional(),
     versionId: z.string().uuid().optional(),
+    runtime: z.literal("external").optional(),
+    documentless: z.boolean().optional(),
     priority: z.enum(["now", "warm"]).optional(),
   }).strict(),
   inspect: z.object({ session: Session, src: z.string().min(1).max(200) }).strict(),
@@ -128,12 +132,28 @@ export type LiveEngine = LiveEngineHandlers & {
   settle(): Promise<void>;
 };
 
+const EXTERNAL_CSP = FRAME_CSP.replace("script-src 'unsafe-inline'", "script-src 'unsafe-inline' orion-runtime:");
+type Runtime = { js: string; hash: string };
+
 export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngine {
   const sessions = new Map<string, LiveSession>();
 
+  // The runtime and its sha256, worked out once. A failed load is tried again next time.
+  let runtimeOnce: Promise<Runtime> | undefined;
+  function sharedRuntime(): Promise<Runtime> {
+    runtimeOnce ??= deps.runtimeBundle().then(async (js) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(js));
+      return { js, hash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") };
+    }).catch((error: unknown) => {
+      runtimeOnce = undefined;
+      throw error;
+    });
+    return runtimeOnce;
+  }
+
   // Validates the input, then answers with JSON. Nothing escapes as an exception.
   function handler<S extends z.ZodType>(schema: S, run: (input: z.infer<S>) => Promise<unknown>) {
-    return async (input: unknown): Promise<string> => {
+    return async (input?: unknown): Promise<string> => {
       const parsed = schema.safeParse(input);
       if (!parsed.success) return JSON.stringify(failure(SOMETHING_WRONG));
       try {
@@ -154,15 +174,30 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   }
 
   // Live mode: elements are tagged, so a click in the frame says which source element it is.
-  const render = (source: ScreenSource): Promise<Rendered> => compilerCall(async () => {
+  const compile = (source: ScreenSource) => compilerCall(async () => {
     const result = await deps.compiler.compile(source, { tagElements: true });
-    if (!result.ok) return { ok: false, errors: result.errors.length ? result.errors.map(describeIssue) : [NO_COMPILE_REASON] };
-    return { ok: true, document: assembleScreenDocument(result.screen, { csp: FRAME_CSP, runtimeBundle: await deps.runtimeBundle() }) };
+    if (result.ok) return result;
+    return { ok: false as const, errors: result.errors.length ? result.errors.map(describeIssue) : [NO_COMPILE_REASON] };
   });
 
-  // Compiled documents, keyed by the immutable version they were built from.
-  type Prepared = { versionId: string; screenId: string; legacy: boolean; source: ScreenSource; document: string };
-  const byVersion = new Map<string, Prepared>();
+  async function assemble(screen: CompiledScreen, runtime?: Runtime) {
+    return assembleScreenDocument(screen, {
+      csp: runtime ? EXTERNAL_CSP : FRAME_CSP,
+      runtimeBundle: runtime?.js ?? await deps.runtimeBundle(),
+      runtimeSrc: runtime ? `orion-runtime://bundle/${runtime.hash}.js` : undefined,
+    });
+  }
+
+  async function render(source: ScreenSource, runtime?: Runtime): Promise<Rendered> {
+    const result = await compile(source);
+    if (!result.ok) return result;
+    return { ok: true, document: await assemble(result.screen, runtime) };
+  }
+
+  // The queue shares compilation. Only the final document depends on the runtime form.
+  type Prepared = { versionId: string; screenId: string; source: ScreenSource; screen?: CompiledScreen };
+  const compiled = new Map<string, Prepared>();
+  const byVersion = new Map<string, string>();
   const currentByScreen = new Map<string, string>();
   const boardToScreen = new Map<string, string>();
   const replaced = new Set<string>();
@@ -170,46 +205,69 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
 
   function cached(boardScreenId: string, versionHint?: string): Prepared | undefined {
     if (!versionHint) return undefined;
-    const exact = byVersion.get(versionHint);
+    const exact = compiled.get(versionHint);
     if (exact) return exact;
     if (!replaced.has(versionHint)) return undefined;
     const screenId = designScreenIdFromBoardId(boardScreenId) ?? boardToScreen.get(boardScreenId);
     const current = screenId ? currentByScreen.get(screenId) : undefined;
-    return current ? byVersion.get(current) : undefined;
+    return current ? compiled.get(current) : undefined;
   }
 
   function remember(boardScreenId: string, prepared: Prepared): void {
-    byVersion.set(prepared.versionId, prepared);
+    compiled.set(prepared.versionId, prepared);
     currentByScreen.set(prepared.screenId, prepared.versionId);
     boardToScreen.set(boardScreenId, prepared.screenId);
+  }
+
+  function forget(version: string) {
+    compiled.delete(version);
+    byVersion.delete(version);
+    byVersion.delete(version + "|ext");
+    replaced.add(version);
   }
 
   // The saved version replaces the one this session opened. The old document must not be served again.
   function rememberSaved(session: LiveSession, versionId: string): void {
     const previous = session.base;
     if (previous && previous !== versionId) {
-      byVersion.delete(previous);
-      replaced.add(previous);
+      forget(previous);
     }
     if (!session.screenId) return;
     remember(session.screenId, {
       versionId,
       screenId: session.screenId,
-      legacy: false,
       source: { kind: session.kind, entry: session.entry, files: { ...session.files } },
-      document: session.document,
     });
+    byVersion.set(versionId, session.document);
   }
 
-  function opened(prepared: Prepared) {
+  async function documentFor(prepared: Prepared, runtime?: Runtime) {
+    const key = prepared.versionId + (runtime ? "|ext" : "");
+    const hit = byVersion.get(key);
+    if (hit !== undefined) return hit;
+    const screen = prepared.screen ?? await compileForOpen(prepared.source);
+    const document = await assemble(screen, runtime);
+    if (compiled.get(prepared.versionId) === prepared) byVersion.set(key, document);
+    return document;
+  }
+
+  async function compileForOpen(source: ScreenSource) {
+    const result = await compile(source);
+    if (!result.ok) throw new LiveFailure(result.errors[0]);
+    return result.screen;
+  }
+
+  async function opened(prepared: Prepared, documentless: boolean, runtime?: Runtime) {
+    const document = await documentFor(prepared, runtime);
     const { source } = prepared;
     const session = createSession({
       id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
-      screenId: prepared.screenId, base: prepared.versionId, files: source.files, document: prepared.document,
+      screenId: prepared.screenId, base: prepared.versionId, files: source.files, document,
     });
     admit(session);
     return {
-      status: "ok" as const, session: session.id, document: prepared.document, kind: source.kind,
+      status: "ok" as const, session: session.id, document: documentless ? undefined : document, kind: source.kind,
+      runtimeHash: runtime?.hash, versionId: runtime || documentless ? prepared.versionId : undefined,
       files: source.files, entry: source.entry, editable: true,
     };
   }
@@ -226,13 +284,10 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
       if (read.status === "absent") return { absent: true as const };
       if (read.status !== "ok") return null;
       boardToScreen.set(boardScreenId, read.screenId);
-      const hit = byVersion.get(read.versionId);
+      const hit = compiled.get(read.versionId);
       if (hit) return hit;
-      const rendered = await render(read.source);
-      if (!rendered.ok) throw new LiveFailure(rendered.errors[0] ?? LOAD_FAILED);
-      const prepared: Prepared = {
-        versionId: read.versionId, screenId: read.screenId, legacy: read.legacy, source: read.source, document: rendered.document,
-      };
+      const prepared: Prepared = { versionId: read.versionId, screenId: read.screenId, source: read.source };
+      prepared.screen = await compileForOpen(read.source);
       remember(boardScreenId, prepared);
       return prepared;
     });
@@ -272,8 +327,7 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
         }
         if (reply.status === "conflict") {
           if (session.base) {
-            byVersion.delete(session.base);
-            replaced.add(session.base);
+            forget(session.base);
           }
           return { status: "conflict" };
         }
@@ -300,14 +354,18 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   }
 
   return {
+    runtime: handler(z.undefined(), async () => ({ status: "ok", ...await sharedRuntime() })),
     open: handler(Schemas.open, async (input) => {
       if (input.roomId !== roomId) return failure(LOAD_FAILED);
-      const loaded = await load(input.boardScreenId, input.versionId, input.priority ?? "now");
+      const [loaded, runtime] = await Promise.all([
+        load(input.boardScreenId, input.versionId, input.priority ?? "now"),
+        input.runtime === "external" ? sharedRuntime() : undefined,
+      ]);
       if (!loaded) return failure(LOAD_FAILED);
       if ("absent" in loaded) {
         if (input.boardHtml === undefined) return failure(LOAD_FAILED);
         const source: ScreenSource = { kind: "html", entry: "index.html", files: { "index.html": input.boardHtml } };
-        const rendered = await render(source);
+        const rendered = await render(source, runtime);
         if (!rendered.ok) return failure(rendered.errors[0] ?? LOAD_FAILED);
         const session = createSession({
           id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
@@ -316,10 +374,10 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
         admit(session);
         return {
           status: "ok", session: session.id, document: rendered.document, kind: source.kind,
-          files: source.files, entry: source.entry, editable: false,
+          files: source.files, entry: source.entry, editable: false, runtimeHash: runtime?.hash,
         };
       }
-      return opened(loaded);
+      return opened(loaded, !!input.documentless && input.versionId === loaded.versionId, runtime);
     }),
 
     warm: handler(Schemas.warm, async (input) => {

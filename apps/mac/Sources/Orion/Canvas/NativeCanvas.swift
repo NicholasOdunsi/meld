@@ -217,7 +217,7 @@ struct NativeCanvasHost: View {
     /// Opens the screen in the engine, draws it once, and closes it again. Nothing is saved.
     private static func renderLive(engine: any LiveEngine, roomID: String, boardScreenID: String, size: CGSize) async -> NSImage? {
         let opened = await engine.liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: nil)
-        guard case .ok(let session, let document, _, _, _, _) = opened else { return nil }
+        guard case .ok(let session, let document?, _, _, _, _, _, _) = opened else { return nil }
         let image = await ScreenSnapshotter.renderLive(document: document, size: size)
         _ = await engine.liveClose(session: session)
         return image

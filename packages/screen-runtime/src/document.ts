@@ -46,13 +46,16 @@ export const SCREEN_DOCUMENT_DEFAULTS: readonly string[] = [
 /** Assemble a srcdoc document using the embedding application's CSP policy. */
 export function assembleScreenDocument(
   screen: CompiledScreen,
-  env: { csp: string; runtimeBundle: string },
+  env: { csp: string; runtimeBundle: string; runtimeSrc?: string },
 ): string {
-  const csp = env.csp.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const attribute = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   const styles = [...SCREEN_DOCUMENT_DEFAULTS, ...screen.styles]
     .map((css) => `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`).join("");
-  const bootstrap = [env.runtimeBundle, FRAME_BRIDGE_SOURCE, MODULE_LOADER_SOURCE]
-    .map((js) => `<script>${inlineScript(js)}</script>`).join("");
+  const script = (js: string) => `<script>${inlineScript(js)}</script>`;
+  const runtime = env.runtimeSrc === undefined
+    ? script(env.runtimeBundle)
+    : `<script src="${attribute(env.runtimeSrc)}"></script>`;
+  const bootstrap = runtime + script(FRAME_BRIDGE_SOURCE) + script(MODULE_LOADER_SOURCE);
   // HTML scripts stay separate classic scripts: top-level const/let/class are
   // shared between them (inline handlers can call them) and a throwing script
   // doesn't stop the later ones. Errors reach the bridge's window error listener.
@@ -60,8 +63,8 @@ export function assembleScreenDocument(
     ? [...screen.scripts, "window.__orionReady()"]
     : [`try{${screen.scripts.join("\n")}\nwindow.__orionReady()}catch(error){window.__orionReport(error)}`];
   return '<!doctype html>'
-    + `<meta http-equiv="Content-Security-Policy" content="${csp}">`
+    + `<meta http-equiv="Content-Security-Policy" content="${attribute(env.csp)}">`
     + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
     + styles + bootstrap
-    + `<body>${screen.html}${scripts.map((js) => `<script>${inlineScript(js)}</script>`).join("")}</body>`;
+    + `<body>${screen.html}${scripts.map(script).join("")}</body>`;
 }

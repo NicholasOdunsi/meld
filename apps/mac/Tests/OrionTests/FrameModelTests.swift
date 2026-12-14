@@ -74,6 +74,28 @@ final class FakeFrameCommander: FrameCommanding {
 
 @MainActor
 struct FrameModelTests {
+    @Test func liveOpenRetriesOlderSitesWithoutTheNewFields() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let refused = #"{"status":"error","message":"Something went wrong. Try again."}"#
+        let ok = #"{"status":"ok","session":"abc","document":"<main>Hi</main>","kind":"html","files":{"index.html":"<main>Hi</main>"},"entry":"index.html","editable":true}"#
+        commander.stringReplies = [refused, refused, ok]
+        let result = await frame.liveOpen(roomID: "main", boardScreenID: "screen", boardHTML: nil,
+                                          versionID: UUID().uuidString, urgent: true, external: true, documentless: true)
+        #expect(result == LiveOpenResult.parse(ok))
+        let calls = commander.stringCalls.compactMap { $0.arguments["input"] as? [String: Any] }
+        try #require(calls.count == 3)
+        #expect(calls[0]["runtime"] as? String == "external")
+        #expect(calls[0]["documentless"] as? Bool == true)
+        #expect(Set(calls[1].keys) == ["roomId", "boardScreenId", "priority", "versionId"])
+        #expect(Set(calls[2].keys) == ["roomId", "boardScreenId"])
+    }
+
     @Test func walyOpensCanvasAndReportsADrawingAfterItSaves() async throws {
         // The web Canvas confirms a drawing through applyWalyDrawing. The switch now
         // defaults on, so this test asks for the web path instead of holding a stored

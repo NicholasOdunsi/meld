@@ -106,7 +106,7 @@ struct LivePageScaleTests {
 }
 
 @MainActor
-private final class PageLoadWaiter: NSObject, WKNavigationDelegate {
+final class PageLoadWaiter: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<Bool, Never>?
     private var result: Bool?
 

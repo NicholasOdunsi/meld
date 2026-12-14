@@ -57,6 +57,7 @@ struct LiveScreenView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> LiveScreenContainer {
         let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(RuntimeSchemeHandler(store: session.runtimes), forURLScheme: RuntimeSchemeHandler.scheme)
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -111,7 +112,7 @@ struct LiveScreenView: NSViewRepresentable {
         if loading {
             coordinator.loadID = loadID
             coordinator.lastCommandID = commands.map(\.id).max() ?? 0
-            if !document.isEmpty { view.webView.loadHTMLString(document, baseURL: nil) }
+            coordinator.navigation = document.isEmpty ? nil : view.webView.loadHTMLString(document, baseURL: nil)
         }
 
         let signature = "\(Self.describe(state))|\(document.isEmpty)|\(notice)"
@@ -203,6 +204,12 @@ struct LiveScreenView: NSViewRepresentable {
 
     /// Forwards `orion-frame` messages into the native session. Installed before the page's own scripts.
     static let bridgeSource = """
+    window.addEventListener('error', (event) => {
+      const missing = event.target instanceof HTMLScriptElement && event.target.src.startsWith('orion-runtime:');
+      if (missing || (event instanceof ErrorEvent && !window.__orionReport && document.querySelector('script[src^="orion-runtime:"]'))) {
+        window.webkit.messageHandlers.orionLive.postMessage({source:'orion-frame', type:'error', message:'Runtime unavailable'});
+      }
+    }, true);
     window.addEventListener('message', (event) => {
       const data = event.data;
       if (data && data.source === 'orion-frame') window.webkit.messageHandlers.orionLive.postMessage(data);
@@ -214,6 +221,7 @@ struct LiveScreenView: NSViewRepresentable {
         weak var session: LiveScreenSession?
         weak var stillOwner: LiveScreenSession?
         weak var container: LiveScreenContainer?
+        var navigation: WKNavigation?
         var loadID = 0
         var lastCommandID = 0
         var signature = ""
@@ -284,7 +292,7 @@ struct LiveScreenView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let parsed = LiveFrameMessage(body: message.body) else { return }
+            guard session?.loadID == loadID, let parsed = LiveFrameMessage(body: message.body) else { return }
             session?.receive(parsed)
         }
 
@@ -296,13 +304,14 @@ struct LiveScreenView: NSViewRepresentable {
 
         /// The page has loaded. Two animation frames later it has been painted, and the picture can step aside.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard self.navigation === navigation else { return }
             if webView.pageZoom != 1 { webView.pageZoom = 1 }
             textSelectionPlaying = nil
             if let container { place(in: container) }
             let load = loadID
             Task { [weak self, weak webView] in
                 _ = try? await webView?.callAsyncJavaScript(Self.paintScript, contentWorld: .page)
-                guard let self, self.loadID == load else { return }
+                guard let self, self.loadID == load, self.session?.loadID == load else { return }
                 self.session?.markPainted()
             }
         }
