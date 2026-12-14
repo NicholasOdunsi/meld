@@ -23,6 +23,8 @@ struct LiveScreenView: NSViewRepresentable {
     var interactive = true
     /// A hop that failed. Shown on the page that stayed up.
     var notice = ""
+    /// A wheel or pinch over the page. Return true when the canvas took it, so the page doesn't.
+    var forwardWheel: ((NSEvent, CGPoint) -> Bool)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -37,7 +39,7 @@ struct LiveScreenView: NSViewRepresentable {
                 WKUserScript(source: overlay, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         configuration.userContentController.add(context.coordinator, name: "orionLive")
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = LivePageWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -80,6 +82,7 @@ struct LiveScreenView: NSViewRepresentable {
             coordinator.signature = signature
             view.install(session: session, state: state, notice: notice)
         }
+        view.webView.onWheel = forwardWheel
         view.interactive = interactive
         var hot = [CGRect]()
         if !document.isEmpty { hot.append(box) }
@@ -209,9 +212,30 @@ struct LiveScreenView: NSViewRepresentable {
     }
 }
 
+/// The page's web view. A pinch, or ⌘/⌃ with the wheel, goes to the canvas. A plain scroll does too,
+/// unless the page is being used, in which case the page scrolls.
+final class LivePageWebView: WKWebView {
+    /// Point is in the superview, which fills the board. Return true when the canvas took the event.
+    var onWheel: ((NSEvent, CGPoint) -> Bool)?
+
+    override func scrollWheel(with event: NSEvent) {
+        if onWheel?(event, boardPoint(event)) == true { return }
+        super.scrollWheel(with: event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        if onWheel?(event, boardPoint(event)) == true { return }
+        super.magnify(with: event)
+    }
+
+    private func boardPoint(_ event: NSEvent) -> CGPoint {
+        superview?.convert(event.locationInWindow, from: nil) ?? convert(event.locationInWindow, from: nil)
+    }
+}
+
 /// Full-canvas view that holds the page. Clicks outside the frame fall through to the board.
 final class LiveScreenContainer: NSView {
-    let webView: WKWebView
+    let webView: LivePageWebView
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
@@ -222,7 +246,7 @@ final class LiveScreenContainer: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
-    init(webView: WKWebView) {
+    init(webView: LivePageWebView) {
         self.webView = webView
         super.init(frame: .zero)
         outline.wantsLayer = true

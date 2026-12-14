@@ -21,6 +21,9 @@ final class BoardInteraction {
     var spaceHeld = false
     /// Double-click on a screen frame. The canvas wakes that screen.
     var onOpenScreen: (@MainActor (String) -> Void)?
+    /// What a view point is over, and whether that live page is being used. The wheel asks this
+    /// before it zooms, pans, or lets the page scroll.
+    var pointerSurface: (@MainActor (CGPoint) -> (under: CanvasPointerUnder, playing: Bool))?
 
     init(store: BoardStore) { self.store = store }
 
@@ -131,6 +134,33 @@ final class BoardInteraction {
 
     func magnify(by amount: CGFloat, at point: CGPoint) {
         store.camera.setZoom(store.camera.zoom * (1 + Double(amount)), keeping: point)
+    }
+
+    /// Sends a wheel or pinch to the canvas, anchored at `point` (view points). Returns true when the
+    /// canvas took it. A plain scroll over a playing live page returns false so the page can scroll.
+    @discardableResult
+    func takeWheel(_ event: NSEvent, at point: CGPoint) -> Bool {
+        let kind: CanvasWheelEvent = event.type == .magnify ? .magnify : .scroll
+        let sample = pointerSurface?(point) ?? (under: .canvas, playing: false)
+        let route = CanvasWheel.route(
+            kind, command: event.modifierFlags.contains(.command), control: event.modifierFlags.contains(.control),
+            under: sample.under, playing: sample.playing)
+        switch route {
+        case .zoomCanvas:
+            if kind == .magnify {
+                magnify(by: event.magnification, at: point)
+            } else {
+                scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                       modifiers: event.modifierFlags, at: point)
+            }
+            return true
+        case .panCanvas:
+            scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                   modifiers: event.modifierFlags, at: point)
+            return true
+        case .scrollPage:
+            return false
+        }
     }
 
     func keyDown(_ event: NSEvent) -> Bool {

@@ -54,6 +54,7 @@ struct NativeCanvasView: View {
 
     var body: some View {
         let _ = loadedPictures
+        let _ = bindWheel()
         HStack(spacing: 0) {
             board
             InspectorDock(store: store, interaction: interaction, liveSession: live.session, frame: frame)
@@ -152,7 +153,8 @@ struct NativeCanvasView: View {
                     showsPage: showsPage, focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
                     session: session, passThrough: interaction.handleZones(),
                     interactive: isFront && live.incoming == nil,
-                    notice: isFront ? (live.navigationError ?? "") : "")
+                    notice: isFront ? (live.navigationError ?? "") : "",
+                    forwardWheel: { event, point in interaction.takeWheel(event, at: point) })
                     .opacity(isFront ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
                     .allowsHitTesting(isFront)
@@ -174,15 +176,50 @@ struct NativeCanvasView: View {
             hasDocument: !session.document.isEmpty, painted: session.hasPainted)
     }
 
+    /// Tells the wheel what the pointer is over, so a pinch on a design still zooms the canvas.
+    /// The closure keeps the store and the host, not this view, so it doesn't pin the board in memory.
+    private func bindWheel() {
+        let store = store
+        let live = live
+        let frame = frame
+        interaction.pointerSurface = { point in
+            Self.surface(at: point, store: store, live: live, frame: frame)
+        }
+    }
+
+    /// A playing live page is the only place a plain scroll stays in the page. A screen or flow card
+    /// under the pointer still pans or zooms the canvas.
+    private static func surface(
+        at point: CGPoint, store: BoardStore, live: LiveScreenHost, frame: FrameModel
+    ) -> (under: CanvasPointerUnder, playing: Bool) {
+        if let session = live.session, let fit = placement(of: session, store: store, frame: frame), fit.page.contains(point) {
+            return (.livePage, session.usingIt)
+        }
+        let scene = store.camera.toScene(point)
+        guard let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: 0),
+              let element = store.document.element(id: hit) else {
+            return (.canvas, false)
+        }
+        if FlowCardState(element: element) != nil { return (.flowCard, false) }
+        if BoardFactory.screenID(fromLink: element.link) != nil { return (.screen, false) }
+        return (.canvas, false)
+    }
+
     /// The element's box and the live page's place in it, in view points, so the page moves and scales
     /// with the camera. A page of another shape is letterboxed, and its zoom keeps its own CSS width.
     /// On an open flow map the page sits on the screen it shows, so the rest of the map stays clickable.
     private func liveFrame(for session: LiveScreenSession) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
+        Self.placement(of: session, store: store, frame: frame)
+    }
+
+    private static func placement(
+        of session: LiveScreenSession, store: BoardStore, frame: FrameModel
+    ) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
         guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
         let screens = frame.visibleStream?.screens ?? []
         let flows = frame.visibleStream?.flows ?? []
         let size = LiveScreenHost.pageSize(of: session.boardScreenID, in: element, screens: screens)
-        if let node = nodeFrame(of: session, element: element, flows: flows, screens: screens) {
+        if let node = nodeFrame(of: session, element: element, store: store, flows: flows, screens: screens) {
             guard let size, size.width > 0 else { return (node, node, CGFloat(store.camera.zoom)) }
             return (node, node, node.width / size.width)
         }
@@ -195,7 +232,9 @@ struct NativeCanvasView: View {
 
     /// The open map's node for this session, in view points. Nil when the card is folded or the
     /// screen isn't one of the map's nodes.
-    private func nodeFrame(of session: LiveScreenSession, element: BoardElement, flows: [StreamFlow], screens: [StreamScreen]) -> CGRect? {
+    private static func nodeFrame(
+        of session: LiveScreenSession, element: BoardElement, store: BoardStore, flows: [StreamFlow], screens: [StreamScreen]
+    ) -> CGRect? {
         guard let state = FlowCardState(element: element), state.expanded,
               let flow = FlowCards.flow(for: element, flows: flows, screens: screens),
               let map = FlowCards.map(for: element, flow: flow),
