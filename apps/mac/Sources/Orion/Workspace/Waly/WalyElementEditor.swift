@@ -53,7 +53,7 @@ enum WalyElementEditor {
 
     static func finish(_ outcome: Outcome, session: Int, model: WorkspaceModel, waly: WalyController,
                        reports: Bool = true, describe: @escaping @MainActor (Int) async -> Void) async {
-        // A later session hasn't started this edit. An earlier one is a job that kept going.
+        // An earlier session is a job that kept going after a new summon; a later one was never started.
         guard !waly.isStopped(session), session <= waly.session else { return }
         switch outcome {
         case .done:
@@ -67,15 +67,8 @@ enum WalyElementEditor {
                 accept: { next in await describe(next) },
                 answer: { [weak waly] _ in waly?.cancel() }
             )
-            if waly.ownsFigure(session) {
-                waly.say(.init(text: reason, style: .bubble))
-                model.walyQuestion = ask
-                waly.apply(.needsYou)
-            } else {
-                model.pendingWalyQuestion = ask
-                if model.waly == nil { model.waly = .init(text: reason, style: .bubble) }
-                model.presentPendingWalyQuestion(state: waly.state)
-            }
+            if waly.ownsFigure(session) { waly.say(.init(text: reason, style: .bubble)) }
+            WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
         case .fallback:
             await describe(session)
         }

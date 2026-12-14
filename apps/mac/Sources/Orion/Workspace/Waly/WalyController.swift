@@ -72,8 +72,8 @@ final class WalyController {
     @ObservationIgnored private var trackedRoomID: String?
     /// A question from a background job. The next summon shows it; it does not open over the mic.
     @ObservationIgnored private var queuedQuestion: WalyReply?
-    /// The previous request is still finalising the microphone. A new listen waits for it.
-    @ObservationIgnored private var releasingMic = false
+    /// The previous request finalising the microphone. A new listen waits for it.
+    @ObservationIgnored private var micRelease: Task<String, Never>?
 
     static let pillLifetime: Duration = .seconds(4)
 
@@ -184,10 +184,6 @@ final class WalyController {
         guard !isStopped(session) else { return }
         if ownsFigure(session) {
             say(reply)
-            return
-        }
-        if reply.style == .bubble {
-            queuedQuestion = reply
             return
         }
         finishRequest(session: session, result: WalyResultMessage(text: reply.text, focus: .none), allowDone: false)
@@ -472,9 +468,7 @@ final class WalyController {
         micOpen = true
         work = Task { [weak self] in
             guard let self else { return }
-            while self.releasingMic, !Task.isCancelled, self.session == session {
-                try? await Task.sleep(for: .milliseconds(20))
-            }
+            _ = await self.micRelease?.value
             guard self.session == session, !Task.isCancelled else { return }
             do throws(WalyListenerFailure) {
                 try await self.listener.start()
@@ -513,17 +507,18 @@ final class WalyController {
         anchor = pointer
         showCursor(false)
         if reply?.style == .bubble { reply = nil }
-        releasingMic = true
-        work = Task { [weak self] in
+        let release = Task { [weak self] () -> String in
             await previous?.value
+            guard let self else { return "" }
+            let text = await self.listener.stop()
+            if self.session == requestSession { self.micOpen = false }
+            return text
+        }
+        micRelease = release
+        work = Task { [weak self] in
+            let text = await release.value
             guard let self else { return }
             defer { self.background[requestSession] = nil }
-            guard !self.isStopped(requestSession) else {
-                self.finishMicRelease(for: requestSession)
-                return
-            }
-            let text = await self.listener.stop()
-            self.finishMicRelease(for: requestSession)
             // A newer summon leaves this request running. Esc on this session is what stops it.
             guard !self.isStopped(requestSession), !Task.isCancelled else { return }
             guard !text.isEmpty else {
@@ -537,11 +532,6 @@ final class WalyController {
             await self.onSend?(text, strokes)
             self.endPlanningIfUnchanged(session: requestSession)
         }
-    }
-
-    private func finishMicRelease(for requestSession: Int) {
-        if session == requestSession { micOpen = false }
-        releasingMic = false
     }
 
     private func takeQueuedQuestion() -> WalyReply? {

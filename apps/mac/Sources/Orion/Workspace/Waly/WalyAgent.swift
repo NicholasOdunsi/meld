@@ -84,14 +84,7 @@ enum WalyAgent {
                                  history: stop.history, budget: stop.budget)
                 }
             )
-            if waly.ownsFigure(session) {
-                model.walyQuestion = ask
-                waly.apply(.needsYou)
-            } else {
-                model.pendingWalyQuestion = ask
-                if model.waly == nil { model.waly = .init(text: message, style: .bubble) }
-                model.presentPendingWalyQuestion(state: waly.state)
-            }
+            WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
             return true
         }
     }
