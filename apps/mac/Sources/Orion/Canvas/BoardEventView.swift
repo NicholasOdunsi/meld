@@ -1,4 +1,5 @@
 import AppKit
+import OrionAppCore
 import SwiftUI
 
 /// Catches pointer, scroll, pinch and key input over the board and hands it to BoardInteraction.
@@ -24,6 +25,26 @@ final class BoardEventView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The live page, the flow map and the play controls sit above this view, so a pinch or scroll
+    /// over them never arrives here. This watches the window and gives the canvas the wheel first.
+    /// A playing page keeps a plain scroll; everything else zooms or pans, anchored at the pointer.
+    private var wheelMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let wheelMonitor {
+            NSEvent.removeMonitor(wheelMonitor)
+            self.wheelMonitor = nil
+        }
+        guard window != nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            let point = self.convert(event.locationInWindow, from: nil)
+            guard self.bounds.contains(point) else { return event }
+            return self.interaction?.takeWheel(event, at: point) == true ? nil : event
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -55,13 +76,14 @@ final class BoardEventView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        interaction?.scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
-                            modifiers: event.modifierFlags, at: point(event))
+        // The window monitor usually takes this first. This is the same decision when the event
+        // is delivered straight to the board.
+        interaction?.takeWheel(event, at: point(event))
         applyCursor(at: point(event))
     }
 
     override func magnify(with event: NSEvent) {
-        interaction?.magnify(by: event.magnification, at: point(event))
+        interaction?.takeWheel(event, at: point(event))
         applyCursor(at: point(event))
     }
 

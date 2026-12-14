@@ -26,6 +26,39 @@ enum FlowCards {
         guard let state = FlowCardState(element: element) else { return nil }
         return FlowMapLayout.layout(flow: flow, openSides: Set(state.openSides), frameSize: state.foldedSize)
     }
+
+    /// The design screen id (the part after `ds-`) an open map offers at `scene`.
+    /// The node under the point wins. Empty map uses the screen the card has selected
+    /// (`shown`, or the start when nothing has been picked). A folded card returns nil.
+    static func designScreenID(of element: BoardElement, at scene: CGPoint, flows: [StreamFlow], screens: [StreamScreen]) -> String? {
+        guard let state = FlowCardState(element: element), state.expanded,
+              let flow = flow(for: element, flows: flows, screens: screens), flow.kind == .design,
+              let map = map(for: element, flow: flow) else { return nil }
+        let local = CGPoint(x: scene.x - element.x, y: scene.y - element.y)
+        if let hit = map.nodes.first(where: { $0.rect.contains(local) }) {
+            guard let node = flow.nodes.first(where: { $0.key == hit.key }),
+                  let board = PrototypeFlow.boardScreenID(for: node), board.hasPrefix("ds-") else { return nil }
+            return String(board.dropFirst(3))
+        }
+        guard let node = flow.node(key: state.shown),
+              let board = PrototypeFlow.boardScreenID(for: node), board.hasPrefix("ds-") else { return nil }
+        return String(board.dropFirst(3))
+    }
+}
+
+/// A click on a design screen inside an open map. The map stays open and that screen becomes
+/// the one the card shows. A double-click also opens it for tweaking; a later click follows.
+enum FlowMapEditing {
+    @MainActor
+    static func select(_ key: String, cardID: String, flow: PrototypeFlow, tweak: Bool, store: BoardStore, live: LiveScreenHost) {
+        guard flow.kind == .design,
+              let node = flow.nodes.first(where: { $0.key == key }), node.screenID != nil else { return }
+        store.edit { FlowCardShift.choose(key, cardID: cardID, in: &$0, ids: store.ids) }
+        store.select([cardID])
+        let alreadyTweaking = live.session?.elementID == cardID && live.session?.usingIt == false
+        guard tweak || alreadyTweaking, let boardID = PrototypeFlow.boardScreenID(for: node) else { return }
+        live.focus(cardID, on: boardID)
+    }
 }
 
 /// Where a flow card's header row sits, in view points. It keeps its height at every zoom.
@@ -85,8 +118,16 @@ struct FlowCardLayer: View {
                 let sitePlaying = starID.map { playingSite[$0.lowercased()] == card.element.id } ?? false
                 if card.state.expanded, let map = FlowCards.map(for: card.element, flow: card.flow) {
                     FlowMapView(map: map, flow: card.flow, origin: box.origin, zoom: store.camera.zoom,
-                                screenPicture: screenPicture,
-                                onNode: { open(card, key: $0) }, onChip: { showSides(card, of: $0) })
+                                screenPicture: screenPicture, selectedKey: card.state.shown ?? card.flow.start?.key,
+                                onSelect: { key in
+                                    guard card.flow.kind == .design else { open(card, key: key); return }
+                                    FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, tweak: false, store: store, live: live)
+                                },
+                                onOpen: { key in
+                                    guard card.flow.kind == .design else { open(card, key: key); return }
+                                    FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, tweak: true, store: store, live: live)
+                                },
+                                onChip: { showSides(card, of: $0) })
                 } else if card.flow.kind == .site, let node = card.flow.node(key: card.state.shown) {
                     FlowCardSiteContent(
                         element: card.element, flow: card.flow, node: node, starID: starID ?? "",
@@ -154,7 +195,7 @@ struct FlowCardLayer: View {
         store.edit { FlowCardShift.setOpenSides(sides, cardID: card.element.id, mapSize: map.size, in: &$0, ids: store.ids) }
     }
 
-    /// A screen in the open map: fold onto it and start using it. An unbuilt design screen does nothing.
+    /// A site screen in the open map: fold onto it. Design screens stay in the map; see `FlowMapEditing`.
     private func open(_ card: Card, key: String) {
         if card.flow.kind == .design, card.flow.nodes.first(where: { $0.key == key })?.screenID == nil { return }
         store.edit { FlowCardShift.show(key, cardID: card.element.id, in: &$0, ids: store.ids) }

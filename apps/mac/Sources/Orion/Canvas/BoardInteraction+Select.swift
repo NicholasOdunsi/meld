@@ -38,7 +38,10 @@ extension BoardInteraction {
             return
         }
         let keep = modifiers.contains(.shift) ? store.selection : []
-        if !modifiers.contains(.shift) { store.select([]) }
+        if !modifiers.contains(.shift) {
+            foldOpenMaps()
+            store.select([])
+        }
         drag = .marquee(start: scene, additive: keep)
     }
 
@@ -119,6 +122,22 @@ extension BoardInteraction {
               let element = store.document.element(id: id), element.angle == 0, !element.isLocked else { return nil }
         let box = BoardGeometry.box(of: element)
         return (id, box, store.camera.toView(box).insetBy(dx: -4, dy: -4))
+    }
+
+    /// Folds every open flow map back to its card. Fold, Esc, and a click on empty canvas do this.
+    /// Clicking a screen in the map does not.
+    func foldOpenMaps() {
+        let open = store.elements.compactMap { element -> String? in
+            guard !element.isDeleted, FlowCardState(element: element)?.expanded == true else { return nil }
+            return element.id
+        }
+        guard !open.isEmpty else { return }
+        let ids = store.ids
+        store.edit { elements in
+            for id in open {
+                FlowCardShift.setExpanded(false, cardID: id, mapSize: .zero, in: &elements, ids: ids)
+            }
+        }
     }
 
     /// A resize handle under the pointer: one unrotated selected element only.

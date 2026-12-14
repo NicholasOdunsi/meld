@@ -27,6 +27,7 @@ struct NativeCanvasView: View {
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel,
@@ -53,6 +54,7 @@ struct NativeCanvasView: View {
 
     var body: some View {
         let _ = loadedPictures
+        let _ = bindWheel()
         HStack(spacing: 0) {
             board
             InspectorDock(store: store, interaction: interaction, liveSession: live.session, frame: frame)
@@ -78,28 +80,14 @@ struct NativeCanvasView: View {
             FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
                           screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame)
             // Above the catcher, but the page only accepts clicks inside its frame.
-            if let session = live.session, let fit = liveFrame(for: session) {
-                let stage = wakeStage(of: session)
-                if live.pageSize != nil {
-                    // A screen of another shape sits in the middle of the box; the rest is plain canvas.
-                    Rectangle()
-                        .fill(OrionColorRole.canvas.resolve(in: scheme))
-                        .frame(width: fit.box.width, height: fit.box.height)
-                        .position(x: fit.box.midX, y: fit.box.midY)
-                        .allowsHitTesting(false)
-                }
-                LiveScreenView(
-                    document: session.document, loadID: session.loadID, zoom: fit.zoom,
-                    commands: session.hostCommands, box: fit.page, state: session.state, showsPage: stage.showsLivePage,
-                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
-                    session: session, passThrough: interaction.handleZones())
-                    // A new screen gets a new web view, never the last one's page.
-                    .id(ObjectIdentifier(session))
-                if stage.showsOpeningHint {
-                    LiveOpeningHint()
-                        .position(x: fit.page.midX, y: fit.page.midY)
-                        .allowsHitTesting(false)
-                }
+            // A hop keeps every page mounted: the one on screen stays up, the next one paints
+            // out of sight, then they cross-fade. The sleeping picture never shows in between.
+            livePages
+            if live.incoming == nil, let session = live.session, wakeStage(of: session).showsOpeningHint,
+               let fit = liveFrame(for: session) {
+                LiveOpeningHint()
+                    .position(x: fit.page.midX, y: fit.page.midY)
+                    .allowsHitTesting(false)
             }
             ScreenPlayLayer(store: store, live: live, screens: frame.visibleStream?.screens ?? [])
             BoardTextEditor(store: store, interaction: interaction)
@@ -131,6 +119,49 @@ struct NativeCanvasView: View {
         return found
     }
 
+    /// The live pages, back to front. Hidden ones stay mounted so they can paint before they're shown.
+    private var livePages: some View {
+        let front = live.session.map { ObjectIdentifier($0) }
+        return ZStack {
+            if let session = live.session, live.pageSize != nil, let fit = liveFrame(for: session) {
+                // A screen of another shape sits in the middle of the box; the rest is plain canvas.
+                Rectangle()
+                    .fill(OrionColorRole.canvas.resolve(in: scheme))
+                    .frame(width: fit.box.width, height: fit.box.height)
+                    .position(x: fit.box.midX, y: fit.box.midY)
+                    .allowsHitTesting(false)
+            }
+            ForEach(live.mountedPages, id: \.viewID) { session in
+                livePage(session, front: front)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func livePage(_ session: LiveScreenSession, front token: ObjectIdentifier?) -> some View {
+        let isFront = live.session === session
+        let fadingOut = live.retiring === session && session.hasPainted
+        let stage = wakeStage(of: session)
+        // The page leaving stays opaque in its web view so the cross-fade has something to fade.
+        // Everything else stays see-through until it is the page on screen and has painted.
+        let showsPage = isFront ? stage.showsLivePage : fadingOut
+        return Group {
+            if let fit = liveFrame(for: session) {
+                LiveScreenView(
+                    document: session.document, loadID: session.loadID, zoom: fit.zoom,
+                    commands: session.hostCommands, box: fit.page, state: session.state,
+                    showsPage: showsPage, focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
+                    session: session, passThrough: interaction.handleZones(),
+                    interactive: isFront && live.incoming == nil,
+                    notice: isFront ? (live.navigationError ?? "") : "",
+                    forwardWheel: { event, point in interaction.takeWheel(event, at: point) })
+                    .opacity(isFront ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
+                    .allowsHitTesting(isFront)
+            }
+        }
+    }
+
     /// Where the frame is in waking up. The picture stays in front until the page has painted.
     private func wakeStage(of session: LiveScreenSession) -> LiveWakeStage {
         var failed = false
@@ -145,15 +176,78 @@ struct NativeCanvasView: View {
             hasDocument: !session.document.isEmpty, painted: session.hasPainted)
     }
 
+    /// Tells the wheel what the pointer is over, so a pinch on a design still zooms the canvas.
+    /// The closure keeps the store and the host, not this view, so it doesn't pin the board in memory.
+    private func bindWheel() {
+        let store = store
+        let live = live
+        let frame = frame
+        interaction.pointerSurface = { point in
+            Self.surface(at: point, store: store, live: live, frame: frame)
+        }
+    }
+
+    /// A playing live page is the only place a plain scroll stays in the page. A screen or flow card
+    /// under the pointer still pans or zooms the canvas.
+    private static func surface(
+        at point: CGPoint, store: BoardStore, live: LiveScreenHost, frame: FrameModel
+    ) -> (under: CanvasPointerUnder, playing: Bool) {
+        if let session = live.session, let fit = placement(of: session, store: store, frame: frame), fit.page.contains(point) {
+            return (.livePage, session.usingIt)
+        }
+        let scene = store.camera.toScene(point)
+        guard let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: 0),
+              let element = store.document.element(id: hit) else {
+            return (.canvas, false)
+        }
+        if FlowCardState(element: element) != nil { return (.flowCard, false) }
+        if BoardFactory.screenID(fromLink: element.link) != nil { return (.screen, false) }
+        return (.canvas, false)
+    }
+
     /// The element's box and the live page's place in it, in view points, so the page moves and scales
     /// with the camera. A page of another shape is letterboxed, and its zoom keeps its own CSS width.
+    /// On an open flow map the page sits on the screen it shows, so the rest of the map stays clickable.
     private func liveFrame(for session: LiveScreenSession) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
+        Self.placement(of: session, store: store, frame: frame)
+    }
+
+    private static func placement(
+        of session: LiveScreenSession, store: BoardStore, frame: FrameModel
+    ) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
         guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
+        let screens = frame.visibleStream?.screens ?? []
+        let flows = frame.visibleStream?.flows ?? []
+        let size = LiveScreenHost.pageSize(of: session.boardScreenID, in: element, screens: screens)
+        if let node = nodeFrame(of: session, element: element, store: store, flows: flows, screens: screens) {
+            guard let size, size.width > 0 else { return (node, node, CGFloat(store.camera.zoom)) }
+            return (node, node, node.width / size.width)
+        }
         let box = store.camera.toView(BoardGeometry.box(of: element))
         guard box.width >= 1, box.height >= 1 else { return nil }
-        guard let size = live.pageSize, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
+        guard let size, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
         let page = ScreenPlayRoute.letterbox(size, in: box)
         return (box, page, page.width / size.width)
+    }
+
+    /// The open map's node for this session, in view points. Nil when the card is folded or the
+    /// screen isn't one of the map's nodes.
+    private static func nodeFrame(
+        of session: LiveScreenSession, element: BoardElement, store: BoardStore, flows: [StreamFlow], screens: [StreamScreen]
+    ) -> CGRect? {
+        guard let state = FlowCardState(element: element), state.expanded,
+              let flow = FlowCards.flow(for: element, flows: flows, screens: screens),
+              let map = FlowCards.map(for: element, flow: flow),
+              let node = map.nodes.first(where: { box in
+                  guard let item = flow.nodes.first(where: { $0.key == box.key }) else { return false }
+                  return PrototypeFlow.boardScreenID(for: item) == session.boardScreenID
+              }) else { return nil }
+        let scene = CGRect(
+            x: element.x + node.rect.minX, y: element.y + node.rect.minY,
+            width: node.rect.width, height: node.rect.height)
+        let view = store.camera.toView(scene)
+        guard view.width >= 1, view.height >= 1 else { return nil }
+        return view
     }
 
     private var renderer: BoardRenderer {

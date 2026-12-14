@@ -132,8 +132,12 @@ final class FakeLiveEngine: LiveEngine {
     var closes: [String] = []
     var openedScreens: [String] = []
 
+    /// Board screen id → error message. Those screens fail to open; the rest use `opened`.
+    var openErrors: [String: String] = [:]
+
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
         openedScreens.append(boardScreenID)
+        if let message = openErrors[boardScreenID] { return .error(message) }
         return opened
     }
 

@@ -4,7 +4,8 @@ import OrionDesignSystem
 import SwiftUI
 
 /// An open flow card: each screen's picture, the arrows between them with their labels, and "+N more"
-/// chips. Clicking a screen opens it in the folded card; clicking a chip shows its side screens.
+/// chips. Clicking a design screen selects it and leaves the map open; a double-click opens it for
+/// tweaking. A chip shows that node's side screens.
 struct FlowMapView: View {
     let map: FlowMapLayout
     let flow: PrototypeFlow
@@ -13,7 +14,10 @@ struct FlowMapView: View {
     let zoom: Double
     /// A sleeping screen's picture, by board screen id and size on the board.
     let screenPicture: (String, CGSize) -> SleepingScreen
-    let onNode: (String) -> Void
+    /// The node the card is editing. Drawn with the selection colour.
+    var selectedKey: String?
+    let onSelect: (String) -> Void
+    let onOpen: (String) -> Void
     let onChip: (String) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -36,7 +40,8 @@ struct FlowMapView: View {
                     .contentShape(.rect)
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
-                    .onTapGesture { onNode(node.key) }
+                    .onTapGesture(count: 2) { onOpen(node.key) }
+                    .onTapGesture { onSelect(node.key) }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(name(of: node.key))
             }
@@ -92,6 +97,9 @@ struct FlowMapView: View {
                              at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
             }
             context.stroke(shape, with: .color(OrionColorRole.border.resolve(in: scheme)), lineWidth: OrionSize.border)
+            if node.key == selectedKey {
+                context.stroke(shape, with: .color(OrionColorRole.selection.resolve(in: scheme)), lineWidth: OrionSize.focusBorder)
+            }
             if labels, let item {
                 context.draw(Text(item.name).font(nameFont).foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme)),
                              at: CGPoint(x: rect.minX, y: rect.minY - OrionSpacing.xxs), anchor: .bottomLeading)

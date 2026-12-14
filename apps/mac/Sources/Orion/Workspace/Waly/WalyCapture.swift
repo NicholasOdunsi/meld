@@ -75,9 +75,11 @@ enum WalyCapture {
             return nil
         }
         let captured = await capture.capture(pointerArea(around: point))
+        let screenID = await capture.screenID?(point)
         WalyDebugLog.write("pointer on \(tool.rawValue) at \(Int(point.x)),\(Int(point.y)): detail=\(captured.detail ?? "none")")
-        guard captured.detail != nil || captured.png != nil else { return nil }
-        return (WalyCircle(tool: tool, detail: captured.detail), captured.png)
+        guard captured.detail != nil || captured.png != nil || screenID != nil else { return nil }
+        let detail = captured.detail ?? (screenID == nil ? nil : "design screen")
+        return (WalyCircle(tool: tool, detail: detail, screenID: screenID), captured.png)
     }
 
     /// A small picture around the wand; its centre is the wand itself.
@@ -140,10 +142,23 @@ enum WalyCapture {
     static func nativeScreenID(at point: CGPoint, pane: CGRect, frame: FrameModel) -> String? {
         guard let store = board(in: frame) else { return nil }
         let scene = store.camera.toScene(CGPoint(x: point.x - pane.minX, y: point.y - pane.minY))
+        let flows = frame.visibleStream?.flows ?? []
+        let screens = frame.visibleStream?.screens ?? []
         for element in store.elements.reversed() where !element.isDeleted && element.kind == .embeddable {
             let box = BoardGeometry.box(of: element)
-            guard contains(scene, box), let id = BoardFactory.screenID(fromLink: element.link), id.hasPrefix("ds-") else { continue }
-            return String(id.dropFirst(3))
+            guard contains(scene, box) else { continue }
+            if let id = BoardFactory.screenID(fromLink: element.link), id.hasPrefix("ds-") {
+                return String(id.dropFirst(3))
+            }
+            // A flow card is the design screen it has selected, or the node under the point while open.
+            guard FlowCardState(element: element) != nil else { continue }
+            if let id = FlowCards.designScreenID(of: element, at: scene, flows: flows, screens: screens) {
+                return id
+            }
+            if let board = FlowCards.shownBoardScreenID(of: element, flows: flows, screens: screens), board.hasPrefix("ds-") {
+                return String(board.dropFirst(3))
+            }
+            return nil
         }
         return nil
     }

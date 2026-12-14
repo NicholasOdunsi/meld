@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import OrionAppCore
+import OrionDesignSystem
 
 /// One host → frame command. `id` only goes up, so the web view can send each one once.
 struct LiveHostCommand: Equatable {
@@ -47,6 +48,8 @@ final class LiveScreenSession {
     private(set) var canUndo = false
     private(set) var canRedo = false
     private(set) var state: State = .opening
+    /// Stable for the view that hosts this page, so a swap reuses the web view instead of building another.
+    var viewID: ObjectIdentifier { ObjectIdentifier(self) }
     /// Bumps whenever `document` should be loaded again, including when the HTML text is unchanged.
     private(set) var loadID = 0
     private(set) var hostCommands: [LiveHostCommand] = []
@@ -56,7 +59,7 @@ final class LiveScreenSession {
     /// True while the person is using the screen (buttons work) instead of picking an element.
     var usingIt = false {
         didSet {
-            guard usingIt != oldValue, state == .live, !closed else { return }
+            guard usingIt != oldValue, state == .live, !isClosed else { return }
             sendPick(enabled: !usingIt)
         }
     }
@@ -74,14 +77,20 @@ final class LiveScreenSession {
     @ObservationIgnored var onStill: (@MainActor (String) -> Void)?
     /// A button in the page asked for another screen by its key. Only sent while the screen is in use.
     @ObservationIgnored var onGoto: (@MainActor (String) -> Void)?
+    /// The web view has drawn the page. The host swaps to this session once that happens.
+    @ObservationIgnored var onPainted: (@MainActor () -> Void)?
+    /// `open` or the page itself failed. The host keeps the screen that's already up.
+    @ObservationIgnored var onFailed: (@MainActor () -> Void)?
 
     @ObservationIgnored private let roomID: String
     /// The screen this session shows ("ds-<id>" for a design screen). Not always the element's own screen.
     @ObservationIgnored let boardScreenID: String
     @ObservationIgnored private let boardHTML: String?
     @ObservationIgnored private let engine: any LiveEngine
-    @ObservationIgnored private var closed = false
+    @ObservationIgnored private(set) var isClosed = false
     @ObservationIgnored private var didCloseEngine = false
+    /// One open at a time. A pre-warmed page and the hop that claims it share this.
+    @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var reloading = false
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var nextCommandID = 0
@@ -103,9 +112,21 @@ final class LiveScreenSession {
     }
 
     func open() async {
+        if let openTask {
+            await openTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            await self.performOpen()
+        }
+        openTask = task
+        await task.value
+    }
+
+    private func performOpen() async {
         state = .opening
         let result = await engine.liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML)
-        if closed {
+        if isClosed {
             if case .ok(let id, _, _, _, _, _) = result { await closeEngine(id) }
             return
         }
@@ -121,13 +142,16 @@ final class LiveScreenSession {
             state = .live
         case .error(let message):
             state = .failed(message)
+            onFailed?()
         }
     }
 
     /// The web view says the page has been drawn. Shortly after, the page is copied as the sleeping picture.
     func markPainted() {
-        guard !closed else { return }
+        guard !isClosed else { return }
+        let firstPaint = !hasPainted
         hasPainted = true
+        if firstPaint { onPainted?() }
         stillTask?.cancel()
         stillTask = Task { [weak self] in
             try? await Task.sleep(for: Self.stillDelay)
@@ -169,14 +193,14 @@ final class LiveScreenSession {
     func receive(_ message: LiveFrameMessage) {
         switch message {
         case .ready:
-            guard !closed, state == .live else { return }
+            guard !isClosed, state == .live else { return }
             sendPick(enabled: !usingIt)
             if let src = selectOnReady {
                 selectOnReady = nil
                 sendSelect(src)
             }
         case .picked(let src, let label, let epoch, let computed):
-            guard !closed, epoch >= lastPickEpoch else { return }
+            guard !isClosed, epoch >= lastPickEpoch else { return }
             lastPickEpoch = epoch
             let solicited = solicitedSrc == src
             if solicited { solicitedSrc = nil }
@@ -207,8 +231,9 @@ final class LiveScreenSession {
             }
         case .error(let message):
             state = .failed(message)
+            onFailed?()
         case .goto(let key):
-            guard !closed, usingIt else { return }
+            guard !isClosed, usingIt else { return }
             onGoto?(key)
         case .history(let undo):
             track { await self.history(undo: undo) }
@@ -217,9 +242,9 @@ final class LiveScreenSession {
 
     @discardableResult
     func tweak(field: String, value: String, index: Int?) async -> TweakApply {
-        guard let src = picked?.src, !session.isEmpty, !closed, editable else { return .skipped }
+        guard let src = picked?.src, !session.isEmpty, !isClosed, editable else { return .skipped }
         let result = await engine.liveTweak(session: session, src: src, field: field, value: value, index: index)
-        guard !closed, picked?.src == src else { return .skipped }
+        guard !isClosed, picked?.src == src else { return .skipped }
         switch result {
         case .ok(let document, let next, let canUndo, let canRedo):
             apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
@@ -244,9 +269,9 @@ final class LiveScreenSession {
     func redo() async { await history(undo: false) }
 
     func setCode(_ files: [String: String]) async -> LiveCodeResult {
-        guard !session.isEmpty, !closed, editable else { return .error("") }
+        guard !session.isEmpty, !isClosed, editable else { return .error("") }
         let result = await engine.liveSetCode(session: session, files: files)
-        guard !closed else { return result }
+        guard !isClosed else { return result }
         if case .ok(let document) = result {
             self.files = files
             picked = nil
@@ -262,7 +287,7 @@ final class LiveScreenSession {
     }
 
     func close() async {
-        closed = true
+        isClosed = true
         stillTask?.cancel()
         let id = session
         session = ""
@@ -271,7 +296,7 @@ final class LiveScreenSession {
 
     /// Puts the screen back up after it stopped responding. The old engine session is closed first.
     func reload() async {
-        guard !closed, !reloading else { return }
+        guard !isClosed, !reloading else { return }
         reloading = true
         defer { reloading = false }
         let old = session
@@ -287,7 +312,8 @@ final class LiveScreenSession {
         loadID += 1
         state = .opening
         if !old.isEmpty { _ = await engine.liveClose(session: old) }
-        guard !closed else { return }
+        guard !isClosed else { return }
+        openTask = nil
         await open()
     }
 
@@ -295,10 +321,10 @@ final class LiveScreenSession {
     func settled() async { await pending?.value }
 
     private func history(undo: Bool) async {
-        guard !session.isEmpty, !closed else { return }
+        guard !session.isEmpty, !isClosed else { return }
         let src = picked?.src
         let result = await engine.liveHistory(session: session, undo: undo, src: src)
-        guard !closed, picked?.src == src else { return }
+        guard !isClosed, picked?.src == src else { return }
         guard case .ok(let document, let next, let canUndo, let canRedo) = result else { return }
         apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
     }
@@ -307,7 +333,7 @@ final class LiveScreenSession {
         inspectID += 1
         let token = inspectID
         let result = await engine.liveInspect(session: session, src: src)
-        guard token == inspectID, !closed, picked?.src == src else { return }
+        guard token == inspectID, !isClosed, picked?.src == src else { return }
         guard case .ok(let fields, let label, let tag) = result else { return }
         self.fields = fields
         self.tag = tag
@@ -386,14 +412,41 @@ enum LiveScreenRegistry {
 
 /// Owns the single live screen for one board and puts it to sleep when the selection leaves it.
 /// While a screen is in use, its buttons can open other screens in the same element's box.
+/// A hop keeps the page that's up until the next one has painted, then swaps. Up to two neighbours
+/// are opened ahead of time so the next tap doesn't wait on the engine.
 @MainActor
 @Observable
 final class LiveScreenHost {
+    /// How many screens to open ahead of the one on screen.
+    static let preparedLimit = 2
+
     private(set) var session: LiveScreenSession?
+    /// The page opening behind the one on screen. Nil when nothing is on its way.
+    private(set) var incoming: LiveScreenSession?
+    /// The page that just left, kept for the cross-fade, then closed or kept warm.
+    private(set) var retiring: LiveScreenSession?
+    /// Neighbours already opening, so the next tap can swap without waiting. At most `preparedLimit`.
+    private(set) var prepared: [LiveScreenSession] = []
+    /// Set when the page on the way fails. The screen that's up stays; the pill reads this.
+    private(set) var navigationError: String?
     /// Where the playing element has got to after its buttons were followed. Nil on a fresh wake.
     private(set) var route: ScreenPlayRoute?
     /// The live page's own size when its shape doesn't match the element's box; the page letterboxes.
     private(set) var pageSize: CGSize?
+
+    /// Pages the board mounts, back to front. The one on screen is last.
+    var mountedPages: [LiveScreenSession] {
+        var pages: [LiveScreenSession] = []
+        func add(_ page: LiveScreenSession?) {
+            guard let page, !page.isClosed, !pages.contains(where: { $0 === page }) else { return }
+            pages.append(page)
+        }
+        for page in prepared { add(page) }
+        add(incoming)
+        add(retiring)
+        add(session)
+        return pages
+    }
     @ObservationIgnored private let store: BoardStore
     @ObservationIgnored private let engine: any LiveEngine
     /// A live screen's page, as the sleeping picture for the board screen with this id.
@@ -402,6 +455,13 @@ final class LiveScreenHost {
     @ObservationIgnored var screens: @MainActor () -> [StreamScreen] = { [] }
     /// The screen a folded flow card shows, as a board screen id. Nil for anything else. The canvas view supplies it.
     @ObservationIgnored var flowHome: @MainActor (BoardElement) -> String? = { _ in nil }
+    /// Applied when the page on the way has painted.
+    @ObservationIgnored private var pending: Arrival?
+
+    private struct Arrival {
+        var route: ScreenPlayRoute?
+        var pageSize: CGSize?
+    }
 
     init(store: BoardStore, engine: any LiveEngine) {
         self.store = store
@@ -415,7 +475,9 @@ final class LiveScreenHost {
     }
 
     /// What a screen's play button shows: play until the screen is awake and being used, then stop.
+    /// A hop keeps stop for the whole navigation, including while the next page is still opening.
     func playState(of elementID: String) -> ScreenPlayState {
+        if incoming?.elementID == elementID { return .stop }
         guard let session, session.elementID == elementID, !session.isFailed else { return .play }
         return session.usingIt ? .stop : .play
     }
@@ -432,12 +494,19 @@ final class LiveScreenHost {
     func togglePlay(_ elementID: String) {
         if let session, session.elementID == elementID, !session.isFailed {
             if session.usingIt, let route, route.current != route.home {
-                self.route = nil
-                show(route.home, on: elementID, usingIt: false)
+                let home = route.home
+                let painted = session.hasPainted
+                show(home, on: elementID, usingIt: false, route: nil, buffer: painted)
                 return
             }
-            if session.usingIt { route = nil }
+            if session.usingIt {
+                dropIncoming()
+                navigationError = nil
+                route = nil
+                releasePrepared()
+            }
             session.usingIt.toggle()
+            if session.usingIt { refreshPrepared() }
             return
         }
         store.tool = .select
@@ -445,11 +514,24 @@ final class LiveScreenHost {
         wake(elementID, usingIt: true)
     }
 
-    /// ‹: the screen before, in the same box.
+    /// ‹: the screen before, in the same box. The page that's up stays until the previous one has painted.
     func back(_ elementID: String) {
         guard let session, session.elementID == elementID, var route, let previous = route.goBack() else { return }
-        self.route = route
-        show(previous, on: elementID, usingIt: true)
+        show(previous, on: elementID, usingIt: true, route: route, buffer: true)
+    }
+
+    /// Opens `boardScreenID` for tweaking. An open flow map stays as it is; this only changes the page.
+    /// The same element can already be live on another screen: that page stays up until this one paints.
+    func focus(_ elementID: String, on boardScreenID: String) {
+        guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
+        store.tool = .select
+        store.select([elementID])
+        if let session, session.elementID == elementID, session.boardScreenID == boardScreenID, !session.isFailed {
+            session.usingIt = false
+            return
+        }
+        let painted = session?.elementID == elementID && session?.hasPainted == true && session?.isFailed != true
+        show(boardScreenID, on: elementID, usingIt: false, route: nil, buffer: painted)
     }
 
     /// Plays the element from its own screen again, whatever was live on it.
@@ -458,12 +540,12 @@ final class LiveScreenHost {
               let home = homeScreen(of: element) else { return }
         store.tool = .select
         store.select([elementID])
-        route = nil
-        show(home, on: elementID, usingIt: true)
+        let painted = session?.elementID == elementID && session?.hasPainted == true && session?.isFailed != true
+        show(home, on: elementID, usingIt: true, route: nil, buffer: painted)
     }
 
     /// A button in the live screen asked for another screen by its key. A key with no built screen
-    /// says so on the board instead.
+    /// says so on the board instead. The page that's up stays until the next one has painted.
     func follow(_ key: String, from source: LiveScreenSession) {
         guard session === source, source.usingIt else { return }
         guard let target = ScreenPlayRoute.target(forKey: key, among: screens()) else {
@@ -474,8 +556,7 @@ final class LiveScreenHost {
         var next = route ?? ScreenPlayRoute(home: source.boardScreenID)
         guard boardID != next.current else { return }
         next.go(to: boardID)
-        route = next
-        show(boardID, on: source.elementID, usingIt: true)
+        show(boardID, on: source.elementID, usingIt: true, route: next, buffer: true)
     }
 
     func closeIfDeselected(_ selection: Set<String>) {
@@ -485,7 +566,17 @@ final class LiveScreenHost {
 
     /// Puts the screen to sleep. Its page is copied first, so the picture it sleeps with is how it was left.
     func sleep() {
-        guard let closing = session else { return }
+        let closing = session
+        let extras = hiddenSessions(except: closing)
+        incoming = nil
+        pending = nil
+        retiring = nil
+        prepared = []
+        navigationError = nil
+        guard let closing else {
+            Task { for item in extras { await item.close() } }
+            return
+        }
         Task {
             await closing.captureStill()
             if self.session === closing {
@@ -494,6 +585,9 @@ final class LiveScreenHost {
                 self.pageSize = nil
             }
             await closing.close()
+            for item in extras where item !== closing {
+                await item.close()
+            }
         }
     }
 
@@ -506,44 +600,285 @@ final class LiveScreenHost {
         guard let element = store.document.element(id: elementID), !element.isDeleted,
               let home = homeScreen(of: element) else { return }
         if let session, session.elementID == elementID, !session.isFailed { return }
-        route = nil
-        show(home, on: elementID, usingIt: usingIt)
+        show(home, on: elementID, usingIt: usingIt, route: nil, buffer: false)
     }
 
-    /// Opens `boardScreenID` live in the element's box and closes whatever was live before.
-    private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool) {
+    /// Opens `boardScreenID` in the element's box. A buffered hop keeps the current page up until the
+    /// next one has painted, and only then closes it. Waking from sleep replaces the page straight away.
+    private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool, route nextRoute: ScreenPlayRoute?, buffer: Bool) {
         guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
-        let previous = session
-        let next = LiveScreenSession(
-            elementID: elementID, roomID: store.roomID, boardScreenID: boardScreenID,
-            boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html, engine: engine)
+        let size = Self.pageSize(of: boardScreenID, in: element, screens: screens())
+        let next = claimPrepared(boardScreenID) ?? makeSession(elementID: elementID, boardScreenID: boardScreenID)
         // Set before opening, so the page's first "ready" already asks for the right mode.
         next.usingIt = usingIt
+        connect(next, element: element)
+        let keepUp = buffer && session?.elementID == elementID && session?.isFailed != true
+            && session?.isClosed != true && session !== next
+        if keepUp {
+            beginHop(next, route: nextRoute, pageSize: size)
+        } else {
+            presentNow(next, route: nextRoute, pageSize: size)
+        }
+    }
+
+    private func beginHop(_ next: LiveScreenSession, route: ScreenPlayRoute?, pageSize: CGSize?) {
+        navigationError = nil
+        dropIncoming()
+        pending = Arrival(route: route, pageSize: pageSize)
+        incoming = next
+        if next.hasPainted, !next.isClosed, (next.state == .live || next.state == .stuck) {
+            commitHop(next)
+            return
+        }
+        Task { await self.openAndFinish(next) }
+    }
+
+    private func openAndFinish(_ next: LiveScreenSession) async {
+        await next.open()
+        guard incoming === next, !next.isFailed, !next.isClosed else { return }
+        if next.hasPainted { commitHop(next) }
+    }
+
+    /// The next page is on screen. The one it replaced stays through the cross-fade, then closes.
+    private func commitHop(_ next: LiveScreenSession) {
+        guard incoming === next, next.hasPainted, !next.isFailed, !next.isClosed else { return }
+        guard next.state == .live || next.state == .stuck else { return }
+        let arrival = pending
+        let previous = session
+        incoming = nil
+        pending = nil
+        navigationError = nil
+        route = arrival?.route
+        pageSize = arrival?.pageSize
+        session = next
+        if let previous, previous !== next {
+            retiring = previous
+            Task { await self.retire(previous) }
+        }
+        refreshPrepared()
+    }
+
+    private func failIncoming(_ next: LiveScreenSession) {
+        guard incoming === next else { return }
+        let message: String
+        if case .failed(let text) = next.state, !text.isEmpty {
+            message = text
+        } else {
+            message = "This screen could not be loaded."
+        }
+        incoming = nil
+        pending = nil
+        navigationError = message
+        Task { await next.close() }
+    }
+
+    private func retire(_ previous: LiveScreenSession) async {
+        try? await Task.sleep(for: .seconds(OrionMotion.quick))
+        guard !previous.isClosed else { return }
+        if retiring === previous {
+            retiring = nil
+            if shouldKeepWarm(previous) {
+                prepared = prepared + [previous]
+                return
+            }
+        }
+        let kept = previous === session || previous === incoming || retiring === previous
+            || prepared.contains(where: { $0 === previous })
+        if !kept { await previous.close() }
+    }
+
+    /// Wakes from sleep, or switches element: the new page is shown at once, with the opening hint.
+    private func presentNow(_ next: LiveScreenSession, route: ScreenPlayRoute?, pageSize: CGSize?) {
+        dropIncoming()
+        let previous = session
+        let extras = hiddenSessions(except: next)
+        prepared = []
+        retiring = nil
+        pending = nil
+        navigationError = nil
+        self.route = route
+        self.pageSize = pageSize
+        session = next
+        Task {
+            if let previous, previous !== next { await previous.close() }
+            for item in extras where item !== previous && item !== next {
+                await item.close()
+            }
+            guard self.session === next, !next.isClosed else { return }
+            await next.open()
+            guard self.session === next, !next.isClosed, !next.isFailed else { return }
+            self.refreshPrepared()
+        }
+    }
+
+    private func dropIncoming() {
+        guard let dropped = incoming else { return }
+        incoming = nil
+        pending = nil
+        guard dropped !== session, !prepared.contains(where: { $0 === dropped }) else { return }
+        Task { await dropped.close() }
+    }
+
+    private func makeSession(elementID: String, boardScreenID: String) -> LiveScreenSession {
+        LiveScreenSession(
+            elementID: elementID, roomID: store.roomID, boardScreenID: boardScreenID,
+            boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html, engine: engine)
+    }
+
+    private func connect(_ next: LiveScreenSession, element: BoardElement) {
+        let boardScreenID = next.boardScreenID
         next.onSleep = { [weak self, weak next] in
-            guard let self, let next, self.session === next else { return }
-            self.session = nil
-            self.route = nil
-            self.pageSize = nil
+            guard let self, let next else { return }
+            if self.session === next {
+                let extras = self.hiddenSessions(except: next)
+                self.session = nil
+                self.route = nil
+                self.pageSize = nil
+                self.incoming = nil
+                self.pending = nil
+                self.retiring = nil
+                self.prepared = []
+                self.navigationError = nil
+                Task { for item in extras where item !== next { await item.close() } }
+                return
+            }
+            self.prepared = self.prepared.filter { $0 !== next }
+            if self.incoming === next {
+                self.incoming = nil
+                self.pending = nil
+            }
+            if self.retiring === next { self.retiring = nil }
         }
         next.onGoto = { [weak self, weak next] key in
             guard let self, let next else { return }
             self.follow(key, from: next)
         }
+        next.onPainted = { [weak self, weak next] in
+            guard let self, let next else { return }
+            self.commitHop(next)
+        }
+        next.onFailed = { [weak self, weak next] in
+            guard let self, let next else { return }
+            self.failIncoming(next)
+        }
         // Only the element's own linked screen becomes its sleeping picture.
         if boardScreenID == BoardFactory.screenID(fromLink: element.link) {
             next.onStill = { [weak self] html in self?.onStill?(boardScreenID, html) }
         }
-        pageSize = Self.pageSize(of: boardScreenID, in: element, screens: screens())
-        session = next
-        Task {
-            await previous?.close()
-            guard self.session === next else { return }
-            await next.open()
+    }
+
+    private func claimPrepared(_ boardScreenID: String) -> LiveScreenSession? {
+        guard let index = prepared.firstIndex(where: {
+            $0.boardScreenID == boardScreenID && !$0.isFailed && !$0.isClosed
+        }) else { return nil }
+        var copy = prepared
+        let page = copy.remove(at: index)
+        prepared = copy
+        return page
+    }
+
+    /// Opens the screens one tap away from the page on screen, and closes any that no longer are.
+    private func refreshPrepared() {
+        guard let front = session, front.usingIt, !front.isFailed, !front.isClosed, front.state == .live else {
+            releasePrepared()
+            return
+        }
+        let targets = warmIDs(around: front)
+        var keep: [LiveScreenSession] = []
+        var drop: [LiveScreenSession] = []
+        for page in prepared {
+            if targets.contains(page.boardScreenID), !page.isFailed, !page.isClosed {
+                keep.append(page)
+            } else {
+                drop.append(page)
+            }
+        }
+        prepared = keep
+        var room = Self.preparedLimit - prepared.count
+        if let retiring, targets.contains(retiring.boardScreenID), !retiring.isFailed, !retiring.isClosed,
+           retiring.state == .live, !prepared.contains(where: { $0.boardScreenID == retiring.boardScreenID }) {
+            room -= 1
+        }
+        let blocked = Set([front.boardScreenID, incoming?.boardScreenID, retiring?.boardScreenID].compactMap { $0 })
+        guard let element = store.document.element(id: front.elementID), !element.isDeleted else {
+            closeAll(drop)
+            return
+        }
+        for id in targets where room > 0 && !prepared.contains(where: { $0.boardScreenID == id }) && !blocked.contains(id) {
+            let page = makeSession(elementID: front.elementID, boardScreenID: id)
+            page.usingIt = true
+            connect(page, element: element)
+            prepared = prepared + [page]
+            room -= 1
+            Task { await self.finishWarm(page) }
+        }
+        closeAll(drop)
+    }
+
+    private func finishWarm(_ page: LiveScreenSession) async {
+        await page.open()
+        guard prepared.contains(where: { $0 === page }) else { return }
+        if page.isFailed || page.isClosed {
+            prepared = prepared.filter { $0 !== page }
+            await page.close()
         }
     }
 
+    private func shouldKeepWarm(_ page: LiveScreenSession) -> Bool {
+        guard let front = session, front.usingIt, page !== front, page.boardScreenID != front.boardScreenID else { return false }
+        guard !page.isFailed, !page.isClosed, page.state == .live else { return false }
+        guard warmIDs(around: front).contains(page.boardScreenID) else { return false }
+        guard !prepared.contains(where: { $0.boardScreenID == page.boardScreenID }) else { return false }
+        return prepared.count < Self.preparedLimit
+    }
+
+    /// Board screen ids one tap away: the screen's own links, then `data-meld-action` keys in its page.
+    private func warmIDs(around front: LiveScreenSession) -> [String] {
+        let list = screens()
+        var keys: [String] = []
+        if let screen = list.first(where: { ScreenPlayRoute.boardScreenID(for: $0) == front.boardScreenID }) {
+            keys.append(contentsOf: screen.links.map(\.targetKey))
+        }
+        keys.append(contentsOf: ScreenPlayRoute.actionKeys(in: front.document))
+        if let html = store.document.screens.first(where: { $0.id == front.boardScreenID })?.html {
+            keys.append(contentsOf: ScreenPlayRoute.actionKeys(in: html))
+        }
+        var ids: [String] = []
+        for key in keys {
+            guard let target = ScreenPlayRoute.target(forKey: key, among: list) else { continue }
+            let id = ScreenPlayRoute.boardScreenID(for: target)
+            guard id != front.boardScreenID, !ids.contains(id) else { continue }
+            ids.append(id)
+            if ids.count == Self.preparedLimit { break }
+        }
+        return ids
+    }
+
+    private func releasePrepared() {
+        closeAll(prepared)
+        prepared = []
+    }
+
+    private func closeAll(_ pages: [LiveScreenSession]) {
+        let closing = pages.filter { $0 !== session && $0 !== incoming && $0 !== retiring }
+        guard !closing.isEmpty else { return }
+        Task { for page in closing { await page.close() } }
+    }
+
+    private func hiddenSessions(except shown: LiveScreenSession?) -> [LiveScreenSession] {
+        var list: [LiveScreenSession] = []
+        func add(_ page: LiveScreenSession?) {
+            guard let page, page !== shown, !list.contains(where: { $0 === page }) else { return }
+            list.append(page)
+        }
+        for page in prepared { add(page) }
+        add(incoming)
+        add(retiring)
+        return list
+    }
+
     /// A design screen shown in an element that isn't its own keeps its own size when the shapes differ.
-    private static func pageSize(of boardScreenID: String, in element: BoardElement, screens: [StreamScreen]) -> CGSize? {
+    static func pageSize(of boardScreenID: String, in element: BoardElement, screens: [StreamScreen]) -> CGSize? {
         guard boardScreenID != BoardFactory.screenID(fromLink: element.link),
               let screen = screens.first(where: { ScreenPlayRoute.boardScreenID(for: $0) == boardScreenID }) else { return nil }
         return ScreenPlayRoute.pageSize(content: BoardScreenFrames.size(for: screen.formFactor),

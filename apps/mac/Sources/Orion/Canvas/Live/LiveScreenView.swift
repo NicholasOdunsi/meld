@@ -19,6 +19,12 @@ struct LiveScreenView: NSViewRepresentable {
     var session: LiveScreenSession
     /// Board resize handles over the page. Pointer and clicks pass through them to the board.
     var passThrough: [CGRect] = []
+    /// False while a hop is in flight: clicks on the page are swallowed, so the board doesn't take them.
+    var interactive = true
+    /// A hop that failed. Shown on the page that stayed up.
+    var notice = ""
+    /// A wheel or pinch over the page. Return true when the canvas took it, so the page doesn't.
+    var forwardWheel: ((NSEvent, CGPoint) -> Bool)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -33,7 +39,7 @@ struct LiveScreenView: NSViewRepresentable {
                 WKUserScript(source: overlay, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         configuration.userContentController.add(context.coordinator, name: "orionLive")
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = LivePageWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -71,11 +77,13 @@ struct LiveScreenView: NSViewRepresentable {
             if !document.isEmpty { view.webView.loadHTMLString(document, baseURL: nil) }
         }
 
-        let signature = "\(Self.describe(state))|\(document.isEmpty)"
+        let signature = "\(Self.describe(state))|\(document.isEmpty)|\(notice)"
         if coordinator.signature != signature {
             coordinator.signature = signature
-            view.install(session: session, state: state)
+            view.install(session: session, state: state, notice: notice)
         }
+        view.webView.onWheel = forwardWheel
+        view.interactive = interactive
         var hot = [CGRect]()
         if !document.isEmpty { hot.append(box) }
         if let error = view.error, !error.isHidden {
@@ -204,19 +212,41 @@ struct LiveScreenView: NSViewRepresentable {
     }
 }
 
+/// The page's web view. A pinch, or ⌘/⌃ with the wheel, goes to the canvas. A plain scroll does too,
+/// unless the page is being used, in which case the page scrolls.
+final class LivePageWebView: WKWebView {
+    /// Point is in the superview, which fills the board. Return true when the canvas took the event.
+    var onWheel: ((NSEvent, CGPoint) -> Bool)?
+
+    override func scrollWheel(with event: NSEvent) {
+        if onWheel?(event, boardPoint(event)) == true { return }
+        super.scrollWheel(with: event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        if onWheel?(event, boardPoint(event)) == true { return }
+        super.magnify(with: event)
+    }
+
+    private func boardPoint(_ event: NSEvent) -> CGPoint {
+        superview?.convert(event.locationInWindow, from: nil) ?? convert(event.locationInWindow, from: nil)
+    }
+}
+
 /// Full-canvas view that holds the page. Clicks outside the frame fall through to the board.
 final class LiveScreenContainer: NSView {
-    let webView: WKWebView
+    let webView: LivePageWebView
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
+    var interactive = true
     var stopped: NSHostingView<LiveStoppedOverlay>?
     var error: NSHostingView<LiveErrorPill>?
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
-    init(webView: WKWebView) {
+    init(webView: LivePageWebView) {
         self.webView = webView
         super.init(frame: .zero)
         outline.wantsLayer = true
@@ -233,12 +263,15 @@ final class LiveScreenContainer: NSView {
         let local = convert(point, from: superview)
         guard !passThrough.contains(where: { $0.contains(local) }) else { return nil }
         guard hotRects.contains(where: { $0.contains(local) }) else { return nil }
+        // A hop keeps the page where it is but doesn't let the click through to the board.
+        guard interactive else { return self }
         return super.hitTest(point)
     }
 
-    func install(session: LiveScreenSession, state: LiveScreenSession.State) {
+    func install(session: LiveScreenSession, state: LiveScreenSession.State, notice: String) {
         stopped = show(stopped, when: state == .stuck, in: self, content: LiveStoppedOverlay { Task { await session.reload() } })
-        let message = if case .failed(let text) = state { text } else { "" }
+        let failed = if case .failed(let text) = state { text } else { "" }
+        let message = notice.isEmpty ? failed : notice
         error = show(error, when: !message.isEmpty, in: self, content: LiveErrorPill(message: message))
     }
 

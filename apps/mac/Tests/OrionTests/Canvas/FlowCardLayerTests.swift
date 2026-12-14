@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import OrionAppCore
@@ -112,5 +113,120 @@ struct FlowCardLayerTests {
         #expect(session.usingIt)
         #expect(engine.openedScreens == ["ds-bbbb2"])
         withExtendedLifetime(source) {}
+    }
+
+    @Test func clickingAScreenInAnOpenMapKeepsItOpenAndSelectsThatScreen() async throws {
+        let (store, element, model, source) = await openMap()
+        defer { withExtendedLifetime(source) {} }
+        let width = store.document.element(id: element.id)?.width
+        let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
+        FlowMapEditing.select("signup", cardID: element.id, flow: model, tweak: false, store: store, live: host)
+        let state = try #require(cardState(element.id, in: store))
+        #expect(state.expanded)
+        #expect(state.shown == "signup")
+        #expect(store.selection == [element.id])
+        #expect(store.document.element(id: element.id)?.width == width)
+        #expect(host.session == nil)
+    }
+
+    @Test func doubleClickingAMapScreenOpensItForTweakingWithoutFolding() async throws {
+        let (store, element, model, source) = await openMap()
+        defer { withExtendedLifetime(source) {} }
+        let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
+        FlowMapEditing.select("signup", cardID: element.id, flow: model, tweak: true, store: store, live: host)
+        let session = try #require(host.session)
+        #expect(session.boardScreenID == "ds-bbbb2")
+        #expect(!session.usingIt)
+        let opened = try #require(cardState(element.id, in: store))
+        #expect(opened.expanded)
+        #expect(store.selection == [element.id])
+        FlowMapEditing.select("welcome", cardID: element.id, flow: model, tweak: false, store: store, live: host)
+        #expect(host.session?.boardScreenID == "ds-aaaa1")
+        #expect(host.session?.usingIt == false)
+        let followed = try #require(cardState(element.id, in: store))
+        #expect(followed.expanded)
+        #expect(followed.shown == "welcome")
+    }
+
+    @Test func anUnbuiltMapScreenDoesNothing() async throws {
+        let (store, element, _, source) = await openMap()
+        defer { withExtendedLifetime(source) {} }
+        let unbuilt = PrototypeFlow(
+            id: flowID, name: "Onboarding", kind: .design,
+            main: [
+                .init(key: "welcome", name: "Welcome", screenID: "AAAA1", samplePath: nil),
+                .init(key: "later", name: "Later", screenID: nil, samplePath: nil),
+            ],
+            side: [], edges: [])
+        let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
+        FlowMapEditing.select("later", cardID: element.id, flow: unbuilt, tweak: true, store: store, live: host)
+        let state = try #require(cardState(element.id, in: store))
+        #expect(state.expanded)
+        #expect(state.shown == nil)
+        #expect(store.selection.isEmpty)
+        #expect(host.session == nil)
+    }
+
+    @Test func foldEscapeAndAnEmptyClickCloseTheMap() async throws {
+        let (store, element, _, source) = await openMap()
+        defer { withExtendedLifetime(source) {} }
+        let interaction = BoardInteraction(store: store)
+        interaction.mouseDown(at: CGPoint(x: 20, y: 20), modifiers: [], clickCount: 1)
+        #expect(cardState(element.id, in: store)?.expanded == true)
+
+        interaction.mouseDown(at: CGPoint(x: 8000, y: 8000), modifiers: [], clickCount: 1)
+        let folded = try #require(cardState(element.id, in: store))
+        #expect(!folded.expanded)
+        #expect(store.document.element(id: element.id)?.width == 390)
+
+        expand(element.id, in: store)
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53))
+        #expect(interaction.keyDown(escape))
+        #expect(cardState(element.id, in: store)?.expanded == false)
+
+        expand(element.id, in: store)
+        store.edit { FlowCardShift.setExpanded(false, cardID: element.id, mapSize: .zero, in: &$0, ids: store.ids) }
+        #expect(cardState(element.id, in: store)?.expanded == false)
+    }
+
+    @Test func theScreenUnderThePointerIsTheOneWalyPointsAt() throws {
+        let ids = BoardIDs.counting(now: 1)
+        var element = card(ids: ids)
+        var state = try #require(FlowCardState(element: element))
+        state.expanded = true
+        state.write(to: &element)
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 100, y: 100), flows: [flow], screens: screens) == "aaaa1")
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 700, y: 200), flows: [flow], screens: screens) == "bbbb2")
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 500, y: 400), flows: [flow], screens: screens) == "aaaa1")
+        state.shown = "signup"
+        state.write(to: &element)
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 500, y: 400), flows: [flow], screens: screens) == "bbbb2")
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 100, y: 100), flows: [flow], screens: screens) == "aaaa1")
+        state.expanded = false
+        state.write(to: &element)
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 700, y: 200), flows: [flow], screens: screens) == nil)
+    }
+
+    private func cardState(_ id: String, in store: BoardStore) -> FlowCardState? {
+        store.document.element(id: id).flatMap(FlowCardState.init(element:))
+    }
+
+    private func openMap() async -> (BoardStore, BoardElement, PrototypeFlow, FakeBoardSource) {
+        let source = FakeBoardSource()
+        let store = BoardStore(roomID: "room", source: source, ids: .counting(now: 1), clock: { 0 })
+        await store.open()
+        let element = card(ids: store.ids)
+        store.edit { $0.append(element) }
+        expand(element.id, in: store)
+        let model = PrototypeFlow.make(flow: flow, screens: screens)
+        return (store, element, model, source)
+    }
+
+    private func expand(_ cardID: String, in store: BoardStore) {
+        let model = PrototypeFlow.make(flow: flow, screens: screens)
+        let map = FlowMapLayout.layout(flow: model, openSides: [], frameSize: CGSize(width: 390, height: 844))
+        store.edit { FlowCardShift.setExpanded(true, cardID: cardID, mapSize: map.size, in: &$0, ids: store.ids) }
     }
 }

@@ -36,6 +36,42 @@ public struct ScreenPlayRoute: Equatable, Sendable {
         return previous
     }
 
+    /// `data-meld-action` values in markup, in the order they appear. A value that isn't a screen key is left out.
+    public static func actionKeys(in html: String) -> [String] {
+        var keys: [String] = []
+        var search = html.startIndex
+        let marker = "data-meld-action"
+        while let found = html.range(of: marker, range: search..<html.endIndex) {
+            var index = found.upperBound
+            while index < html.endIndex, html[index].isWhitespace { index = html.index(after: index) }
+            guard index < html.endIndex, html[index] == "=" else {
+                search = found.upperBound
+                continue
+            }
+            index = html.index(after: index)
+            while index < html.endIndex, html[index].isWhitespace { index = html.index(after: index) }
+            guard index < html.endIndex else { break }
+            let quote = html[index]
+            let key: Substring
+            if quote == "\"" || quote == "'" {
+                let start = html.index(after: index)
+                guard let end = html[start...].firstIndex(of: quote) else { break }
+                key = html[start..<end]
+                search = html.index(after: end)
+            } else {
+                let start = index
+                while index < html.endIndex, html[index] != ">", !html[index].isWhitespace {
+                    index = html.index(after: index)
+                }
+                key = html[start..<index]
+                search = index
+            }
+            let text = String(key)
+            if BoardDocument.isValidScreenID(text) { keys.append(text) }
+        }
+        return keys
+    }
+
     /// The built design screen a button's key points at.
     public static func target(forKey key: String, among screens: [StreamScreen]) -> StreamScreen? {
         screens.first { $0.state == .built && $0.screenKey == key }

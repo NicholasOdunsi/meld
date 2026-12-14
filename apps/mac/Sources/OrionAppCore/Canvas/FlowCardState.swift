@@ -89,6 +89,16 @@ public enum FlowCardShift {
         resize(cardID: cardID, to: mapSize, in: &elements, ids: ids)
     }
 
+    /// Remembers `key` as the screen an open map is editing, and leaves the map open.
+    /// A folded card ignores it: folding onto a screen is `show`.
+    public static func choose(_ key: String, cardID: String, in elements: inout [BoardElement], ids: BoardIDs) {
+        guard let index = elements.firstIndex(where: { $0.id == cardID && !$0.isDeleted }),
+              var state = FlowCardState(element: elements[index]), state.expanded else { return }
+        state.shown = key
+        state.write(to: &elements[index])
+        elements[index].touch(nowMilliseconds: ids.nowMilliseconds(), nonce: ids.makeNonce())
+    }
+
     /// Folds the card onto one of its screens (nil = the start screen).
     public static func show(_ key: String?, cardID: String, in elements: inout [BoardElement], ids: BoardIDs) {
         guard let index = elements.firstIndex(where: { $0.id == cardID && !$0.isDeleted }),
