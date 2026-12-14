@@ -50,6 +50,47 @@ enum WalyDesign {
         return PlanDoc(title: String(title.prefix(200)), text: String(text.prefix(planDocLimit)))
     }
 
+    /// The name spoken in the bubble and written on the Canvas screen.
+    static func boardLabel(_ title: String?) -> String {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return String((name.isEmpty ? "Board" : name).prefix(120))
+    }
+
+    static func boardMakingText(_ title: String?) -> String {
+        "Making \(boardLabel(title))…"
+    }
+
+    static func boardAddedText(_ title: String?) -> String {
+        "Added \(boardLabel(title)) to Canvas"
+    }
+
+    /// One wide board for the single-screen generator. The chooser's brief says what to show;
+    /// this does not pick a board type. The open doc is included by the same rule as `brief`.
+    static func boardInstruction(_ request: String, brief: String, docTitle: String?, docText: String?,
+                                 docsFocused: Bool) -> String {
+        let limit = 4_000
+        let rule = "Make ONE wide board on a single desktop screen. Do not build app screens, a user flow, or more than one screen."
+        var text = rule
+        func append(_ header: String, _ body: String) {
+            let room = limit - text.count - header.count
+            guard room > 0 else { return }
+            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            text += header + String(trimmed.prefix(room))
+        }
+        append("\n\nWhat the board should show:\n", brief)
+        append("\n\nThe owner said:\n", request)
+        guard pointsAtDoc(request) || docsFocused,
+              let body = docText?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty else {
+            return String(text.prefix(limit))
+        }
+        let title = docTitle?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
+        let header = "\n\nBase the board on this document, “\(String(title.prefix(200)))”. Use its names and content:\n"
+        let room = limit - text.count - header.count
+        guard room > 200 else { return String(text.prefix(limit)) }
+        return text + header + String(body.prefix(room))
+    }
+
     static func planningText(_ title: String?) -> String {
         "Planning \(title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "your flow")…"
     }
@@ -217,6 +258,79 @@ enum WalyDesign {
             try? await Task.sleep(for: poll)
         }
         fail("The flow is taking longer than expected. Check Canvas for the result.")
+    }
+
+    /// One wide board from the single-screen generator: the owner's words, the chooser's brief,
+    /// and the open doc. Not a flow, and not app screens.
+    static func board(_ request: String, title: String?, brief: String, roomID: String,
+                      frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
+                      poll: Duration = .seconds(2)) async {
+        let cancels = waly.cancels
+        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
+        func owns() -> Bool { waly.isCurrent(session) }
+        func current() -> Bool { wanted() && owns() }
+        func fail(_ text: String) {
+            guard current() else { return }
+            waly.say(.init(text: text, style: .bubble))
+            waly.apply(.needsYou)
+        }
+
+        guard current() else { return }
+        model.dismissWalyActions()
+        guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
+            fail("Close a pane to make room for Canvas.")
+            return
+        }
+        waly.apply(.working)
+        let action = boardMakingText(title)
+        let started = ContinuousClock.now
+        func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
+        waly.say(.init(text: progress(), style: .bubble))
+        let open = model.docs.current?.doc
+        let instruction = boardInstruction(request, brief: brief, docTitle: open?.title, docText: open?.body,
+                                          docsFocused: model.focused == .docs && model.droppedFile == nil)
+        let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
+                                               name: boardLabel(title), screenID: nil)
+        guard current() else { return }
+        guard case .queued(let taskID) = start else {
+            if case .failed(let message) = start { fail(message) }
+            else { fail("The design couldn’t be started. Try again.") }
+            return
+        }
+
+        let deadline = ContinuousClock.now + .seconds(600)
+        while wanted(), ContinuousClock.now < deadline {
+            let status = await frame.walyDesignStatus(roomID: roomID, taskID: taskID)
+            guard wanted() else { return }
+            switch status {
+            case .ready(let screenID, let promoted):
+                guard promoted else {
+                    fail("I saved a version, but another update took priority. You can find it in the screen’s version history.")
+                    return
+                }
+                let pill = boardAddedText(title)
+                guard owns() else {
+                    if waly.state == .resting { waly.say(.pill(pill)) }
+                    return
+                }
+                model.request(.canvas)
+                guard model.panes.tools.contains(.canvas) else {
+                    fail("Your board is saved. Close a pane to make room for Canvas.")
+                    return
+                }
+                frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                waly.say(.pill(pill))
+                waly.apply(.done)
+                return
+            case .failed(let message):
+                fail(message)
+                return
+            case .queued, .pending:
+                try? await Task.sleep(for: poll)
+                if current() { waly.updateProgress(progress()) }
+            }
+        }
+        fail("The board is taking longer than expected. Check Canvas for the result.")
     }
 }
 

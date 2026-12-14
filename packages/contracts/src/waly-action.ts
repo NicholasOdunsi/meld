@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const WalyActionSchema = z.enum([
-  "site_to_canvas", "prototype", "edit_screen", "write_doc", "edit_doc", "draw", "edit_element", "answer",
+  "site_to_canvas", "prototype", "board", "edit_screen", "write_doc", "edit_doc", "draw", "edit_element", "answer",
 ]);
 
 const WalyElementEditSchema = z.object({
@@ -16,17 +16,20 @@ const kindsNeedingValue = new Set(["text", "color", "backgroundColor", "fontSize
 export const WalyActionResultSchema = z.object({
   action: WalyActionSchema,
   title: z.string().trim().min(1).max(120).nullish(),
+  // What a board should show. The chooser writes it; null for every other action.
+  brief: z.string().trim().min(1).max(1_000).nullish(),
   confidence: z.number().min(0).max(1),
   edit: WalyElementEditSchema.nullish(),
 }).strict().refine((result) => {
   const edit = result.edit;
   if ((result.action === "edit_element") !== (edit != null)) return false;
+  if ((result.action === "board") !== (result.brief != null)) return false;
   if (!edit) return true;
   if (edit.kind === "move") return edit.position != null;
   if (edit.kind === "insert") return edit.snippet != null;
   if (kindsNeedingValue.has(edit.kind)) return edit.value != null;
   return true;
-}, "edit is present exactly when action is edit_element. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
+}, "edit is present exactly when action is edit_element. brief is present exactly when action is board. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
 export type WalyActionResult = z.infer<typeof WalyActionResultSchema>;
 
 export const WalyDocResultSchema = z.object({

@@ -233,6 +233,21 @@ struct WorkspaceScreen: View {
                             controller.apply(.needsYou)
                         } else { await design(session) }
                         return
+                    case .board(let title, let brief, let confirm):
+                        let layOut: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                            guard let controller, let model else { return }
+                            await WalyDesign.board(spoken, title: title, brief: brief, roomID: roomID,
+                                                   frame: frame, model: model, waly: controller, session: nextSession)
+                        }
+                        if confirm {
+                            model.walyQuestion = .init(
+                                message: "Would you like me to put this on Canvas?",
+                                button: "Put it on Canvas", accept: layOut,
+                                answer: { await send($0, true) }
+                            )
+                            controller.apply(.needsYou)
+                        } else { await layOut(session) }
+                        return
                     case .editScreen(let confirm):
                         guard let screen = WalyDesign.selectedScreen(circles: circles, screens: frame.visibleStream?.screens ?? []) else {
                             model.dismissWalyActions()
