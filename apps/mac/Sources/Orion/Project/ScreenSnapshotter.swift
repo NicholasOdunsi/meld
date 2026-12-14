@@ -7,6 +7,7 @@ enum ScreenSnapshotter {
     /// `growsTo` lets a page taller than `size` be captured whole, up to that height.
     static func render(html: String, size: CGSize, growsTo maxHeight: CGFloat? = nil) async -> NSImage? {
         let configuration = WKWebViewConfiguration()
+        configuration.preferences.minimumFontSize = 0
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
         let window = NSWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: size.width, height: size.height),
@@ -43,6 +44,7 @@ extension ScreenSnapshotter {
     static func renderLive(document: String, size: CGSize) async -> NSImage? {
         let ready = LiveReadyHandler()
         let configuration = WKWebViewConfiguration()
+        configuration.preferences.minimumFontSize = 0
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.addUserScript(
@@ -76,6 +78,7 @@ extension ScreenSnapshotter {
     /// offscreen window at `size`, waits for the load plus `settle`, then takes the picture.
     static func renderSite(url: URL, size: CGSize, settle: Duration = .milliseconds(800)) async -> NSImage? {
         let configuration = WKWebViewConfiguration()
+        configuration.preferences.minimumFontSize = 0
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
         let window = NSWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: size.width, height: size.height),

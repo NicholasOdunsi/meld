@@ -34,6 +34,9 @@ struct LiveScreenView: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         configuration.userContentController.addUserScript(script)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.layoutLockSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.preferences.minimumFontSize = 0
         if let overlay = Self.overlaySource {
             configuration.userContentController.addUserScript(
                 WKUserScript(source: overlay, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -51,13 +54,17 @@ struct LiveScreenView: NSViewRepresentable {
     func updateNSView(_ view: LiveScreenContainer, context: Context) {
         let coordinator = context.coordinator
         coordinator.session = session
+        coordinator.container = view
         LiveScreenRegistry.current = session
-        coordinator.zoom = zoom
-        view.webView.pageZoom = zoom
-        view.webView.frame = box
+        coordinator.visualBox = box
+        coordinator.showsPage = showsPage && !document.isEmpty
         view.webView.isHidden = document.isEmpty
-        // Kept in the window but see-through until the page has painted, so it still lays out and paints.
-        view.webView.alphaValue = showsPage ? 1 : 0
+        let now = Date().timeIntervalSinceReferenceDate
+        let wasLive = coordinator.presentation.mode == .live
+        let zoomMoved = coordinator.presentation.note(zoom: Double(zoom), at: now)
+        if zoomMoved, wasLive { coordinator.captureStill() }
+        if zoomMoved { coordinator.armSettle() }
+        coordinator.apply(to: view)
         if coordinator.stillOwner !== session {
             coordinator.stillOwner = session
             session.stillProvider = { [weak webView = view.webView] in
@@ -96,7 +103,7 @@ struct LiveScreenView: NSViewRepresentable {
         view.passThrough = passThrough
         CanvasCirclePages.update(
             view.webView, elementID: session.elementID, taskID: nil, closesStarPreview: false,
-            frame: box, cssZoom: Double(zoom), snapshotScale: 1,
+            frame: box, cssZoom: Double(zoom), snapshotScale: Double(zoom),
             active: !document.isEmpty && !view.webView.isHidden
         )
 
@@ -151,6 +158,17 @@ struct LiveScreenView: NSViewRepresentable {
             + ";\nwindow.__orionPreviewEdit?.setEnabled(false);\n})();\n"
     }()
 
+    /// Stops WebKit from enlarging text to a minimum size, which would wrap lines the layout didn't.
+    static let layoutLockSource = """
+    (() => {
+      const style = document.createElement('style');
+      style.textContent = 'html{-webkit-text-size-adjust:100% !important;text-size-adjust:100% !important;}';
+      const add = () => document.documentElement && document.documentElement.appendChild(style);
+      if (document.documentElement) add();
+      else document.addEventListener('DOMContentLoaded', add);
+    })();
+    """
+
     /// Forwards `orion-frame` messages into the native session. Installed before the page's own scripts.
     static let bridgeSource = """
     window.addEventListener('message', (event) => {
@@ -163,24 +181,84 @@ struct LiveScreenView: NSViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         weak var session: LiveScreenSession?
         weak var stillOwner: LiveScreenSession?
+        weak var container: LiveScreenContainer?
         var loadID = 0
         var lastCommandID = 0
         var signature = ""
-        var zoom: CGFloat = 1
+        var visualBox: CGRect = .zero
+        var showsPage = true
+        var presentation = LiveZoomPresentation()
+        private var settleToken = 0
+
+        /// Puts the page at its CSS size, scaled to `visualBox`, or leaves a still in front while zoom is moving.
+        func apply(to view: LiveScreenContainer) {
+            view.webView.pageZoom = 1
+            if view.webView.magnification != 1 { view.webView.magnification = 1 }
+            let box = visualBox
+            switch presentation.mode {
+            case .snapshot:
+                view.still.frame = box
+                view.still.isHidden = view.still.image == nil
+                view.webView.alphaValue = 0
+            case .live:
+                let scale = presentation.zoom
+                let layout = LiveZoomPresentation.layoutSize(visual: box.size, zoom: scale)
+                view.webView.setFrameOrigin(box.origin)
+                view.webView.setFrameSize(box.size)
+                view.webView.setBoundsSize(layout)
+                let screen = view.window?.backingScaleFactor ?? 2
+                view.webView.layer?.contentsScale = screen * max(scale, 0.01)
+                view.webView.alphaValue = showsPage ? 1 : 0
+                view.still.isHidden = true
+            }
+        }
+
+        func place(in view: LiveScreenContainer) { apply(to: view) }
+
+        /// Photographs the page once as a zoom starts, so the still can scale without asking WebKit to lay out again.
+        func captureStill() {
+            guard let webView = container?.webView, webView.bounds.width > 1, webView.bounds.height > 1 else { return }
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = webView.bounds
+            Task { @MainActor [weak self, weak webView] in
+                guard let webView else { return }
+                let image = try? await webView.takeSnapshot(configuration: configuration)
+                guard let self, let image, self.presentation.mode == .snapshot, let container = self.container else { return }
+                container.still.image = image
+                container.still.frame = self.visualBox
+                container.still.isHidden = false
+                container.webView.alphaValue = 0
+            }
+        }
+
+        /// Brings the live page back once the zoom has been still for the settle delay.
+        func armSettle() {
+            settleToken &+= 1
+            let token = settleToken
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(LiveZoomPresentation.settleDelay))
+                guard let self, self.settleToken == token else { return }
+                self.presentation.settle(at: Date().timeIntervalSinceReferenceDate)
+                guard self.presentation.mode == .live, let container = self.container else { return }
+                self.apply(to: container)
+            }
+        }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let parsed = LiveFrameMessage(body: message.body) else { return }
             session?.receive(parsed)
         }
 
-        /// Page zoom is set again once a page has started, so a load can't leave it at the wrong scale.
+        /// A load must not turn the camera zoom back into a CSS zoom. Layout stays at CSS size.
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            if webView.pageZoom != zoom { webView.pageZoom = zoom }
+            if webView.pageZoom != 1 { webView.pageZoom = 1 }
+            if let container { place(in: container) }
         }
 
         /// The page has loaded. Two animation frames later it has been painted, and the picture can step aside.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if webView.pageZoom != zoom { webView.pageZoom = zoom }
+            if webView.pageZoom != 1 { webView.pageZoom = 1 }
+            if let container { place(in: container) }
             let load = loadID
             Task { [weak self, weak webView] in
                 _ = try? await webView?.callAsyncJavaScript(Self.paintScript, contentWorld: .page)
@@ -236,6 +314,8 @@ final class LivePageWebView: WKWebView {
 /// Full-canvas view that holds the page. Clicks outside the frame fall through to the board.
 final class LiveScreenContainer: NSView {
     let webView: LivePageWebView
+    /// The page photographed at the start of a zoom, scaled to the frame until the zoom settles.
+    let still = ZoomStillView()
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
@@ -252,7 +332,9 @@ final class LiveScreenContainer: NSView {
         outline.wantsLayer = true
         outline.layer?.borderWidth = 2
         outline.layer?.shadowOpacity = 0
+        still.isHidden = true
         addSubview(webView)
+        addSubview(still)
         addSubview(outline)
     }
 
@@ -286,6 +368,23 @@ final class LiveScreenContainer: NSView {
         host.isHidden = false
         if host.superview == nil { parent.addSubview(host) }
         return host
+    }
+}
+
+/// A still of the live page. It does not take clicks, so a pinch keeps zooming the canvas.
+final class ZoomStillView: NSView {
+    var image: NSImage? {
+        didSet { needsDisplay = true }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, dirtyRect.intersects(bounds) else { return }
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
 
