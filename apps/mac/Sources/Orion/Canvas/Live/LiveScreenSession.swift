@@ -96,7 +96,12 @@ final class LiveScreenSession {
     @ObservationIgnored private var wantsNow = false
     @ObservationIgnored private let engine: any LiveEngine
     @ObservationIgnored private(set) var isClosed = false
-    @ObservationIgnored private var didCloseEngine = false
+    @ObservationIgnored let runtimes: RuntimeStore
+    @ObservationIgnored private let documents: ScreenDocumentStore
+    @ObservationIgnored private var attachment: Task<Void, Never>?
+    @ObservationIgnored private var paintTimeout: Task<Void, Never>?
+    @ObservationIgnored private var externalHash: String?
+    @ObservationIgnored private var ready = false
     /// One open at a time. A pre-warmed page and the hop that claims it share this.
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var reloading = false
@@ -111,7 +116,10 @@ final class LiveScreenSession {
     @ObservationIgnored private static let stillDelay = Duration.milliseconds(800)
     @ObservationIgnored private static let stillTimeout = Duration.seconds(1)
 
-    init(elementID: String, roomID: String, boardScreenID: String, boardHTML: String?, versionID: String? = nil, engine: any LiveEngine) {
+    init(elementID: String, roomID: String, boardScreenID: String, boardHTML: String?, versionID: String? = nil,
+         engine: any LiveEngine, documents: ScreenDocumentStore = .shared, runtimes: RuntimeStore = .shared) {
+        self.documents = documents
+        self.runtimes = runtimes
         self.elementID = elementID
         self.roomID = roomID
         self.boardScreenID = boardScreenID
@@ -130,6 +138,7 @@ final class LiveScreenSession {
             return
         }
         let task = Task { @MainActor in
+            guard !Task.isCancelled, !self.isClosed else { return }
             await self.performOpen()
         }
         openTask = task
@@ -138,32 +147,104 @@ final class LiveScreenSession {
 
     private func performOpen() async {
         state = .opening
-        let result = await engine.liveOpen(
-            roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML,
-            versionID: versionHint, urgent: wantsNow)
-        if isClosed {
-            if case .ok(let id, _, _, _, _, _) = result { await closeEngine(id) }
+        if let version = versionHint.flatMap(UUID.init(uuidString:)),
+           let page = await documents.read(versionID: version), await runtimes.contains(page.runtimeHash) {
+            guard !isClosed, !Task.isCancelled else { return }
+            kind = page.kind
+            files = page.files
+            entry = page.entry
+            editable = page.editable
+            show(page.document, hash: page.runtimeHash)
+            attachment = Task { await self.requestOpen(external: true, cached: version) }
             return
         }
+        await requestOpen(external: true)
+    }
+
+    private func requestOpen(external: Bool, cached: UUID? = nil) async {
+        guard !isClosed, !Task.isCancelled else { return }
+        let result = await engine.liveOpen(
+            roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML,
+            versionID: versionHint, urgent: wantsNow, external: external, documentless: cached != nil)
         switch result {
-        case .ok(let id, let document, let kind, let files, let entry, let editable):
+        case .ok(let id, let html, let kind, let files, let entry, let editable, let version, let hash):
+            guard !isClosed, !Task.isCancelled else {
+                _ = await engine.liveClose(session: id)
+                return
+            }
+            if let hash, html != nil {
+                let available = await runtimes.ensure(hash) { [engine] in await engine.liveRuntime() }
+                guard available, !isClosed, !Task.isCancelled else {
+                    _ = await engine.liveClose(session: id)
+                    if external { await requestOpen(external: false) }
+                    return
+                }
+            }
+            if let html {
+                show(html, hash: hash)
+            } else if cached == nil || cached != version {
+                _ = await engine.liveClose(session: id)
+                if external { await requestOpen(external: false) }
+                return
+            }
             session = id
             self.kind = kind
             self.files = files
             self.entry = entry
             self.editable = editable
-            self.document = document
-            loadID += 1
-            state = .live
+            if let version, let hash, let html {
+                let page = CachedScreenDocument(runtimeHash: hash, document: html, kind: kind, files: files, entry: entry, editable: editable)
+                await documents.save(page, versionID: version)
+            }
         case .error(let message):
-            state = .failed(message)
-            onFailed?()
+            guard !isClosed, !Task.isCancelled else { return }
+            if document.isEmpty {
+                state = .failed(message)
+                onFailed?()
+            } else {
+                editable = false
+            }
+        }
+    }
+
+    private func show(_ html: String, hash: String?) {
+        paintTimeout?.cancel()
+        document = html
+        loadID += 1
+        state = .live
+        externalHash = hash
+        hasPainted = false
+        ready = false
+        guard hash != nil else { return }
+        paintTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.retryInline()
+        }
+    }
+
+    private func retryInline() {
+        guard let hash = externalHash, !isClosed else { return }
+        externalHash = nil
+        paintTimeout?.cancel()
+        attachment?.cancel()
+        let old = session
+        session = ""
+        document = ""
+        loadID += 1
+        hasPainted = false
+        state = .opening
+        openTask = Task {
+            await runtimes.reject(hash)
+            if !old.isEmpty { _ = await engine.liveClose(session: old) }
+            await requestOpen(external: false)
         }
     }
 
     /// The web view says the page has been drawn. Shortly after, the page is copied as the sleeping picture.
     func markPainted() {
-        guard !isClosed else { return }
+        guard !isClosed, state != .opening else { return }
+        if ready { paintTimeout?.cancel() }
         let firstPaint = !hasPainted
         hasPainted = true
         if firstPaint { onPainted?() }
@@ -215,6 +296,8 @@ final class LiveScreenSession {
         switch message {
         case .ready:
             guard !isClosed, state == .live else { return }
+            ready = true
+            if hasPainted { paintTimeout?.cancel() }
             sendPick(enabled: !usingIt)
             if let src = selectOnReady {
                 selectOnReady = nil
@@ -251,6 +334,11 @@ final class LiveScreenSession {
                 self.onSleep?()
             }
         case .error(let message):
+            guard !isClosed, state != .opening else { return }
+            if externalHash != nil, !ready {
+                retryInline()
+                return
+            }
             state = .failed(message)
             onFailed?()
         case .goto(let key):
@@ -263,6 +351,7 @@ final class LiveScreenSession {
 
     @discardableResult
     func tweak(field: String, value: String, index: Int?) async -> TweakApply {
+        if session.isEmpty { await attachment?.value }
         guard let src = picked?.src, !session.isEmpty, !isClosed, editable else { return .skipped }
         let result = await engine.liveTweak(session: session, src: src, field: field, value: value, index: index)
         guard !isClosed, picked?.src == src else { return .skipped }
@@ -290,6 +379,7 @@ final class LiveScreenSession {
     func redo() async { await history(undo: false) }
 
     func setCode(_ files: [String: String]) async -> LiveCodeResult {
+        if session.isEmpty { await attachment?.value }
         guard !session.isEmpty, !isClosed, editable else { return .error("") }
         let result = await engine.liveSetCode(session: session, files: files)
         guard !isClosed else { return result }
@@ -312,13 +402,15 @@ final class LiveScreenSession {
         stillTask?.cancel()
         let id = session
         session = ""
-        await closeEngine(id)
+        cancelOpen()
+        if !id.isEmpty { _ = await engine.liveClose(session: id) }
     }
 
     /// Puts the screen back up after it stopped responding. The old engine session is closed first.
     /// `versionID` is the version to open; nil reads whatever is current.
     func reload(versionID: String? = nil) async {
         guard !isClosed, !reloading else { return }
+        cancelOpen()
         reloading = true
         defer { reloading = false }
         let old = session
@@ -353,6 +445,8 @@ final class LiveScreenSession {
     }
 
     private func inspect(src: String) async {
+        if session.isEmpty { await attachment?.value }
+        guard !session.isEmpty, !isClosed, picked?.src == src else { return }
         inspectID += 1
         let token = inspectID
         let result = await engine.liveInspect(session: session, src: src)
@@ -385,10 +479,11 @@ final class LiveScreenSession {
         }
     }
 
-    private func closeEngine(_ id: String) async {
-        guard !didCloseEngine, !id.isEmpty else { return }
-        didCloseEngine = true
-        _ = await engine.liveClose(session: id)
+    private func cancelOpen() {
+        openTask?.cancel()
+        attachment?.cancel()
+        paintTimeout?.cancel()
+        externalHash = nil
     }
 
     private func sendPick(enabled: Bool) {

@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScreenSource } from "@meld/screen-runtime/source";
 import { createInlineCompiler } from "@/features/canvas-excalidraw/live/inline-compiler";
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
 import { htmlPrototype, reactExample } from "@/features/canvas-excalidraw/paste/paste-fixtures";
-import type { LiveReadResult } from "./live-screen-payload";
+import { LiveScreenRecordSchema, toLiveRead, type LiveReadResult } from "./live-screen-payload";
 import { createLiveEngine, type LiveEngineDeps } from "./native-live-engine";
 
 const ROOM = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
@@ -79,6 +81,51 @@ afterEach(() => {
 });
 
 describe("createLiveEngine: open", () => {
+  it("shares the bundle across opens and sends a document only for a missing or stale version", async () => {
+    const js = readFileSync("public/screen-runtime/runtime.js", "utf8");
+    const hash = createHash("sha256").update(js).digest("hex");
+    const record = LiveScreenRecordSchema.parse(material());
+    const { engine } = setup({
+      compiler: real, runtimeBundle: async () => js, readLive: async () => toLiveRead(record, ""),
+    });
+    const input = { roomId: ROOM, boardScreenId: BOARD_ID, versionId: VERSION };
+    const external = { ...input, runtime: "external" as const };
+    const [bundle, again] = await Promise.all([engine.runtime(), engine.runtime()]);
+    expect(JSON.parse(bundle)).toEqual({ status: "ok", js, hash });
+    expect(again).toEqual(bundle);
+
+    const [full, inline] = await Promise.all([parse(engine.open(external)), parse(engine.open(input))]);
+    const fields = { status: "ok", versionId: VERSION, runtimeHash: hash, ...REACT, editable: true };
+    expect(full).toMatchObject(fields);
+    expect(full.document).toContain(`<script src="orion-runtime://bundle/${hash}.js"></script>`);
+    expect(full.document).toContain("script-src 'unsafe-inline' orion-runtime:;");
+    expect(full.document).not.toContain(js.slice(0, 200));
+    expect(inline.document).not.toContain("orion-runtime:");
+    expect(inline.document).toContain(js.slice(0, 200));
+
+    const hit = await parse(engine.open({ ...external, documentless: true }));
+    expect(hit).toEqual({ ...fields, session: expect.any(String) });
+    expect(hit.session).not.toBe(full.session);
+    const stale = await parse(engine.open({ ...external, versionId: NEWER, documentless: true }));
+    expect(stale.document).toBe(full.document);
+    expect(stale.versionId).toBe(VERSION);
+    const sessionOnly = await parse(engine.open({ ...input, documentless: true }));
+    expect(sessionOnly).toEqual({ status: "ok", session: expect.any(String), ...REACT, editable: true, versionId: VERSION });
+  });
+
+  it("keeps the external document for unversioned board HTML", async () => {
+    const { engine } = setup({ compiler: real, readLive: async () => ({ status: "absent" }) });
+    const boardHtml = "<main>Board only</main>";
+    const reply = await parse(engine.open({
+      roomId: ROOM, boardScreenId: "scratch", boardHtml, runtime: "external", documentless: true,
+    }));
+    expect(reply).toEqual({
+      status: "ok", session: expect.any(String), kind: "html", entry: "index.html", editable: false,
+      files: { "index.html": boardHtml }, runtimeHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      document: expect.stringContaining("orion-runtime://bundle/"),
+    });
+  });
+
   it("opens a versioned React screen with its elements tagged, using the real compiler", async () => {
     const { engine } = setup({ compiler: real });
     const reply = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID }));

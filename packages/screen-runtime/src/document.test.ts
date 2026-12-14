@@ -45,6 +45,15 @@ describe("inlineScript", () => {
 });
 
 describe("assembleScreenDocument", () => {
+  it("can load just the runtime externally, keeping the bridge and loader inline", () => {
+    const runtimeSrc = 'orion-runtime://bundle/test.js?q="a"&b';
+    const document = assembleScreenDocument(screen, { ...env, runtimeSrc });
+    const scripts = elements(document, "script");
+    expect(scripts[0].attrs).toEqual([{ name: "src", value: runtimeSrc }]);
+    expect(scripts.slice(0, 3).map(text)).toEqual(["", FRAME_BRIDGE_SOURCE, MODULE_LOADER_SOURCE]);
+    expect(document).not.toContain(env.runtimeBundle);
+  });
+
   it("puts caller CSP first, before charset, viewport, styles and scripts", () => {
     const document = assembleScreenDocument(screen, env);
     expect(document.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="')).toBe(true);

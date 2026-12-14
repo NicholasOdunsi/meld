@@ -125,6 +125,25 @@ final class FakeLiveEngine: LiveEngine {
     var opened = LiveOpenResult.ok(
         session: "abc", document: "<html>Hi</html>", kind: "react",
         files: ["App.tsx": "Hi"], entry: "App.tsx", editable: true)
+    var externalReply: LiveOpenResult?
+    var runtime: LiveRuntime?
+    var runtimeRequests = 0
+    var externalRequests: [Bool] = []
+    var documentlessRequests: [Bool] = []
+
+    func liveRuntime() async -> LiveRuntime? {
+        runtimeRequests += 1
+        return runtime
+    }
+
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool,
+                  external: Bool, documentless: Bool) async -> LiveOpenResult {
+        externalRequests.append(external)
+        documentlessRequests.append(documentless)
+        let result = await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML)
+        return external ? externalReply ?? result : result
+    }
+
     var inspected = LiveInspectResult.ok(fields: ["text": FieldState(editable: true, value: "Hi")], label: "Hi")
     var tweaked = LiveTweakResult.ok(document: "<html>Hello</html>", src: "App.tsx:4:9", canUndo: true, canRedo: false)
     var inspectedSources: [String] = []

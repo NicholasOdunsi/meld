@@ -32,6 +32,7 @@ private struct LiveWire: Decodable {
     let canRedo: Bool?
     let reason: String?
     let errors: [String]?
+    let runtimeHash: String?
     let versionId: String?
     let boardScreenId: String?
     let width: Double?
@@ -47,7 +48,8 @@ private func parseLive<T: Decodable>(_ json: String, fallback: T) -> T {
 
 /// What `live.open` answers.
 public enum LiveOpenResult: Equatable, Sendable, Decodable {
-    case ok(session: String, document: String, kind: String, files: [String: String], entry: String, editable: Bool)
+    case ok(session: String, document: String?, kind: String, files: [String: String], entry: String, editable: Bool,
+            versionID: UUID? = nil, runtimeHash: String? = nil)
     case error(String)
 
     public static func parse(_ json: String) -> Self { parseLive(json, fallback: .error(liveParseFailure)) }
@@ -56,11 +58,13 @@ public enum LiveOpenResult: Equatable, Sendable, Decodable {
         let wire = try LiveWire(from: decoder)
         switch wire.status {
         case "ok":
+            let versionID = wire.versionId.flatMap(UUID.init(uuidString:))
             guard let session = wire.session, !session.isEmpty,
-                  let document = wire.document,
+                  wire.document != nil || versionID != nil,
                   let kind = wire.kind, kind == "html" || kind == "react",
                   let files = wire.files, let entry = wire.entry, let editable = wire.editable else { throw LiveDecoding.bad }
-            self = .ok(session: session, document: document, kind: kind, files: files, entry: entry, editable: editable)
+            self = .ok(session: session, document: wire.document, kind: kind, files: files, entry: entry, editable: editable,
+                       versionID: versionID, runtimeHash: wire.runtimeHash)
         case "error":
             self = .error(wire.message ?? "")
         default:
