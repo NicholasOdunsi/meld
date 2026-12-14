@@ -5,11 +5,14 @@ public struct WalyCircle: Equatable, Sendable {
     public let tool: WorkspaceTool
     public let detail: String?
     public let screenID: String?
+    /// Every design screen this circle covers. Empty means `screenID` is the only one, when it is set.
+    public let screenIDs: [String]
 
-    public init(tool: WorkspaceTool, detail: String?, screenID: String? = nil) {
+    public init(tool: WorkspaceTool, detail: String?, screenID: String? = nil, screenIDs: [String] = []) {
         self.tool = tool
         self.detail = detail
         self.screenID = screenID
+        self.screenIDs = screenIDs
     }
 }
 

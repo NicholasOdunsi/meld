@@ -11,8 +11,39 @@ export const FlowScreenKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
 export type FlowPlanShape = {
   screens: readonly { key: string; role: "main" | "side"; from: string | null }[];
-  links: readonly { from: string; to: string }[];
+  links: readonly { from: string; to: string; label?: string }[];
 };
+
+/** A main-path button that is allowed to point at an earlier main screen. */
+const BACK_OR_EDIT = /\b(back|edit|change)\b/i;
+
+/**
+ * Indexes of links from a main screen to an earlier main screen, unless the
+ * label is a back, edit, or change action. The reason strings name the index
+ * only, never the model's label.
+ */
+export function backwardMainLinkIndexes(plan: FlowPlanShape): number[] {
+  const mainIndex = new Map<string, number>();
+  for (const screen of plan.screens) {
+    if (screen.role === "main" && !mainIndex.has(screen.key)) mainIndex.set(screen.key, mainIndex.size);
+  }
+  const indexes: number[] = [];
+  plan.links.forEach((link, index) => {
+    const from = mainIndex.get(link.from);
+    const to = mainIndex.get(link.to);
+    if (from === undefined || to === undefined || to >= from) return;
+    if (link.label !== undefined && BACK_OR_EDIT.test(link.label)) return;
+    indexes.push(index);
+  });
+  return indexes;
+}
+
+/** Drops main-path links that move backward. A Back, Edit, or Change label stays. */
+export function omitBackwardMainLinks<T extends FlowPlanShape>(plan: T): T {
+  const drop = new Set(backwardMainLinkIndexes(plan));
+  if (drop.size === 0) return plan;
+  return { ...plan, links: plan.links.filter((_, index) => !drop.has(index)) };
+}
 
 /**
  * The plan rules from the spec (2b). Returns Meld's own descriptions (indexes,
@@ -43,6 +74,9 @@ export function flowPlanProblems(plan: FlowPlanShape): string[] {
   plan.links.forEach((link, index) => {
     if (!byKey.has(link.from) || !byKey.has(link.to)) problems.push(`links.${index} endpoint missing`);
   });
+  for (const index of backwardMainLinkIndexes(plan)) {
+    problems.push(`links.${index} moves backward on the main path`);
+  }
   return problems;
 }
 
@@ -67,9 +101,11 @@ export const DesignFlowPlanResultSchema = z.object({
   links: z.array(PlannedLinkSchema).max(DESIGN_FLOW_MAX_LINKS),
 }).strict().superRefine((plan, context) => {
   for (const problem of flowPlanProblems(plan)) {
+    // A backward main-path link is dropped below, so the rest of the plan can still build.
+    if (problem.endsWith("moves backward on the main path")) continue;
     context.addIssue({ code: "custom", path: ["screens"], message: problem });
   }
-});
+}).transform((plan) => omitBackwardMainLinks(plan));
 export type DesignFlowPlanResult = z.infer<typeof DesignFlowPlanResultSchema>;
 
 /**

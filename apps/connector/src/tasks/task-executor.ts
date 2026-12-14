@@ -104,6 +104,7 @@ import {
   DESIGN_FLOW_PLAN_RESPONSE_SCHEMA,
   DESIGN_FLOW_PLAN_SYSTEM_PROMPT,
 } from "./design-flow-plan-prompt";
+import { isBoardGenerationInstruction, withBoardScreenKeys } from "./board-screen-key";
 import {
   USER_FLOW_GENERATE_PROMPT_VERSION,
   USER_FLOW_GENERATE_RESPONSE_SCHEMA,
@@ -369,11 +370,15 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
     return {
       ...TASK_CONFIG.design_screen_generate,
       systemPrompt: buildDesignScreenSystemPrompt(context),
-      parseResult: (result: unknown) =>
-        substituteBatchIcons(
+      parseResult: (result: unknown, context: AIContextPackage) => {
+        const batch = substituteBatchIcons(
           DesignScreenBatchSchema.parse(result),
           lucideIconResolver,
-        ),
+        );
+        return isBoardGenerationInstruction(context.instruction)
+          ? withBoardScreenKeys(batch)
+          : batch;
+      },
     };
   }
   return TASK_CONFIG[context.kind as ExecutableTaskKind];

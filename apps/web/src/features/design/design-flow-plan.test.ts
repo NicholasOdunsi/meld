@@ -3,10 +3,13 @@ import type { StoredFlowPlan } from "@meld/contracts";
 import {
   FLOW_PLAN_BLOCK_MAX_CHARS,
   PLAN_INSTRUCTION_MAX_CHARS,
+  adoptExistingScreens,
   buildFlowBatchInstruction,
   buildFlowPlanInstruction,
   formatFlowPlanBlock,
+  isBoardScreen,
   parseFlowPlanInstruction,
+  partitionCanvasScreens,
   renameCollidingKeys,
   splitFlowBatches,
 } from "./design-flow-plan";
@@ -29,14 +32,18 @@ describe("buildFlowPlanInstruction", () => {
   it("sends the request, the doc and what the room already has as JSON", () => {
     const json = buildFlowPlanInstruction({
       request: "Design onboarding from my doc",
+      projectName: "Pocket Picnic",
       doc: { title: "Plan", text: "1. Verify phone" },
       existingScreens: [{ key: "home", name: "Home" }],
+      boards: [{ key: "welcome", name: "Design System" }],
       existingFlows: ["Checkout"],
     });
     expect(JSON.parse(json)).toEqual({
       request: "Design onboarding from my doc",
+      projectName: "Pocket Picnic",
       doc: { title: "Plan", text: "1. Verify phone" },
       existingScreens: [{ key: "home", name: "Home" }],
+      boards: [{ key: "welcome", name: "Design System" }],
       existingFlows: ["Checkout"],
     });
   });
@@ -44,8 +51,10 @@ describe("buildFlowPlanInstruction", () => {
   it("cuts only the doc to stay under the task limit, counting JSON escapes", () => {
     const json = buildFlowPlanInstruction({
       request: "Design it",
+      projectName: "",
       doc: { title: "Long", text: '"'.repeat(11_000) },
       existingScreens: [],
+      boards: [],
       existingFlows: [],
     });
     expect(json.length).toBeLessThanOrEqual(PLAN_INSTRUCTION_MAX_CHARS);
@@ -58,13 +67,17 @@ describe("buildFlowPlanInstruction", () => {
 
   it("keeps at most 12,000 characters of the doc", () => {
     const parsed = JSON.parse(buildFlowPlanInstruction({
-      request: "Design it", doc: { title: "Long", text: "a".repeat(15_000) }, existingScreens: [], existingFlows: [],
+      request: "Design it", projectName: "Picnic", doc: { title: "Long", text: "a".repeat(15_000) },
+      existingScreens: [], boards: [], existingFlows: [],
     }));
     expect(parsed.doc.text.length).toBe(12_000);
   });
 
   it("round-trips through parseFlowPlanInstruction", () => {
-    const json = buildFlowPlanInstruction({ request: "Design it", doc: { title: "Plan", text: "Steps" }, existingScreens: [], existingFlows: [] });
+    const json = buildFlowPlanInstruction({
+      request: "Design it", projectName: "Picnic", doc: { title: "Plan", text: "Steps" },
+      existingScreens: [], boards: [], existingFlows: [],
+    });
     expect(parseFlowPlanInstruction(json)).toEqual({ request: "Design it", doc: { title: "Plan", text: "Steps" } });
     expect(parseFlowPlanInstruction("not json")).toEqual({ request: "", doc: null });
     expect(parseFlowPlanInstruction(null)).toEqual({ request: "", doc: null });
@@ -93,6 +106,56 @@ describe("renameCollidingKeys", () => {
   it("returns the same plan when nothing collides", () => {
     expect(renameCollidingKeys(onboarding, new Set(["other"]))).toBe(onboarding);
   });
+
+  it("keeps a key that reuses an existing screen", () => {
+    const renamed = renameCollidingKeys(onboarding, new Set(["welcome"]), new Set(["welcome"]));
+    expect(renamed.screens.map((item) => item.key)).toEqual(["welcome", "verify", "done", "forgot", "error"]);
+    expect(renamed).toBe(onboarding);
+  });
+});
+
+describe("boards and existing screens", () => {
+  it("treats a design system and a board- key as boards, and app screens as screens", () => {
+    const rows = [
+      { key: "choose-vibe", name: "Choose Your Vibe" },
+      { key: "home", name: "Your Picnic Plans" },
+      { key: "welcome", name: "Design System" },
+      { key: "board-mood", name: "Picnic colours" },
+    ];
+    expect(rows.filter(isBoardScreen).map((item) => item.key)).toEqual(["welcome", "board-mood"]);
+    expect(partitionCanvasScreens(rows)).toEqual({
+      screens: [
+        { key: "choose-vibe", name: "Choose Your Vibe" },
+        { key: "home", name: "Your Picnic Plans" },
+      ],
+      boards: [
+        { key: "welcome", name: "Design System" },
+        { key: "board-mood", name: "Picnic colours" },
+      ],
+    });
+    expect(isBoardScreen({ key: "dash", name: "Dashboard" })).toBe(false);
+  });
+
+  it("adopts an existing screen when the planned name matches", () => {
+    const plan = {
+      screens: [
+        screen("welcome"),
+        { ...screen("vibe"), name: "Choose Your Vibe" },
+        { ...screen("plans"), name: "Your Picnic Plans" },
+      ],
+      links: [{ from: "welcome", to: "plans", label: "Open" }, { from: "vibe", to: "plans", label: "Next" }],
+    };
+    const adopted = adoptExistingScreens(plan, [
+      { key: "choose-vibe", name: "Choose Your Vibe" },
+      { key: "home", name: "Your Picnic Plans" },
+    ]);
+    expect(adopted.screens.map((item) => item.key)).toEqual(["welcome", "choose-vibe", "home"]);
+    expect(adopted.links).toEqual([
+      { from: "welcome", to: "home", label: "Open" },
+      { from: "choose-vibe", to: "home", label: "Next" },
+    ]);
+    expect(adoptExistingScreens(plan, [{ key: "ok", name: "OK" }])).toBe(plan);
+  });
 });
 
 describe("splitFlowBatches", () => {
@@ -103,6 +166,10 @@ describe("splitFlowBatches", () => {
   it("builds bigger flows main path first, then side screens", () => {
     const plan = { screens: [...["a", "b", "c", "d", "e", "f"].map((key) => screen(key)), screen("g", "side", "a"), screen("h", "side", "b")], links: [] };
     expect(splitFlowBatches(plan)).toEqual([["a", "b", "c", "d", "e", "f"], ["g", "h"]]);
+  });
+
+  it("leaves reused screens out of the batches", () => {
+    expect(splitFlowBatches(onboarding, new Set(["verify", "done"]))).toEqual([["welcome", "forgot", "error"]]);
   });
 
   it("keeps a long main path with no side screens in one batch", () => {

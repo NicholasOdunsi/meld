@@ -81,6 +81,34 @@ describe("DesignFlowPlanResultSchema", () => {
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join(" ")).not.toContain("IGNORE");
   });
+
+  it("drops a main-path link that goes back, and says why", () => {
+    const plan = {
+      flowName: "Onboarding",
+      screens: [
+        { key: "welcome", name: "Welcome", role: "main" as const, from: null, purpose: "Hello." },
+        { key: "prefs", name: "Set Your Picnic Preferences", role: "main" as const, from: null, purpose: "Pick." },
+        { key: "ready", name: "You're Ready To Plan", role: "main" as const, from: null, purpose: "Done." },
+        { key: "help", name: "Help", role: "side" as const, from: "welcome", purpose: "" },
+      ],
+      links: [
+        { from: "welcome", to: "prefs", label: "Continue" },
+        { from: "prefs", to: "ready", label: "Next" },
+        { from: "ready", to: "prefs", label: "Start Planning" },
+        { from: "ready", to: "welcome", label: "Back" },
+        { from: "ready", to: "prefs", label: "Edit preferences" },
+        { from: "prefs", to: "welcome", label: "Change vibe" },
+        { from: "help", to: "welcome", label: "Return" },
+      ],
+    };
+    const problems = flowPlanProblems(plan);
+    expect(problems).toEqual(["links.2 moves backward on the main path"]);
+    expect(problems.join(" ")).not.toContain("Start Planning");
+    const parsed = DesignFlowPlanResultSchema.parse(plan);
+    expect(parsed.links.map((link) => link.label)).toEqual([
+      "Continue", "Next", "Back", "Edit preferences", "Change vibe", "Return",
+    ]);
+  });
 });
 
 describe("stored plans", () => {

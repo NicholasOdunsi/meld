@@ -229,4 +229,62 @@ struct FlowCardLayerTests {
         let map = FlowMapLayout.layout(flow: model, openSides: [], frameSize: CGSize(width: 390, height: 844))
         store.edit { FlowCardShift.setExpanded(true, cardID: cardID, mapSize: map.size, in: &$0, ids: store.ids) }
     }
+
+    @Test func aFoldedFlowCardCircleNamesTheScreenItShows() throws {
+        var element = card(ids: BoardIDs.counting(now: 1))
+        element.x = 40
+        element.y = 60
+        var state = try #require(FlowCardState(element: element))
+        state.shown = "signup"
+        state.write(to: &element)
+        let circle = CGRect(x: 50, y: 80, width: 120, height: 90)
+        let things = FlowCards.resolve(
+            [CircledThing(kind: .shape(id: element.id), description: "an embeddable")],
+            in: circle, elements: [element], flows: [flow], screens: screens)
+        let thing = try #require(things.first)
+        #expect(things.map(\.description) == ["the screen \u{201C}Sign up\u{201D}"])
+        #expect(things.map(\.kind) == [.screen(id: "ds-bbbb2")])
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: 80, y: 100), flows: [flow], screens: screens) == "bbbb2")
+        let chosen = WalyDesign.selectedScreen(
+            circles: [WalyCircle(tool: .canvas, detail: thing.description, screenID: "bbbb2")],
+            screens: screens)
+        #expect(chosen?.id == "BBBB2")
+    }
+
+    @Test func anExpandedFlowMapCircleHitsTheScreensUnderIt() throws {
+        var element = card(ids: BoardIDs.counting(now: 1))
+        element.x = 100
+        element.y = 40
+        var state = try #require(FlowCardState(element: element))
+        state.expanded = true
+        state.shown = "welcome"
+        state.write(to: &element)
+        let model = PrototypeFlow.make(flow: flow, screens: screens)
+        let map = FlowMapLayout.layout(flow: model, openSides: [], frameSize: state.foldedSize)
+        element.width = Double(map.size.width)
+        element.height = Double(map.size.height)
+        let welcome = try #require(map.node("welcome")).rect.offsetBy(dx: element.x, dy: element.y)
+        let signup = try #require(map.node("signup")).rect.offsetBy(dx: element.x, dy: element.y)
+        let cardThing = CircledThing(kind: .shape(id: element.id), description: "an embeddable")
+
+        let hit = FlowCards.resolve([cardThing], in: signup.insetBy(dx: 20, dy: 20),
+                                    elements: [element], flows: [flow], screens: screens)
+        #expect(hit.map(\.description) == ["the screen \u{201C}Sign up\u{201D}"])
+        #expect(hit.map(\.kind) == [.screen(id: "ds-bbbb2")])
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: signup.midX, y: signup.midY),
+                                         flows: [flow], screens: screens) == "bbbb2")
+
+        let gap = CGRect(x: welcome.maxX + 8, y: welcome.minY + 30, width: 40, height: 40)
+        let missed = FlowCards.resolve([cardThing], in: gap, elements: [element], flows: [flow], screens: screens)
+        #expect(missed.map(\.description) == ["the screen \u{201C}Welcome\u{201D}"])
+        #expect(FlowCards.designScreenID(of: element, at: CGPoint(x: gap.midX, y: gap.midY),
+                                         flows: [flow], screens: screens) == "aaaa1")
+
+        let both = FlowCards.resolve([cardThing], in: welcome.union(signup),
+                                     elements: [element], flows: [flow], screens: screens)
+        #expect(both.map(\.description) == [
+            "the screen \u{201C}Welcome\u{201D}",
+            "the screen \u{201C}Sign up\u{201D}",
+        ])
+    }
 }

@@ -220,6 +220,47 @@ struct FrameModelTests {
         #expect(frame.workspaceScreenFocus?.screenID == screen.id)
     }
 
+    @Test func twoCircledScreensAreEachUpdated() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        let screen = StreamScreen(id: "settings", name: "Settings", state: .built, versionID: "first",
+                                  formFactor: "desktop", createdAt: .now, updating: false)
+        let other = StreamScreen(id: "profile", name: "Profile", state: .built, versionID: "other",
+                                 formFactor: "desktop", createdAt: .now, updating: false)
+        let chosen = WalyDesign.selectedScreens(circles: [
+            WalyCircle(tool: .canvas, detail: "the screen \u{201C}Settings\u{201D}", screenID: screen.id),
+            WalyCircle(tool: .canvas, detail: "the screen \u{201C}Profile\u{201D}", screenID: other.id),
+        ], screens: [screen, other])
+        #expect(chosen.map(\.id) == [screen.id, other.id])
+        let covered = WalyCircle(tool: .canvas, detail: "both", screenIDs: [other.id, screen.id])
+        #expect(WalyDesign.selectedScreens(circles: [covered], screens: [screen, other]).map(\.id) == [other.id, screen.id])
+
+        final class Heard { var lines: [String] = [] }
+        let heard = Heard()
+        waly.speaker = { heard.lines.append($0) }
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.designReplies = [
+            .queued("edit-1"), .ready(screenID: screen.id, promoted: true),
+            .queued("edit-2"), .ready(screenID: other.id, promoted: true),
+        ]
+        await WalyDesign.editScreens("Make the button blue", screens: chosen, roomID: "main",
+                                     frame: frame, model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(commander.designCalls.count == 4)
+        #expect(commander.designCalls[0]["screenId"] as? String == screen.id)
+        #expect(commander.designCalls[2]["screenId"] as? String == other.id)
+        #expect(commander.designCalls[0]["instruction"] as? String == "Make the button blue")
+        #expect(commander.designCalls[2]["instruction"] as? String == "Make the button blue")
+        #expect(heard.lines.contains { $0.hasPrefix("Updating 2 screens") })
+    }
+
     @Test func walyOffersToRunTheSiteAndContinuesToCanvas() async throws {
         let frame = FrameModel()
         frame.update(snapshot("/rooms/main"))

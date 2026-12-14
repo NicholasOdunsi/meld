@@ -16,22 +16,44 @@ const KEY_MAX = 64;
 export type FlowDoc = { title: string; text: string };
 export type KeyedName = { key: string; name: string };
 
+const BOARD_NAME = /\b(design system|board)\b/i;
+
+/** A design system, mood board, or a screen the board generator keyed with `board-`. */
+export function isBoardScreen(screen: { key: string; name: string }): boolean {
+  if (screen.key.startsWith("board-")) return true;
+  return BOARD_NAME.test(screen.name.replace(/[-_]+/g, " "));
+}
+
+export function partitionCanvasScreens(screens: readonly KeyedName[]): { screens: KeyedName[]; boards: KeyedName[] } {
+  const app: KeyedName[] = [];
+  const boards: KeyedName[] = [];
+  for (const screen of screens) (isBoardScreen(screen) ? boards : app).push({ ...screen });
+  return { screens: app, boards };
+}
+
 /** The design_flow_plan instruction: JSON the connector prompt reads. Only the doc is trimmed. */
 export function buildFlowPlanInstruction(input: {
   request: string;
+  projectName: string;
   doc: FlowDoc | null;
   existingScreens: readonly KeyedName[];
+  boards: readonly KeyedName[];
   existingFlows: readonly string[];
 }): string {
   const request = input.request.slice(0, 4_000);
-  const existingScreens = input.existingScreens.slice(0, 60).map((item) => ({ key: item.key, name: item.name.slice(0, 60) }));
+  const projectName = input.projectName.trim().slice(0, 120);
+  const listed = (items: readonly KeyedName[]) => items.slice(0, 60).map((item) => ({ key: item.key.slice(0, 64), name: item.name.slice(0, 60) }));
+  const existingScreens = listed(input.existingScreens);
+  const boards = listed(input.boards);
   const existingFlows = input.existingFlows.slice(0, 20).map((name) => name.slice(0, 120));
   const title = input.doc ? input.doc.title.slice(0, 200) : "";
   let text = input.doc ? input.doc.text.slice(0, PLAN_DOC_MAX_CHARS) : null;
   const render = () => JSON.stringify({
     request,
+    projectName,
     doc: text === null ? null : { title, text },
     existingScreens,
+    boards,
     existingFlows,
   });
   let json = render();
@@ -45,26 +67,79 @@ export function buildFlowPlanInstruction(input: {
 const PlanInstructionSchema = z.object({
   request: z.string(),
   doc: z.object({ title: z.string(), text: z.string() }).nullable(),
+  existingScreens: z.array(z.object({ key: z.string(), name: z.string() })).optional(),
 });
 
-/** Reads back the request and doc from a plan task's instruction. */
-export function parseFlowPlanInstruction(instruction: string | null): { request: string; doc: FlowDoc | null } {
-  if (!instruction) return { request: "", doc: null };
+function readPlanInstruction(instruction: string | null): z.infer<typeof PlanInstructionSchema> | null {
+  if (!instruction) return null;
   try {
     const parsed = PlanInstructionSchema.safeParse(JSON.parse(instruction));
-    return parsed.success ? { request: parsed.data.request, doc: parsed.data.doc } : { request: "", doc: null };
+    return parsed.success ? parsed.data : null;
   } catch {
-    return { request: "", doc: null };
+    return null;
   }
 }
 
-/** Two flows can't share a screen key: a taken key becomes key-2, key-3, … everywhere it's used. */
-export function renameCollidingKeys(plan: StoredFlowPlan, taken: ReadonlySet<string>): StoredFlowPlan {
+/** Reads back the request and doc from a plan task's instruction. */
+export function parseFlowPlanInstruction(instruction: string | null): { request: string; doc: FlowDoc | null } {
+  const parsed = readPlanInstruction(instruction);
+  return parsed ? { request: parsed.request, doc: parsed.doc } : { request: "", doc: null };
+}
+
+/** App screens the planner was shown, so a later build can reuse them instead of generating them again. */
+export function planInstructionScreens(instruction: string | null): KeyedName[] {
+  return readPlanInstruction(instruction)?.existingScreens ?? [];
+}
+
+function normalizeScreenName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * When a new screen is named exactly like an existing one, use that screen's key
+ * so the flow links to it instead of building a second copy.
+ */
+export function adoptExistingScreens(plan: StoredFlowPlan, existing: readonly KeyedName[]): StoredFlowPlan {
+  const byName = new Map<string, string>();
+  for (const screen of existing) {
+    const name = normalizeScreenName(screen.name);
+    if (name.length >= 4 && !byName.has(name)) byName.set(name, screen.key);
+  }
+  const existingKeys = new Set(existing.map((screen) => screen.key));
+  const claimed = new Set(plan.screens.map((screen) => screen.key).filter((key) => existingKeys.has(key)));
+  const renames = new Map<string, string>();
+  for (const screen of plan.screens) {
+    if (existingKeys.has(screen.key)) continue;
+    const match = byName.get(normalizeScreenName(screen.name));
+    if (!match || claimed.has(match)) continue;
+    renames.set(screen.key, match);
+    claimed.add(match);
+  }
+  if (renames.size === 0) return plan;
+  const rename = (key: string) => renames.get(key) ?? key;
+  return {
+    screens: plan.screens.map((screen) => ({
+      ...screen,
+      key: rename(screen.key),
+      from: screen.from === null ? null : rename(screen.from),
+    })),
+    links: plan.links.map((link) => ({ ...link, from: rename(link.from), to: rename(link.to) })),
+  };
+}
+
+/** Keys in the plan that name a screen the room already has. Those are not built again. */
+export function reusedScreenKeys(plan: StoredFlowPlan, existing: readonly KeyedName[]): Set<string> {
+  const keys = new Set(existing.map((screen) => screen.key));
+  return new Set(plan.screens.map((screen) => screen.key).filter((key) => keys.has(key)));
+}
+
+/** Two flows can't share a screen key: a taken key becomes key-2, key-3, … everywhere it's used. A reused existing key stays. */
+export function renameCollidingKeys(plan: StoredFlowPlan, taken: ReadonlySet<string>, reuse: ReadonlySet<string> = new Set()): StoredFlowPlan {
   const used = new Set(taken);
   const planKeys = new Set(plan.screens.map((screen) => screen.key));
   const renames = new Map<string, string>();
   for (const screen of plan.screens) {
-    if (!used.has(screen.key)) {
+    if (reuse.has(screen.key) || !used.has(screen.key)) {
       used.add(screen.key);
       continue;
     }
@@ -90,12 +165,18 @@ export function renameCollidingKeys(plan: StoredFlowPlan, taken: ReadonlySet<str
   };
 }
 
-/** One batch up to six screens; bigger plans build the main path first, then the side screens. */
-export function splitFlowBatches(plan: StoredFlowPlan): string[][] {
-  const all = plan.screens.map((screen) => screen.key);
+/**
+ * One batch up to six screens; bigger plans build the main path first, then the side screens.
+ * `skip` keys already exist (reused screens) and are left out of every batch.
+ */
+export function splitFlowBatches(plan: StoredFlowPlan, skip: ReadonlySet<string> = new Set()): string[][] {
+  const screens = plan.screens.filter((screen) => !skip.has(screen.key));
+  const all = screens.map((screen) => screen.key);
+  if (all.length === 0) return [];
   if (all.length <= SINGLE_BATCH_MAX_SCREENS) return [all];
-  const main = plan.screens.filter((screen) => screen.role === "main").map((screen) => screen.key);
-  const side = plan.screens.filter((screen) => screen.role === "side").map((screen) => screen.key);
+  const main = screens.filter((screen) => screen.role === "main").map((screen) => screen.key);
+  const side = screens.filter((screen) => screen.role === "side").map((screen) => screen.key);
+  if (main.length === 0) return [side];
   return side.length > 0 ? [main, side] : [main];
 }
 

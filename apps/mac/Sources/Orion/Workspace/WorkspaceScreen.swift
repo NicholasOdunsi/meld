@@ -249,7 +249,9 @@ struct WorkspaceScreen: View {
                         } else { await layOut(session) }
                         return
                     case .editScreen(let confirm):
-                        guard let screen = WalyDesign.selectedScreen(circles: circles, screens: frame.visibleStream?.screens ?? []) else {
+                        let aimed = circles.isEmpty ? (pointed.map { [$0.circle] } ?? []) : circles
+                        let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
+                        guard !screens.isEmpty else {
                             model.dismissWalyActions()
                             controller.say(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble))
                             controller.apply(.needsYou)
@@ -257,13 +259,16 @@ struct WorkspaceScreen: View {
                         }
                         let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
                             guard let controller, let model else { return }
-                            await WalyDesign.generate(spoken, title: nil, screen: screen, roomID: roomID,
-                                                      frame: frame, model: model, waly: controller, session: nextSession)
+                            await WalyDesign.editScreens(spoken, screens: screens, roomID: roomID,
+                                                         frame: frame, model: model, waly: controller, session: nextSession)
                         }
                         if confirm {
-                            model.walyQuestion = .init(message: "Would you like me to update \(screen.name)?",
-                                                            button: "Update the screen", accept: design,
-                                                            answer: { await send($0, true) })
+                            let several = screens.count > 1
+                            model.walyQuestion = .init(
+                                message: several ? "Would you like me to update \(screens.count) screens?"
+                                    : "Would you like me to update \(screens[0].name)?",
+                                button: several ? "Update the screens" : "Update the screen",
+                                accept: design, answer: { await send($0, true) })
                             controller.apply(.needsYou)
                         } else { await design(session) }
                         return
