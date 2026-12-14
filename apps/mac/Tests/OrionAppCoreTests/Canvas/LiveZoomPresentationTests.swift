@@ -6,7 +6,8 @@ import Testing
 struct LiveZoomPresentationTests {
     @Test func theFirstZoomLeavesTheLivePageUp() {
         var presentation = LiveZoomPresentation()
-        #expect(presentation.note(zoom: 0.4, at: 1) == false)
+        let changed = presentation.note(zoom: 0.4, at: 1)
+        #expect(changed == false)
         #expect(presentation.mode == .live)
         #expect(presentation.zoom == 0.4)
     }
@@ -14,7 +15,8 @@ struct LiveZoomPresentationTests {
     @Test func aZoomChangeShowsAStillUntilItSettles() {
         var presentation = LiveZoomPresentation()
         presentation.note(zoom: 1, at: 0)
-        #expect(presentation.note(zoom: 0.5, at: 10))
+        let changed = presentation.note(zoom: 0.5, at: 10)
+        #expect(changed)
         #expect(presentation.mode == .snapshot)
         presentation.settle(at: 10 + LiveZoomPresentation.settleDelay - 0.001)
         #expect(presentation.mode == .snapshot)
@@ -37,7 +39,8 @@ struct LiveZoomPresentationTests {
     @Test func theSameZoomDoesNotCoverThePage() {
         var presentation = LiveZoomPresentation()
         presentation.note(zoom: 1, at: 0)
-        #expect(presentation.note(zoom: 1, at: 5) == false)
+        let changed = presentation.note(zoom: 1, at: 5)
+        #expect(changed == false)
         #expect(presentation.mode == .live)
         #expect(presentation.changedAt == nil)
     }
