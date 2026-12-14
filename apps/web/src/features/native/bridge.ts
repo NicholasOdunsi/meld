@@ -1,7 +1,7 @@
 import type { WalyDocStatus } from "@/features/rooms/waly-doc";
 import type { DesignFlowStart, DesignFlowStatus } from "@/features/design/design-flow-generation";
 import type { StoredFlowPlan } from "@meld/contracts";
-import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent, WalyActionResult } from "@meld/contracts";
+import type { ApprovalRequest, BuildStatus, ChangedFile, RouteIntent, WalyActionResult, WalyStepResult } from "@meld/contracts";
 import type { LiveEngineHandlers } from "./native-live-engine";
 
 export type NativeMessage =
@@ -186,6 +186,12 @@ export type StreamHandlers = {
   designFlow?: (input: { roomId: string; instruction: string; docTitle?: string; docText?: string }) => Promise<DesignFlowStart>;
   designFlowStatus?: (input: { roomId: string; flowId: string }) => Promise<DesignFlowStatus>;
   walyAction?: (input: { roomId: string; transcript: string; context: string }) => Promise<"site_to_canvas" | "ask" | "fallback" | WalyActionResult>;
+  walyStep?: (input: {
+    roomId: string;
+    request: string;
+    snapshot: string;
+    history: { tool: string; ok: boolean; detail: string }[];
+  }) => Promise<WalyStepResult | null>;
   route: (input: {
     roomId: string; body: string; providerOverride?: string;
     stars: { id: string; title: string }[];

@@ -13,6 +13,7 @@ import { enqueueCodeLink, readRoomBuilds, respondToBuildApproval, sendBuildMessa
 import { readWalyDoc, startWalyDoc } from "@/features/rooms/waly-doc";
 import { readWalyDrawing, startWalyDrawing } from "@/features/rooms/waly-drawing";
 import { routeWalyAction } from "@/features/rooms/waly-action";
+import { routeWalyStep } from "@/features/rooms/waly-step";
 import { routeMessageToStar } from "@/features/rooms/star-route-actions";
 import type { RoomConstellation, RoomStarMetadata } from "@/features/rooms/star-types";
 import { reconcileMessage } from "@/features/rooms/reconcile-message";
@@ -283,6 +284,7 @@ export function NativeStreamBridge({
       walyDoc: (input) => input.roomId === roomId ? startWalyDoc(input) : Promise.resolve(SEND_FAILED),
       walyDocStatus: (input) => input.roomId === roomId ? readWalyDoc(roomId, input.taskId) : Promise.resolve(SEND_FAILED),
       walyAction: (input) => input.roomId === roomId ? routeWalyAction(input) : Promise.resolve("fallback"),
+      walyStep: (input) => input.roomId === roomId ? routeWalyStep(input) : Promise.resolve(null),
       designScreen: async (input) => {
         if (input.roomId !== roomId) return SEND_FAILED;
         if (input.screenId && !(await listRoomDesignScreens(roomId)).some(

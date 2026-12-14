@@ -14,6 +14,7 @@ import {
   WalyActionResultSchema,
   WalyDocResultSchema,
   WalyDrawingResultSchema,
+  WalyStepResultSchema,
   type AIContextPackage,
   type DesignFlowPlanResult,
   type DesignProfileDistillResult,
@@ -26,6 +27,7 @@ import {
   type WalyActionResult,
   type WalyDocResult,
   type WalyDrawingResult,
+  type WalyStepResult,
 } from "@meld/contracts";
 import {
   compileComponentCss,
@@ -97,6 +99,11 @@ import {
   STAR_ROUTE_SYSTEM_PROMPT,
 } from "./star-route-prompt";
 import { WALY_ACTION_RESPONSE_SCHEMA, WALY_ACTION_SYSTEM_PROMPT } from "./waly-action-prompt";
+import {
+  WALY_STEP_PROMPT_VERSION,
+  WALY_STEP_RESPONSE_SCHEMA,
+  WALY_STEP_SYSTEM_PROMPT,
+} from "./waly-step-prompt";
 import { WALY_DOC_RESPONSE_SCHEMA, WALY_DOC_SYSTEM_PROMPT } from "./waly-doc-prompt";
 import { WALY_DRAWING_RESPONSE_SCHEMA, WALY_DRAWING_SYSTEM_PROMPT } from "./waly-drawing-prompt";
 import {
@@ -223,6 +230,15 @@ const TASK_CONFIG = {
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
     envelopeKind: "waly_action" as const,
     // A CLI bot needs 10–20 s for even a one-line answer; matches the web's wait.
+    timeoutMs: 30_000,
+  },
+  waly_step: {
+    promptVersion: WALY_STEP_PROMPT_VERSION,
+    systemPrompt: WALY_STEP_SYSTEM_PROMPT,
+    responseSchema: () => WALY_STEP_RESPONSE_SCHEMA,
+    parseResult: (result: unknown) => WalyStepResultSchema.parse(result),
+    envelopeKind: "waly_step" as const,
+    // Same wait as the chooser: one plan is one short structured answer.
     timeoutMs: 30_000,
   },
   star_route: {
@@ -400,6 +416,7 @@ export interface TaskResultEnvelope {
     | "waly_drawing"
     | "waly_doc"
     | "waly_action"
+    | "waly_step"
     | "star_route"
     | "room_reply"
     | "prd_generate"
@@ -414,6 +431,7 @@ export interface TaskResultEnvelope {
     | WalyDrawingResult
     | WalyDocResult
     | WalyActionResult
+    | WalyStepResult
     | StarRouteResult
     | ReturnType<typeof RoomReplyResultSchema.parse>
     | ReturnType<typeof PRDDocumentSchema.parse>

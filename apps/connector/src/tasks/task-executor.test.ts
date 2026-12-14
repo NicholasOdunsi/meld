@@ -328,6 +328,32 @@ describe("task executor", () => {
     expect(codex.requests[0]?.systemPrompt).toContain("make the heading blue");
   });
 
+  it("settles a Waly step plan without giving the model tools", async () => {
+    const result = {
+      say: "I'll open the site on the canvas.",
+      steps: [{ tool: "show_site" }],
+      done: true,
+    };
+    const codex = recordingAdapter("codex", [{ type: "completed", result }]);
+    const { executor } = executorWith({ codex });
+    const envelope = await executor.execute({
+      ...payload(),
+      context: roomContext({
+        kind: "waly_step",
+        instruction: JSON.stringify({
+          request: "show the site on canvas",
+          snapshot: "Linked site: pocket/picnic",
+          history: [],
+        }),
+      }),
+    }, undefined, () => {});
+
+    expect(envelope).toEqual({ kind: "waly_step", payload: result, partial: false });
+    expect(codex.requests[0]?.systemPrompt).toContain("Do not use tools");
+    expect(codex.requests[0]?.systemPrompt).toContain("make_board");
+    expect(codex.requests[0]?.kind).toBe("waly_step");
+  });
+
 
   it("keeps rich draft data out of Waly's instructions and returns the full formatted document", async () => {
     const current = {

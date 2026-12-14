@@ -104,11 +104,16 @@ describe("provider task result validation", () => {
       edges: [{ from: "start", to: "email", label: null }],
     }],
     ["star_route", { decision: "new", starTaskId: null, confidence: 0.9, intent: "answer" }],
+    ["waly_step", {
+      say: "I'll put your colours and fonts on the canvas.",
+      steps: [{ tool: "make_board", brief: "Show the colours and fonts.", title: "Colours and fonts" }],
+      done: true,
+    }],
   ] as const)("accepts a valid %s result", (kind, result) => {
     expect(validateTaskResult(result, MANIFEST, kind)).toEqual({ ok: true, result });
   });
 
-  it.each(["waly_action", "waly_doc", "waly_drawing", "star_route"] as const)(
+  it.each(["waly_action", "waly_step", "waly_doc", "waly_drawing", "star_route"] as const)(
     "rejects a malformed %s result",
     (kind) => {
       expect(validateTaskResult({ unexpected: true }, MANIFEST, kind)).toMatchObject({

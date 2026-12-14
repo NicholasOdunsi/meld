@@ -21,6 +21,7 @@
     "check:sql-arities": "node scripts/check-sql-arities.mjs",
     "check:figma-oembed": "node scripts/design/figma-oembed-check.mjs",
     "dev": "turbo dev",
+    "eval:waly": "pnpm --filter @meld/connector eval:waly",
     "lint": "turbo lint && eslint",
     "test": "pnpm test:astryx && pnpm test:colocation && pnpm check:provider-adapters && pnpm test:sql && pnpm test:conductor && pnpm test:workspace && pnpm test:orion-online",
     "test:astryx": "node --test scripts/check-astryx-conventions.test.mjs",

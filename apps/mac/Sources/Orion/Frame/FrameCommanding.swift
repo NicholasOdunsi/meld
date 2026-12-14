@@ -7,6 +7,7 @@ protocol FrameCommanding: AnyObject {
     func callFrame(_ functionBody: String, arguments: [String: any Sendable]) async -> FrameCallResult
     func callStarRoute(_ functionBody: String, arguments: [String: any Sendable]) async -> StarRouteChoice
     func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice
+    func callWalyStep(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyStepPlan?
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus
     func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus
@@ -145,6 +146,7 @@ enum WalyDrawingStatus: Equatable {
 
 extension FrameCommanding {
     func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice { .fallback }
+    func callWalyStep(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyStepPlan? { nil }
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus { .parse(nil) }
     func callWalyDesignFlow(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignFlowStatus { .parse(nil) }
     func callWalyDoc(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDocStatus { .parse(nil) }

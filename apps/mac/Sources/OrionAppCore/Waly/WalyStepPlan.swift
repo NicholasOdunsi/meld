@@ -1,0 +1,246 @@
+import Foundation
+
+/// One step Orion can run. The names match `WalyStepSchema` in the contracts package.
+public enum WalyAgentStep: Equatable, Sendable {
+    case open(WorkspaceTool)
+    case close(WorkspaceTool)
+    case focus(target: String, id: String)
+    case readDoc(id: String)
+    case writeDoc(brief: String, title: String?)
+    case editDoc(id: String, brief: String)
+    case designFlow(brief: String, title: String?, docIds: [String], reuseKeys: [String], endOn: String?)
+    case editScreen(id: String, brief: String)
+    case makeBoard(brief: String, title: String?)
+    case draw(brief: String)
+    case editElement(WalyElementEdit)
+    case showSite
+    case ask(question: String, answers: [String])
+    case say(String)
+
+    public var tool: String {
+        switch self {
+        case .open: "open"
+        case .close: "close"
+        case .focus: "focus"
+        case .readDoc: "read_doc"
+        case .writeDoc: "write_doc"
+        case .editDoc: "edit_doc"
+        case .designFlow: "design_flow"
+        case .editScreen: "edit_screen"
+        case .makeBoard: "make_board"
+        case .draw: "draw"
+        case .editElement: "edit_element"
+        case .showSite: "show_site"
+        case .ask: "ask"
+        case .say: "say"
+        }
+    }
+}
+
+public struct WalyStepPlan: Equatable, Sendable {
+    public var say: String?
+    public var steps: [WalyAgentStep]
+    public var done: Bool
+
+    public init(say: String?, steps: [WalyAgentStep], done: Bool) {
+        self.say = say
+        self.steps = steps
+        self.done = done
+    }
+
+    /// Nil when the value is not a plan the contract would accept.
+    public static func parse(_ value: Any?) -> WalyStepPlan? {
+        guard let fields = object(value), Set(fields.keys).isSubset(of: ["say", "steps", "done"]),
+              let done = fields["done"] as? Bool,
+              let rawSteps = list(fields["steps"]), rawSteps.count <= 12 else { return nil }
+        let say: String?
+        if fields["say"] is NSNull {
+            say = nil
+        } else if let text = text(fields["say"], max: 200) {
+            say = text
+        } else {
+            return nil
+        }
+        var steps: [WalyAgentStep] = []
+        for raw in rawSteps {
+            guard let step = parseStep(raw) else { return nil }
+            steps.append(step)
+        }
+        return WalyStepPlan(say: say, steps: steps, done: done)
+    }
+
+    public static func parse(json: String) -> WalyStepPlan? {
+        guard let data = json.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        return parse(value)
+    }
+
+    private static func parseStep(_ value: Any) -> WalyAgentStep? {
+        guard let fields = object(value), let tool = fields["tool"] as? String else { return nil }
+        switch tool {
+        case "open":
+            guard keys(fields, ["tool", "pane"]), let pane = pane(fields["pane"]) else { return nil }
+            return .open(pane)
+        case "close":
+            guard keys(fields, ["tool", "pane"]), let pane = pane(fields["pane"]) else { return nil }
+            return .close(pane)
+        case "focus":
+            guard keys(fields, ["tool", "target", "id"]),
+                  let target = fields["target"] as? String, ["doc", "screen", "flow"].contains(target),
+                  let id = text(fields["id"], max: 200) else { return nil }
+            return .focus(target: target, id: id)
+        case "read_doc":
+            guard keys(fields, ["tool", "id"]), let id = text(fields["id"], max: 200) else { return nil }
+            return .readDoc(id: id)
+        case "write_doc":
+            guard keys(fields, ["tool", "brief", "title"]), let brief = text(fields["brief"], max: 1_000),
+                  let title = optional(fields["title"], max: 120) else { return nil }
+            return .writeDoc(brief: brief, title: title)
+        case "edit_doc":
+            guard keys(fields, ["tool", "id", "brief"]), let id = text(fields["id"], max: 200),
+                  let brief = text(fields["brief"], max: 1_000) else { return nil }
+            return .editDoc(id: id, brief: brief)
+        case "design_flow":
+            guard keys(fields, ["tool", "brief", "title", "docIds", "reuseKeys", "endOn"]),
+                  let brief = text(fields["brief"], max: 1_000),
+                  let title = optional(fields["title"], max: 120),
+                  let docIds = texts(fields["docIds"], maxCount: 8, maxItem: 200),
+                  let reuseKeys = texts(fields["reuseKeys"], maxCount: 12, maxItem: 80),
+                  let endOn = optional(fields["endOn"], max: 80) else { return nil }
+            return .designFlow(brief: brief, title: title, docIds: docIds, reuseKeys: reuseKeys, endOn: endOn)
+        case "edit_screen":
+            guard keys(fields, ["tool", "id", "brief"]), let id = text(fields["id"], max: 200),
+                  let brief = text(fields["brief"], max: 1_000) else { return nil }
+            return .editScreen(id: id, brief: brief)
+        case "make_board":
+            guard keys(fields, ["tool", "brief", "title"]), let brief = text(fields["brief"], max: 1_000),
+                  let title = optional(fields["title"], max: 120) else { return nil }
+            return .makeBoard(brief: brief, title: title)
+        case "draw":
+            guard keys(fields, ["tool", "brief"]), let brief = text(fields["brief"], max: 1_000) else { return nil }
+            return .draw(brief: brief)
+        case "edit_element":
+            guard keys(fields, ["tool", "edit"]), let editFields = object(fields["edit"]),
+                  Set(editFields.keys) == ["kind", "value", "snippet", "position"],
+                  let edit = WalyElementEdit.parse(editFields) else { return nil }
+            return .editElement(edit)
+        case "show_site":
+            guard keys(fields, ["tool"]) else { return nil }
+            return .showSite
+        case "ask":
+            guard keys(fields, ["tool", "question", "answers"]),
+                  let question = text(fields["question"], max: 200),
+                  let answers = texts(fields["answers"], maxCount: 3, maxItem: 80) else { return nil }
+            return .ask(question: question, answers: answers)
+        case "say":
+            guard keys(fields, ["tool", "text"]), let text = text(fields["text"], max: 200) else { return nil }
+            return .say(text)
+        default:
+            return nil
+        }
+    }
+
+    private static func keys(_ fields: [String: Any], _ allowed: Set<String>) -> Bool {
+        Set(fields.keys) == allowed
+    }
+
+    private static func pane(_ value: Any?) -> WorkspaceTool? {
+        guard let name = value as? String, let tool = WorkspaceTool(rawValue: name),
+              WorkspaceTool.available.contains(tool) else { return nil }
+        return tool
+    }
+
+    /// A required string: trimmed, non-empty, and within `max` UTF-16 code units.
+    private static func text(_ value: Any?, max: Int) -> String? {
+        guard let value, !(value is NSNull), let raw = value as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf16.count <= max else { return nil }
+        return trimmed
+    }
+
+    /// A string that may be null. Nil when the value is missing or not a string.
+    private static func optional(_ value: Any?, max: Int) -> String?? {
+        if value is NSNull { return .some(nil) }
+        guard let text = text(value, max: max) else { return nil }
+        return .some(text)
+    }
+
+    /// JSON objects arrive as NSDictionary, and a null field keeps that cast from succeeding.
+    private static func object(_ value: Any?) -> [String: Any]? {
+        if let fields = value as? [String: Any] { return fields }
+        guard let fields = value as? NSDictionary else { return nil }
+        var result: [String: Any] = [:]
+        for key in fields.allKeys {
+            guard let key = key as? String else { return nil }
+            result[key] = fields[key]
+        }
+        return result
+    }
+
+    private static func list(_ value: Any?) -> [Any]? {
+        if let rows = value as? [Any] { return rows }
+        guard let rows = value as? NSArray else { return nil }
+        var items: [Any] = []
+        for index in 0..<rows.count { items.append(rows[index]) }
+        return items
+    }
+
+    private static func texts(_ value: Any?, maxCount: Int, maxItem: Int) -> [String]? {
+        guard let rows = list(value), rows.count <= maxCount else { return nil }
+        var texts: [String] = []
+        for row in rows {
+            guard let text = text(row, max: maxItem) else { return nil }
+            texts.append(text)
+        }
+        return texts
+    }
+}
+
+public struct WalyStepRecord: Equatable, Sendable, Codable {
+    public var tool: String
+    public var ok: Bool
+    public var detail: String
+
+    public init(tool: String, ok: Bool, detail: String) {
+        self.tool = tool
+        self.ok = ok
+        self.detail = detail
+    }
+}
+
+/// The JSON a `waly_step` task sends. History details and the snapshot shrink until it fits.
+public enum WalyStepInstruction {
+    public static let maxCharacters = 20_000
+
+    public static func encode(request: String, snapshot: String, history: [WalyStepRecord]) -> String {
+        var snapshot = snapshot
+        var history = history
+        func payload() -> String {
+            let body: [String: Any] = [
+                "request": request,
+                "snapshot": snapshot,
+                "history": history.map { ["tool": $0.tool, "ok": $0.ok, "detail": $0.detail] },
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: body),
+                  let text = String(data: data, encoding: .utf8) else { return request }
+            return text
+        }
+        var text = payload()
+        while text.utf16.count > maxCharacters, !history.isEmpty {
+            let longest = history.indices.max { history[$0].detail.utf16.count < history[$1].detail.utf16.count }
+            if let longest, history[longest].detail.utf16.count > 200 {
+                let next = max(200, history[longest].detail.utf16.count - 500)
+                history[longest].detail = capped(history[longest].detail, next)
+            } else {
+                history.removeFirst()
+            }
+            text = payload()
+        }
+        while text.utf16.count > maxCharacters, !snapshot.isEmpty {
+            snapshot = capped(snapshot, max(0, snapshot.utf16.count - 500))
+            text = payload()
+        }
+        guard text.utf16.count > maxCharacters else { return text }
+        return capped(text, maxCharacters)
+    }
+}

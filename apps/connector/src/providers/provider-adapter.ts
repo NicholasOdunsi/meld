@@ -12,6 +12,7 @@ import {
   WalyActionResultSchema,
   WalyDocResultSchema,
   WalyDrawingResultSchema,
+  WalyStepResultSchema,
   type PRDDocument,
   type DesignFlowPlanResult,
   type DesignProfile,
@@ -26,6 +27,7 @@ import {
   type WalyActionResult,
   type WalyDocResult,
   type WalyDrawingResult,
+  type WalyStepResult,
 } from "@meld/contracts";
 import {
   DesignScreenBatchSchema,
@@ -65,6 +67,7 @@ export const MAX_PROVIDER_OUTPUT_BYTES = MAX_RESULT_BYTES;
 export type ExecutableProviderTaskKind =
   | "star_route"
   | "waly_action"
+  | "waly_step"
   | "waly_doc"
   | "waly_drawing"
   | "room_reply"
@@ -476,6 +479,7 @@ export type TaskResultVerdict =
         | DesignProfile
         | DesignScreenBatch
         | WalyActionResult
+        | WalyStepResult
         | WalyDocResult
         | WalyDrawingResult
         | StarRouteResult
@@ -502,7 +506,7 @@ function schemaRejectionReason(error: {
 
 function contractVerdict(
   parsed:
-    | { success: true; data: WalyActionResult | WalyDocResult | WalyDrawingResult | StarRouteResult | DesignFlowPlanResult }
+    | { success: true; data: WalyActionResult | WalyStepResult | WalyDocResult | WalyDrawingResult | StarRouteResult | DesignFlowPlanResult }
     | { success: false; error: Parameters<typeof schemaRejectionReason>[0] },
 ): TaskResultVerdict {
   return parsed.success
@@ -525,6 +529,7 @@ export function validateTaskResult(
   // every correct answer was rejected. The executor parses them again with the
   // same schemas (and applies Star routing's low-confidence rule).
   if (kind === "waly_action") return contractVerdict(WalyActionResultSchema.safeParse(value));
+  if (kind === "waly_step") return contractVerdict(WalyStepResultSchema.safeParse(value));
   if (kind === "waly_doc") return contractVerdict(WalyDocResultSchema.safeParse(value));
   if (kind === "waly_drawing") return contractVerdict(WalyDrawingResultSchema.safeParse(value));
   if (kind === "star_route") return contractVerdict(StarRouteResultSchema.safeParse(value));
