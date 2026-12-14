@@ -209,6 +209,18 @@ public struct StreamSnapshot: Equatable, Sendable {
                     flows: flows)
     }
 
+    /// The same snapshot, with one screen's version replaced. No change when that screen isn't here.
+    public func replacingVersion(of screenID: String, with versionID: String) -> StreamSnapshot {
+        guard let index = screens.firstIndex(where: { $0.id.lowercased() == screenID.lowercased() }) else { return self }
+        var next = screens
+        next[index] = next[index].with(versionID: versionID)
+        return StreamSnapshot(
+            roomID: roomID, projectID: projectID, currentUserName: currentUserName, orionBusy: orionBusy,
+            canSend: canSend, blockedReason: blockedReason, defaultProvider: defaultProvider, choices: choices,
+            messages: messages, stars: stars, buildCodeName: buildCodeName, artifacts: artifacts, screens: next,
+            activity: activity, constellations: constellations, flows: flows)
+    }
+
     /// Three or more screens made close together read as one group.
     public static let screenGroupMinimum = 3
     /// How far apart (seconds) two screens may be and still belong to the same group.

@@ -85,6 +85,10 @@ final class LiveScreenSession {
     @ObservationIgnored private let roomID: String
     /// The screen this session shows ("ds-<id>" for a design screen). Not always the element's own screen.
     @ObservationIgnored let boardScreenID: String
+    /// The design version this page loaded. Nil until `open` finishes, and cleared while it reloads.
+    @ObservationIgnored private(set) var loadedVersionID: String?
+    /// False while this page is being replaced, so its old copy cannot become the new version's picture.
+    @ObservationIgnored private var acceptsStill = true
     @ObservationIgnored private let boardHTML: String?
     @ObservationIgnored private let engine: any LiveEngine
     @ObservationIgnored private(set) var isClosed = false
@@ -161,10 +165,16 @@ final class LiveScreenSession {
     }
 
     /// Hands the page's current look to `onStill`. Gives up after a second so a stuck page can't hold things up.
+    func noteLoadedVersion(_ versionID: String?) { loadedVersionID = versionID }
+
+    func suppressStill() { acceptsStill = false }
+
+    func allowStill() { acceptsStill = true }
+
     func captureStill() async {
-        guard hasPainted, state == .live, let provider = stillProvider, let onStill else { return }
+        guard acceptsStill, hasPainted, state == .live, let provider = stillProvider, let onStill else { return }
         let html = await Self.first(within: Self.stillTimeout, provider)
-        guard let html, !html.isEmpty else { return }
+        guard acceptsStill, let html, !html.isEmpty else { return }
         onStill(html)
     }
 
@@ -450,13 +460,15 @@ final class LiveScreenHost {
     @ObservationIgnored private let store: BoardStore
     @ObservationIgnored private let engine: any LiveEngine
     /// A live screen's page, as the sleeping picture for the board screen with this id.
-    @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String) -> Void)?
+    @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String, _ loadedVersionID: String?) -> Void)?
     /// The project's design screens, to follow a button's key. The canvas view supplies them.
     @ObservationIgnored var screens: @MainActor () -> [StreamScreen] = { [] }
     /// The screen a folded flow card shows, as a board screen id. Nil for anything else. The canvas view supplies it.
     @ObservationIgnored var flowHome: @MainActor (BoardElement) -> String? = { _ in nil }
     /// Applied when the page on the way has painted.
     @ObservationIgnored private var pending: Arrival?
+    /// Screens whose page is already being reloaded, so a second notice doesn't open it twice.
+    @ObservationIgnored private var reopening: Set<String> = []
 
     private struct Arrival {
         var route: ScreenPlayRoute?
@@ -678,6 +690,7 @@ final class LiveScreenHost {
 
     private func openAndFinish(_ next: LiveScreenSession) async {
         await next.open()
+        if !next.isFailed { opened(next) }
         guard incoming === next, !next.isFailed, !next.isClosed else { return }
         if next.hasPainted { commitHop(next) }
     }
@@ -750,6 +763,7 @@ final class LiveScreenHost {
             guard self.session === next, !next.isClosed else { return }
             await next.open()
             guard self.session === next, !next.isClosed, !next.isFailed else { return }
+            self.opened(next)
             self.refreshPrepared()
         }
     }
@@ -804,9 +818,55 @@ final class LiveScreenHost {
             guard let self, let next else { return }
             self.failIncoming(next)
         }
-        // Only the element's own linked screen becomes its sleeping picture.
-        if boardScreenID == BoardFactory.screenID(fromLink: element.link) {
-            next.onStill = { [weak self] html in self?.onStill?(boardScreenID, html) }
+        // The element's own screen, and any design screen a flow card is showing. A page opened on an
+        // older version does not get to write that copy over the version Canvas has now.
+        let linked = BoardFactory.screenID(fromLink: element.link)
+        if boardScreenID == linked || boardScreenID.hasPrefix("ds-") {
+            next.onStill = { [weak self, weak next] html in
+                self?.onStill?(boardScreenID, html, next?.loadedVersionID)
+            }
+        }
+    }
+
+    /// Closes pages of these screens that loaded another version, and reloads the one on screen
+    /// so the engine reads the current version instead of the copy it already has.
+    func reopenStalePages(_ boardScreenIDs: [String]) {
+        let wanted = Set(boardScreenIDs.map { $0.lowercased() }).subtracting(reopening)
+        guard !wanted.isEmpty else { return }
+        let dropping = prepared.filter { wanted.contains($0.boardScreenID.lowercased()) }
+        if !dropping.isEmpty {
+            prepared.removeAll { wanted.contains($0.boardScreenID.lowercased()) }
+            for page in dropping {
+                page.suppressStill()
+                page.noteLoadedVersion(nil)
+                Task { await page.close() }
+            }
+        }
+        if let incoming, wanted.contains(incoming.boardScreenID.lowercased()) {
+            incoming.suppressStill()
+            incoming.noteLoadedVersion(nil)
+            dropIncoming()
+        }
+        guard let session, wanted.contains(session.boardScreenID.lowercased()) else {
+            if !dropping.isEmpty { refreshPrepared() }
+            return
+        }
+        let key = session.boardScreenID.lowercased()
+        reopening.insert(key)
+        session.suppressStill()
+        session.noteLoadedVersion(nil)
+        let page = session
+        Task { [weak self, weak page] in
+            guard let self, let page else { return }
+            await page.reload()
+            guard self.session === page, !page.isClosed, !page.isFailed else {
+                self.reopening.remove(key)
+                return
+            }
+            page.allowStill()
+            self.opened(page)
+            self.reopening.remove(key)
+            self.refreshPrepared()
         }
     }
 
@@ -817,7 +877,22 @@ final class LiveScreenHost {
         var copy = prepared
         let page = copy.remove(at: index)
         prepared = copy
+        if let loaded = page.loadedVersionID, let current = versionID(for: boardScreenID),
+           loaded.lowercased() != current.lowercased() {
+            page.suppressStill()
+            Task { await page.close() }
+            return nil
+        }
         return page
+    }
+
+    private func opened(_ page: LiveScreenSession) {
+        page.noteLoadedVersion(versionID(for: page.boardScreenID))
+    }
+
+    private func versionID(for boardScreenID: String) -> String? {
+        let key = boardScreenID.lowercased()
+        return screens().first { ScreenPlayRoute.boardScreenID(for: $0) == key }?.versionID
     }
 
     /// Opens the screens one tap away from the page on screen, and closes any that no longer are.
@@ -861,6 +936,7 @@ final class LiveScreenHost {
     private func finishWarm(_ page: LiveScreenSession) async {
         await page.open()
         guard prepared.contains(where: { $0 === page }) else { return }
+        if !page.isFailed { opened(page) }
         if page.isFailed || page.isClosed {
             prepared = prepared.filter { $0 !== page }
             await page.close()

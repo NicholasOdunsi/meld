@@ -212,7 +212,7 @@ struct FrameModelTests {
 
         waly.apply(.tap)
         waly.apply(.tap)
-        commander.designReplies = [.queued("edit"), .ready(screenID: screen.id, promoted: true)]
+        commander.designReplies = [.queued("edit"), .ready(screenID: screen.id, promoted: true, versionID: nil)]
         await WalyDesign.generate("Make the header bigger", title: nil, screen: selected, roomID: "main",
                                   frame: frame, model: model, waly: waly, session: waly.session)
         #expect(commander.designCalls[0]["screenId"] as? String == screen.id)
@@ -248,8 +248,8 @@ struct FrameModelTests {
         waly.apply(.tap)
         waly.apply(.tap)
         commander.designReplies = [
-            .queued("edit-1"), .ready(screenID: screen.id, promoted: true),
-            .queued("edit-2"), .ready(screenID: other.id, promoted: true),
+            .queued("edit-1"), .ready(screenID: screen.id, promoted: true, versionID: nil),
+            .queued("edit-2"), .ready(screenID: other.id, promoted: true, versionID: nil),
         ]
         await WalyDesign.editScreens("Make the button blue", screens: chosen, roomID: "main",
                                      frame: frame, model: model, waly: waly, session: waly.session, poll: .zero)

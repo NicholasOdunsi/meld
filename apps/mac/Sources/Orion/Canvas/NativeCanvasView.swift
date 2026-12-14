@@ -26,13 +26,15 @@ struct NativeCanvasView: View {
     let frame: FrameModel
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
+    /// The flow card flashed after one of its screens was saved.
+    @State private var highlightedCardID: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel,
         screenPicture: @escaping (String, CGSize) -> SleepingScreen, picturesVersion: @escaping () -> Int,
-        onStill: @escaping @MainActor (_ boardScreenID: String, _ html: String) -> Void = { _, _ in }
+        onStill: @escaping @MainActor (_ boardScreenID: String, _ html: String, _ loadedVersionID: String?) -> Void = { _, _, _ in }
     ) {
         self.store = store
         self.images = images
@@ -63,6 +65,11 @@ struct NativeCanvasView: View {
         }
         .task(id: store.roomID) { await store.open() }
         .onChange(of: store.selection) { live.closeIfDeselected(store.selection) }
+        .onChange(of: screenVersionKey) { refreshLivePages() }
+        .onChange(of: frame.promotedScreen?.requestID) {
+            refreshLivePages()
+            revealPromoted()
+        }
         .onDisappear {
             Task { await store.flushSave() }
             live.sleep()
@@ -80,7 +87,8 @@ struct NativeCanvasView: View {
             BoardEventCatcher(interaction: interaction)
             // Above the catcher so headers, map screens and chips take clicks; below the live page.
             FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
-                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame)
+                          screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame,
+                          highlightedCardID: highlightedCardID)
             // Above the catcher, but the page only accepts clicks inside its frame.
             // A hop keeps every page mounted: the one on screen stays up, the next one paints
             // out of sight, then they cross-fade. The sleeping picture never shows in between.
@@ -277,6 +285,61 @@ struct NativeCanvasView: View {
         let elementID = element.id
         let boardID = entry.boardScreenID
         return { live.use(elementID, on: boardID) }
+    }
+
+    /// Changes when a design screen's version does, so an open page of the old version is reloaded.
+    private var screenVersionKey: String {
+        frame.visibleStream?.screens
+            .map { "\($0.id.lowercased()):\($0.versionID ?? "")" }
+            .sorted()
+            .joined(separator: ",") ?? ""
+    }
+
+    private var versionPages: [DesignVersionRefresh.Page] {
+        var pages: [DesignVersionRefresh.Page] = []
+        func add(_ page: LiveScreenSession?) {
+            guard let page else { return }
+            pages.append(.init(boardScreenID: page.boardScreenID, loadedVersionID: page.loadedVersionID))
+        }
+        add(live.session)
+        add(live.incoming)
+        for page in live.prepared { add(page) }
+        return pages
+    }
+
+    /// Reloads any open page whose loaded version is no longer the stream's.
+    private func refreshLivePages() {
+        let screens = frame.visibleStream?.screens ?? []
+        let flows = frame.visibleStream?.flows ?? []
+        let pages = versionPages
+        var reopen: [String] = []
+        for screen in screens {
+            guard let version = screen.versionID else { continue }
+            let decision = DesignVersionRefresh.decide(
+                screenID: screen.id, versionID: version, screens: screens, flows: flows,
+                elements: store.elements, pages: pages)
+            reopen.append(contentsOf: decision.reopen)
+        }
+        live.reopenStalePages(reopen)
+    }
+
+    /// Shows the edited screen on its folded card and flashes the card. An open map stays open.
+    private func revealPromoted() {
+        guard let notice = frame.promotedScreen, notice.reveal, notice.roomID == store.roomID else { return }
+        let screens = frame.visibleStream?.screens ?? []
+        let decision = DesignVersionRefresh.decide(
+            screenID: notice.screenID, versionID: notice.versionID, screens: screens,
+            flows: frame.visibleStream?.flows ?? [], elements: store.elements, pages: versionPages)
+        if let reveal = decision.reveal, reveal.changeShown {
+            store.edit { FlowCardShift.show(reveal.key, cardID: reveal.cardID, in: &$0, ids: store.ids) }
+        }
+        highlightedCardID = decision.highlightCardID
+        let token = notice.requestID
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard frame.promotedScreen?.requestID == token else { return }
+            highlightedCardID = nil
+        }
     }
 
     private func fitIfNeeded() {

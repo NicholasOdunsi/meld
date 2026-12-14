@@ -190,6 +190,9 @@ struct FlowCardLayer: View {
     /// A sleeping screen's picture, by board screen id and size. The same one the board draws with.
     let screenPicture: (String, CGSize) -> SleepingScreen
     let frame: FrameModel
+    /// The card to outline after one of its screens was just saved.
+    var highlightedCardID: String? = nil
+    @Environment(\.colorScheme) private var scheme
     /// The site card in use for each Star, by element id. Design cards use `live` instead: Part 1
     /// never opens a live screen for a site card, and it doesn't remember a ▶ state for one.
     @State private var playingSite: [String: String] = [:]
@@ -251,6 +254,13 @@ struct FlowCardLayer: View {
                         onToggle: { toggle(card) })
                         .frame(width: header.width, height: header.height)
                         .position(x: header.midX, y: header.midY)
+                }
+                if highlightedCardID == card.element.id {
+                    RoundedRectangle(cornerRadius: OrionRadius.medium)
+                        .strokeBorder(OrionColorRole.selection.resolve(in: scheme), lineWidth: 3)
+                        .frame(width: box.width, height: box.height)
+                        .position(x: box.midX, y: box.midY)
+                        .allowsHitTesting(false)
                 }
             }
         }
