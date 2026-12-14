@@ -155,10 +155,10 @@ struct WorkspaceScreen: View {
                 let intent = WalyIntent.parse(transcript)
                 let spoken = intent.rest
                 if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
-                    if model.viewStagedLink() { controller.apply(.done) }
+                    if model.viewStagedLink() { controller.applyOwned(.done, session: session) }
                     else {
                         model.approvalError = "Close a pane to make room for Browser."
-                        controller.apply(.needsYou)
+                        controller.applyOwned(.needsYou, session: session)
                     }
                     return
                 }
@@ -200,7 +200,7 @@ struct WorkspaceScreen: View {
                                                    session: session, model: model, circles: circles,
                                                    pointedAt: pointed?.circle, pictures: pictures, forceChat: forceChat)
                 }
-                if let roomID, !spoken.isEmpty, controller.isCurrent(session) {
+                if let roomID, !spoken.isEmpty, !controller.isStopped(session) {
                     let preview = model.activeDevelopmentPreview(roomID: roomID)
                     let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
                                                 docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
@@ -211,27 +211,26 @@ struct WorkspaceScreen: View {
                             request: transcript, session: session, roomID: roomID, projectID: project.id,
                             frame: frame, model: model, waly: controller, circles: circles,
                             pointedAt: pointed?.circle, marks: marks)
-                        guard controller.isCurrent(session), frame.visibleStream?.roomID == roomID,
+                        guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                               frame.currentProject?.id == project.id else { return }
                         if handled { return }
                     }
                     let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
-                    guard controller.isCurrent(session), frame.visibleStream?.roomID == roomID,
+                    guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                           frame.currentProject?.id == project.id else { return }
                     switch choice {
                     case .siteToCanvas:
                         await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
                         return
                     case .ask:
-                        model.walyQuestion = .init(
+                        Self.offer(.init(
                             message: "Would you like to open the live site on Canvas?", button: "Show the site on Canvas",
                             accept: { [weak controller, weak model] nextSession in
                                 guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
                                 await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: nextSession)
                             },
                             answer: { await send($0, true) }
-                        )
-                        controller.apply(.needsYou)
+                        ), model: model, waly: controller, session: session)
                         return
                     case .prototype(let title, let confirm):
                         let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
@@ -240,10 +239,10 @@ struct WorkspaceScreen: View {
                                                       frame: frame, model: model, waly: controller, session: nextSession)
                         }
                         if confirm {
-                            model.walyQuestion = .init(message: "Would you like me to design a screen on Canvas?",
-                                                            button: "Design a screen", accept: design,
-                                                            answer: { await send($0, true) })
-                            controller.apply(.needsYou)
+                            Self.offer(.init(message: "Would you like me to design a screen on Canvas?",
+                                             button: "Design a screen", accept: design,
+                                             answer: { await send($0, true) }),
+                                       model: model, waly: controller, session: session)
                         } else { await design(session) }
                         return
                     case .board(let title, let brief, let confirm):
@@ -253,12 +252,11 @@ struct WorkspaceScreen: View {
                                                    frame: frame, model: model, waly: controller, session: nextSession)
                         }
                         if confirm {
-                            model.walyQuestion = .init(
+                            Self.offer(.init(
                                 message: "Would you like me to put this on Canvas?",
                                 button: "Put it on Canvas", accept: layOut,
                                 answer: { await send($0, true) }
-                            )
-                            controller.apply(.needsYou)
+                            ), model: model, waly: controller, session: session)
                         } else { await layOut(session) }
                         return
                     case .editScreen(let confirm):
@@ -266,8 +264,8 @@ struct WorkspaceScreen: View {
                         let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
                         guard !screens.isEmpty else {
                             model.dismissWalyActions()
-                            controller.say(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble))
-                            controller.apply(.needsYou)
+                            controller.sayOwned(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble), session: session)
+                            controller.applyOwned(.needsYou, session: session)
                             return
                         }
                         let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
@@ -277,12 +275,12 @@ struct WorkspaceScreen: View {
                         }
                         if confirm {
                             let several = screens.count > 1
-                            model.walyQuestion = .init(
+                            Self.offer(.init(
                                 message: several ? "Would you like me to update \(screens.count) screens?"
                                     : "Would you like me to update \(screens[0].name)?",
                                 button: several ? "Update the screens" : "Update the screen",
-                                accept: design, answer: { await send($0, true) })
-                            controller.apply(.needsYou)
+                                accept: design, answer: { await send($0, true) }),
+                                       model: model, waly: controller, session: session)
                         } else { await design(session) }
                         return
                     case .editElement(let edit, let confirm):
@@ -292,11 +290,10 @@ struct WorkspaceScreen: View {
                                                             model: model, waly: controller, describe: { await send($0, false) })
                         }
                         if confirm {
-                            model.walyQuestion = .init(
+                            Self.offer(.init(
                                 message: "Would you like me to change this?",
                                 button: "Change it", accept: change, answer: { await send($0, true) }
-                            )
-                            controller.apply(.needsYou)
+                            ), model: model, waly: controller, session: session)
                         } else { await change(session) }
                         return
                     case .document(let edit, let confirm):
@@ -306,12 +303,11 @@ struct WorkspaceScreen: View {
                                                       model: model, waly: controller, session: nextSession)
                         }
                         if confirm {
-                            model.walyQuestion = .init(
+                            Self.offer(.init(
                                 message: edit ? "Would you like me to revise the open draft?" : "Would you like me to write a new doc?",
                                 button: edit ? "Revise the doc" : "Write a doc", accept: write,
                                 answer: { await send($0, true) }
-                            )
-                            controller.apply(.needsYou)
+                            ), model: model, waly: controller, session: session)
                         } else { await write(session) }
                         return
                     case .draw(let confirm):
@@ -321,11 +317,10 @@ struct WorkspaceScreen: View {
                                                    waly: controller, session: nextSession)
                         }
                         if confirm {
-                            model.walyQuestion = .init(
+                            Self.offer(.init(
                                 message: "Would you like me to sketch this on Canvas?",
                                 button: "Draw on Canvas", accept: draw, answer: { await send($0, true) }
-                            )
-                            controller.apply(.needsYou)
+                            ), model: model, waly: controller, session: session)
                         } else { await draw(session) }
                         return
                     case .fallback:
@@ -340,6 +335,9 @@ struct WorkspaceScreen: View {
             // Not while summoned: the first summon's microphone / Speech Recognition
             // prompts come from another process and make Orion resign active.
             if waly.state == .listening || waly.state == .pointing { waly.cancel() }
+        }
+        .onChange(of: waly.state) { _, state in
+            model.presentPendingWalyQuestion(state: state)
         }
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
@@ -433,7 +431,7 @@ struct WorkspaceScreen: View {
         let isWebsiteEdit = !forceChat && WalyDevelopment.editPrompt(spoken, preview: preview, circles: circles) != nil
         var ids: [String] = []
         for png in pictures where !isWebsiteEdit {
-            guard controller.isCurrent(session) else { return }
+            guard !controller.isStopped(session) else { return }
             guard let png else { continue }
             let url = FileManager.default.temporaryDirectory.appending(path: "waly-circle-\(UUID().uuidString).png")
             guard (try? png.write(to: url)) != nil else { continue }
@@ -448,26 +446,40 @@ struct WorkspaceScreen: View {
                               circles: circles, pointedAt: pointedAt, extraAttachmentIDs: ids, forceChat: forceChat)
     }
 
+    /// Shows a question on the figure, or holds it until the owner isn't speaking.
+    @MainActor
+    static func offer(_ question: WorkspaceModel.WalyQuestion, model: WorkspaceModel, waly: WalyController, session: Int) {
+        guard !waly.isStopped(session) else { return }
+        if waly.ownsFigure(session) {
+            model.walyQuestion = question
+            waly.apply(.needsYou)
+            return
+        }
+        model.pendingWalyQuestion = question
+        if model.waly == nil {
+            model.waly = WalyReply(text: question.message, style: .bubble)
+        }
+        model.presentPendingWalyQuestion(state: waly.state)
+    }
+
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
     /// Static so closures stored on the controller (`onSend`) can call it without capturing the view.
-    /// `session` is the controller's session when the send began; esc or a new summon since then
-    /// makes this do nothing.
+    /// `session` is the request's session. A newer summon keeps the send going; Esc on that session stops it.
     @MainActor
     static func sendToWaly(_ transcript: String, frame: FrameModel, waly: WalyController, session: Int,
                            model: WorkspaceModel, circles: [WalyCircle], pointedAt: WalyCircle? = nil,
                            extraAttachmentIDs: [String], forceChat: Bool = false) async {
-        // Cancelled while the circled pictures were taken or staged: open nothing, send nothing.
-        guard waly.isCurrent(session), waly.state == .thinking else { return }
+        guard !waly.isStopped(session) else { return }
         let (tool, rest) = WalyIntent.parse(transcript)
         if let tool {
             model.request(tool)
             let opened = model.panes.tools.contains(tool)
             if !opened, model.panes.tools.count >= PaneLayout.maxPanes {
-                waly.say(.pill("Close a pane first"))
+                waly.sayOwned(.pill("Close a pane first"), session: session)
             }
             if rest.isEmpty, circles.isEmpty, pointedAt == nil {
-                if opened { waly.say(.pill("Opened \(tool.title)")) }
-                waly.apply(.done)
+                if opened { waly.sayOwned(.pill("Opened \(tool.title)"), session: session) }
+                waly.applyOwned(.done, session: session)
                 return
             }
         }
@@ -485,8 +497,8 @@ struct WorkspaceScreen: View {
                 guidance = nil
             }
             if let guidance {
-                waly.say(WalyReply(text: guidance, style: .bubble))
-                waly.apply(.needsYou)
+                waly.sayOwned(WalyReply(text: guidance, style: .bubble), session: session)
+                waly.applyOwned(.needsYou, session: session)
                 return
             }
         }
@@ -500,18 +512,17 @@ struct WorkspaceScreen: View {
         let (provider, chosen) = frame.selectedStreamModel
         let useSelectedModel = edit == nil || provider == "codex" || provider == "claude"
         let attachments = edit == nil ? model.pendingAttachmentIDs + extraAttachmentIDs : []
-        guard waly.isCurrent(session), waly.state == .thinking else { return }
+        guard !waly.isStopped(session) else { return }
         let sent = await frame.sendStream(body, provider: useSelectedModel ? provider : nil,
                                           model: useSelectedModel ? chosen : nil, attachmentIDs: attachments,
                                           starTaskID: preview?.starID, build: edit != nil)
         if sent, edit == nil { model.pendingAttachmentIDs.removeAll() }
-        // Cancelled (esc, or the workspace went away) while sending: stay quiet.
-        guard waly.isCurrent(session), waly.state == .thinking else { return }
+        guard !waly.isStopped(session) else { return }
         guard sent else {
             let message = frame.errorMessage ?? "I couldn't send that. Tap ⌥ to try again"
             frame.errorMessage = nil
-            waly.say(.pill(message))
-            waly.apply(.stuck)
+            waly.sayOwned(.pill(message), session: session)
+            waly.applyOwned(.stuck, session: session)
             return
         }
         if edit != nil, let room = frame.visibleStream?.roomID {
@@ -520,8 +531,9 @@ struct WorkspaceScreen: View {
         } else if model.stagedLink != nil {
             model.dismissWalyActions()
         }
-        waly.apply(.working)
-        waly.track(knownMessageIDs: known)
+        waly.noteJobProgress(session: session, "Working…", speak: false)
+        waly.applyOwned(.working, session: session)
+        waly.track(knownMessageIDs: known, session: session)
         waly.observe(frame.visibleStream)
     }
 

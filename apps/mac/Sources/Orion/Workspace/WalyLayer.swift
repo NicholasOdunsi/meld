@@ -48,7 +48,7 @@ struct WalyLayer: View {
                 .offset(x: clampX(controller.anchor.x, width: 300), y: clampY(controller.anchor.y))
                 .transition(.opacity)
             }
-            let background = controller.jobs.running.filter { $0.session != controller.session }
+            let background = controller.jobs.beside(controller.session)
             if !background.isEmpty {
                 WalyJobList(jobs: background)
                     .offset(x: clampX(controller.anchor.x, width: 220),

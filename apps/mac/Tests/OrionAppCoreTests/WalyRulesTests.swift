@@ -62,6 +62,11 @@ struct WalyRulesTests {
         }
     }
 
+    @Test func tapDuringThinkingSummonsAgain() {
+        #expect(WalyState.thinking.next(.tap) == .summoned)
+        #expect(!WalyState.thinking.isListening)
+    }
+
     @Test func inkCanStartBeforeTheMicrophoneIsReady() {
         #expect(WalyState.summoned.next(.dragBegan) == .pointing)
         // If the microphone then fails, Waly must not stay stuck pointing.
@@ -70,7 +75,7 @@ struct WalyRulesTests {
 
     @Test func illegalEventsAreIgnored() {
         #expect(WalyState.resting.next(.done) == nil)
-        #expect(WalyState.thinking.next(.tap) == nil)
+        #expect(WalyState.listening.next(.done) == nil)
         #expect(WalyState.resting.next(.cancel) == nil)
     }
 

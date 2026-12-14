@@ -83,13 +83,13 @@ enum WalyDevelopment {
                                  reports: Bool = true) async {
         model.dismissWalyActions()
         guard let stream = frame.visibleStream else {
-            waly.say(.init(text: "Wait for this project to load, then try again.", style: .bubble))
-            waly.apply(.needsYou)
+            waly.sayOwned(.init(text: "Wait for this project to load, then try again.", style: .bubble), session: session)
+            waly.applyOwned(.needsYou, session: session)
             return
         }
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
-            waly.say(.init(text: "Close a pane to make room for Canvas.", style: .bubble))
-            waly.apply(.needsYou)
+            waly.sayOwned(.init(text: "Close a pane to make room for Canvas.", style: .bubble), session: session)
+            waly.applyOwned(.needsYou, session: session)
             return
         }
         adoptRunningSite(frame: frame, model: model)
@@ -107,17 +107,19 @@ enum WalyDevelopment {
                 if await responds(page) { preview = browser }
             }
         }
-        guard waly.isCurrent(session), !Task.isCancelled, frame.visibleStream?.roomID == stream.roomID else { return }
+        guard !waly.isStopped(session), !Task.isCancelled, frame.visibleStream?.roomID == stream.roomID else { return }
         if let preview,
            frame.showBuildInCanvas(preview.starID, roomID: preview.roomID, liveURL: preview.url) {
             if reports {
-                waly.say(.pill("Site open on Canvas"))
-                waly.apply(.done)
+                waly.finishRequest(session: session, result: WalyResultMessage(text: "Site open on Canvas", focus: .canvas),
+                                   allowDone: waly.ownsFigure(session))
             }
-        } else {
+        } else if waly.ownsFigure(session) {
             model.setupPurpose = .canvas
             model.developmentSetup = .siteNotRunning
             waly.apply(.needsYou)
+        } else {
+            waly.sayOwned(.init(text: "Your site isn’t running yet.", style: .bubble), session: session)
         }
     }
 

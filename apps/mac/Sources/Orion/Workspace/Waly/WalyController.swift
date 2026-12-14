@@ -64,10 +64,16 @@ final class WalyController {
     @ObservationIgnored private var jobFailures: [Int: String] = [:]
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
-    /// Follows Orion's answer to the last request Waly sent.
+    /// Follows Orion's answer to a request Waly sent. Summoning again does not drop it.
     @ObservationIgnored private var tracker: WalyReplyTracker?
+    /// The request the tracker belongs to. Replies land on that job, not whichever figure is up.
+    @ObservationIgnored private var trackedSession: Int?
     /// The room the tracked request was sent in; a stream from any other room ends tracking.
     @ObservationIgnored private var trackedRoomID: String?
+    /// A question from a background job. The next summon shows it; it does not open over the mic.
+    @ObservationIgnored private var queuedQuestion: WalyReply?
+    /// The previous request is still finalising the microphone. A new listen waits for it.
+    @ObservationIgnored private var releasingMic = false
 
     static let pillLifetime: Duration = .seconds(4)
 
@@ -119,6 +125,11 @@ final class WalyController {
     /// True while nothing has summoned or cancelled Waly since `session` was read.
     func isCurrent(_ session: Int) -> Bool { self.session == session }
 
+    /// This job still has the figure, and the owner is not speaking into the microphone.
+    func ownsFigure(_ session: Int) -> Bool {
+        isCurrent(session) && !isStopped(session) && !state.isListening
+    }
+
     /// Esc or leaving the project stopped this request. A newer summon does not.
     func isStopped(_ session: Int) -> Bool { stoppedSessions.contains(session) }
 
@@ -129,10 +140,63 @@ final class WalyController {
         background[session] = nil
     }
 
-    /// Starts a long job unless this session already has one. False when three are already running.
+    /// Starts a long job, or refreshes this session's chip when planning becomes a build.
+    /// False when three other jobs are already running.
     @discardableResult
     func beginJob(session: Int, title: String, tool: String, targets: [WalyJobTarget], progress: String) -> Bool {
         jobs.start(session: session, title: title, tool: tool, targets: targets, progress: progress) != nil
+    }
+
+    /// The request has been sent and is choosing its steps. The chip says "Planning…".
+    func beginPlanning(session: Int, request: String) {
+        guard !isStopped(session) else { return }
+        _ = beginJob(session: session, title: WalyJobs.planningTitle(for: request), tool: "plan",
+                     targets: [], progress: WalyJobs.planningProgress)
+    }
+
+    /// The request finished. The summary is a pill when the figure is free or the owner is speaking,
+    /// and a chip when another request has the figure. The figure moves to done only for its own job.
+    func finishRequest(session: Int, result: WalyResultMessage?, allowDone: Bool) {
+        guard !isStopped(session) else {
+            endJob(session: session)
+            return
+        }
+        let owns = isCurrent(session)
+        let coversAnother = !owns && (state == .thinking || state == .working || state == .needsYou)
+        if let result {
+            if coversAnother {
+                parkResult(session: session, text: result.text)
+            } else {
+                showResult(result)
+                endJob(session: session)
+            }
+        } else {
+            endJob(session: session)
+        }
+        if allowDone, owns, !state.isListening,
+           state == .thinking || state == .working || state == .needsYou {
+            apply(.done)
+        }
+    }
+
+    /// A note from a job. It uses the figure only while that job owns it and the mic is closed.
+    func sayOwned(_ reply: WalyReply, session: Int) {
+        guard !isStopped(session) else { return }
+        if ownsFigure(session) {
+            say(reply)
+            return
+        }
+        if reply.style == .bubble {
+            queuedQuestion = reply
+            return
+        }
+        finishRequest(session: session, result: WalyResultMessage(text: reply.text, focus: .none), allowDone: false)
+    }
+
+    /// A figure transition from a job. Ignored while the owner is speaking or another request owns the figure.
+    func applyOwned(_ event: WalyState.Event, session: Int) {
+        guard ownsFigure(session) else { return }
+        apply(event)
     }
 
     func endJob(session: Int) {
@@ -163,7 +227,9 @@ final class WalyController {
     var isAwaitingReply: Bool { tracker != nil }
 
     /// Call right after a successful send with the message IDs that existed before it.
-    func track(knownMessageIDs: Set<String>) {
+    /// `job` is the request that sent it. Later replies stay with that job when the figure moves on.
+    func track(knownMessageIDs: Set<String>, session job: Int? = nil) {
+        trackedSession = job ?? session
         tracker = WalyReplyTracker(knownMessageIDs: knownMessageIDs)
         trackedRoomID = nil
     }
@@ -178,19 +244,49 @@ final class WalyController {
         trackedRoomID = stream.roomID
         let events = tracker.update(messages: stream.messages, stars: stream.stars, busy: stream.orionBusy)
         self.tracker = tracker
+        let job = trackedSession ?? session
+        var said: WalyReply?
+        var terminal = false
+        let owns = ownsFigure(job)
         for event in events {
             switch event {
-            case .say(let reply): say(reply)
+            case .say(let reply):
+                said = reply
+                if owns { say(reply) }
             case .state(let event):
-                apply(event)
-                if event == .done || event == .stuck { stopTracking() }
+                if owns { apply(event) }
+                if event == .done || event == .stuck { terminal = true }
             }
+        }
+        if !owns {
+            landTracked(said, session: job, terminal: terminal)
+        }
+        if terminal { stopTracking() }
+    }
+
+    /// A reply for a job that no longer owns the figure. A finished pill still appears; a question waits.
+    private func landTracked(_ reply: WalyReply?, session job: Int, terminal: Bool) {
+        guard !isStopped(job) else { return }
+        if let reply, reply.style == .bubble {
+            queuedQuestion = reply
+            if !terminal, jobs.running.contains(where: { $0.session == job }) {
+                jobs.setProgress(session: job, reply.text)
+            }
+            if !terminal { return }
+        }
+        if terminal {
+            finishRequest(session: job, result: WalyResultMessage(text: reply?.text ?? "Done", focus: .none), allowDone: false)
+            return
+        }
+        if let reply, jobs.running.contains(where: { $0.session == job }) {
+            jobs.setProgress(session: job, reply.text)
         }
     }
 
     private func stopTracking() {
         tracker = nil
         trackedRoomID = nil
+        trackedSession = nil
     }
 
     /// esc: stop listening, or dismiss what Waly is showing.
@@ -198,7 +294,8 @@ final class WalyController {
     /// and the wand cursor even when the state machine has nothing to cancel.
     /// Esc while a job has the bubble cancels that job. A job already moved to the chip keeps going.
     func cancel() {
-        stopTracking()
+        let ending = session
+        if trackedSession == ending { stopTracking() }
         stopSpeaking?()
         clearStrokes()
         let cancellable = state.next(.cancel) != nil
@@ -220,6 +317,7 @@ final class WalyController {
 
     /// Leaving the project or the workspace stops every job, including ones on the chip.
     func cancelAll() {
+        stopTracking()
         for id in liveSessions { stoppedSessions.insert(id) }
         for id in background.keys { stoppedSessions.insert(id) }
         stoppedSessions.insert(session)
@@ -354,19 +452,18 @@ final class WalyController {
     func settle() async { await work?.value }
 
     private func summon() {
-        // A long job keeps its task. The new request gets the bubble.
+        // A long job, including one still planning, keeps its task. The new request gets the figure.
         if let work, state == .working || state == .thinking || state == .needsYou {
             background[session] = work
         }
-        stopTracking() // A new request replaces what the bubble was showing.
-        stopSpeaking?() // The microphone must not hear Waly.
+        stopSpeaking?() // The microphone must not hear Waly. The earlier request keeps its tracker.
         session += 1
         jobs = jobs // The chip shows jobs whose session is no longer current.
         let session = session
         clearStrokes()
         apply(.tap)
         anchor = pointer
-        if let question = takePendingQuestion?() {
+        if let question = takePendingQuestion?() ?? takeQueuedQuestion() {
             say(question)
         } else {
             reply = nil
@@ -375,6 +472,10 @@ final class WalyController {
         micOpen = true
         work = Task { [weak self] in
             guard let self else { return }
+            while self.releasingMic, !Task.isCancelled, self.session == session {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard self.session == session, !Task.isCancelled else { return }
             do throws(WalyListenerFailure) {
                 try await self.listener.start()
                 guard self.session == session, self.state == .summoned else { return }
@@ -405,28 +506,69 @@ final class WalyController {
             apply(.nothingHeard)
             return
         }
-        let session = session
+        let requestSession = session
         let previous = work
         apply(.tap) // → thinking
         let strokes = takeStrokes() // Before the async work: the trail starts fading now.
         anchor = pointer
         showCursor(false)
         if reply?.style == .bubble { reply = nil }
+        releasingMic = true
         work = Task { [weak self] in
             await previous?.value
             guard let self else { return }
-            defer { self.background[session] = nil }
-            guard self.session == session else { return }
-            let text = await self.listener.stop()
-            guard self.session == session else { return }
-            self.micOpen = false
-            guard self.state == .thinking else { return }
-            guard !text.isEmpty else {
-                self.say(.pill("Didn't catch that. Tap ⌥ and try again"))
-                self.apply(.nothingHeard)
+            defer { self.background[requestSession] = nil }
+            guard !self.isStopped(requestSession) else {
+                self.finishMicRelease(for: requestSession)
                 return
             }
+            let text = await self.listener.stop()
+            self.finishMicRelease(for: requestSession)
+            // A newer summon leaves this request running. Esc on this session is what stops it.
+            guard !self.isStopped(requestSession), !Task.isCancelled else { return }
+            guard !text.isEmpty else {
+                if self.ownsFigure(requestSession) {
+                    self.say(.pill("Didn't catch that. Tap ⌥ and try again"))
+                    self.apply(.nothingHeard)
+                }
+                return
+            }
+            self.beginPlanning(session: requestSession, request: text)
             await self.onSend?(text, strokes)
+            self.endPlanningIfUnchanged(session: requestSession)
+        }
+    }
+
+    private func finishMicRelease(for requestSession: Int) {
+        if session == requestSession { micOpen = false }
+        releasingMic = false
+    }
+
+    private func takeQueuedQuestion() -> WalyReply? {
+        defer { queuedQuestion = nil }
+        return queuedQuestion
+    }
+
+    /// Drops a chip that never got past choosing steps. A result parked on that chip stays up.
+    private func endPlanningIfUnchanged(session: Int) {
+        guard let job = jobs.running.first(where: { $0.session == session }) else { return }
+        guard job.tool == "plan", job.progress == WalyJobs.planningProgress else { return }
+        endJob(session: session)
+    }
+
+    /// The result stays on this job's chip for a few seconds, then the chip goes away.
+    private func parkResult(session: Int, text: String) {
+        if jobs.running.contains(where: { $0.session == session }) {
+            jobs.setProgress(session: session, text)
+        } else if jobs.start(session: session, title: text, tool: "done", targets: [], progress: text) == nil {
+            showResult(WalyResultMessage(text: text, focus: .none))
+            return
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: WalyResultSummary.lifetime)
+            guard let self else { return }
+            guard self.jobs.running.contains(where: { $0.session == session && $0.progress == text }) else { return }
+            self.endJob(session: session)
         }
     }
 
