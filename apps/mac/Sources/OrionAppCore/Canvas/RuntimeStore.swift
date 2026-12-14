@@ -17,6 +17,7 @@ public actor RuntimeStore {
     private let directory: URL
     private var bad: Set<String> = []
     private var pending: [String: Task<Bool, Never>] = [:]
+    private var verified: [String: Data] = [:]
 
     public init(directory: URL = URL.applicationSupportDirectory.appending(path: "Orion/Runtime")) {
         self.directory = directory
@@ -35,12 +36,16 @@ public actor RuntimeStore {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    /// Checked once per run, then kept: a flow asks for the same bundle once per screen.
     public func data(for hash: String) -> Data? {
-        guard let url = file(hash), let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = file(hash) else { return nil }
+        if let data = verified[hash] { return data }
+        guard let data = try? Data(contentsOf: url) else { return nil }
         guard Self.digest(data) == hash else {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
+        verified = [hash: data]
         return data
     }
 
