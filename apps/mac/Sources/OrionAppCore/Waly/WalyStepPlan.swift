@@ -35,6 +35,35 @@ public enum WalyAgentStep: Equatable, Sendable {
         case .say: "say"
         }
     }
+
+    /// A long build. It keeps running when Waly is summoned again. Nil for a step that only navigates or talks.
+    public var backgroundJob: (tool: String, title: String, targets: [WalyJobTarget])? {
+        switch self {
+        case .writeDoc(_, let title):
+            return (tool: "write_doc", title: Self.jobTitle(title, fallback: "your doc"), targets: [])
+        case .editDoc(let id, _):
+            return (tool: "edit_doc", title: "that doc", targets: [WalyJobTarget(kind: .doc, id: id)])
+        case .designFlow(_, let title, let docIds, let reuseKeys, let endOn):
+            var targets = docIds.map { WalyJobTarget(kind: .doc, id: $0) }
+            targets += reuseKeys.map { WalyJobTarget(kind: .screen, id: $0) }
+            if let endOn { targets.append(WalyJobTarget(kind: .screen, id: endOn)) }
+            return (tool: "design_flow", title: Self.jobTitle(title, fallback: "your flow"), targets: targets.filter { !$0.id.isEmpty })
+        case .editScreen(let id, _):
+            return (tool: "edit_screen", title: "that screen", targets: [WalyJobTarget(kind: .screen, id: id)])
+        case .makeBoard(_, let title):
+            return (tool: "make_board", title: Self.jobTitle(title, fallback: "your board"), targets: [])
+        case .draw:
+            return (tool: "draw", title: "your drawing", targets: [])
+        default:
+            return nil
+        }
+    }
+
+    private static func jobTitle(_ title: String?, fallback: String) -> String {
+        guard let title else { return fallback }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
 }
 
 public struct WalyStepPlan: Equatable, Sendable {
@@ -212,15 +241,16 @@ public struct WalyStepRecord: Equatable, Sendable, Codable {
 public enum WalyStepInstruction {
     public static let maxCharacters = 20_000
 
-    public static func encode(request: String, snapshot: String, history: [WalyStepRecord]) -> String {
+    public static func encode(request: String, snapshot: String, history: [WalyStepRecord], check: String? = nil) -> String {
         var snapshot = snapshot
         var history = history
         func payload() -> String {
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "request": request,
                 "snapshot": snapshot,
                 "history": history.map { ["tool": $0.tool, "ok": $0.ok, "detail": $0.detail] },
             ]
+            if let check, !check.isEmpty { body["check"] = check }
             guard let data = try? JSONSerialization.data(withJSONObject: body),
                   let text = String(data: data, encoding: .utf8) else { return request }
             return text

@@ -81,11 +81,13 @@ public struct WalySnapshotInput: Equatable, Sendable {
     public var linkedSite: String?
     public var previewRunning: Bool
     public var recent: [WalyRecentRequest]
+    public var jobs: [WalySnapshotJob]
 
     public init(projectName: String, panes: [WalySnapshotPane] = [], focused: WorkspaceTool? = nil,
                 circled: [String] = [], pointed: String? = nil, docs: [WalySnapshotDoc] = [],
                 screens: [WalySnapshotScreen] = [], flows: [WalySnapshotFlow] = [],
-                linkedSite: String? = nil, previewRunning: Bool = false, recent: [WalyRecentRequest] = []) {
+                linkedSite: String? = nil, previewRunning: Bool = false, recent: [WalyRecentRequest] = [],
+                jobs: [WalySnapshotJob] = []) {
         self.projectName = projectName
         self.panes = panes
         self.focused = focused
@@ -97,6 +99,7 @@ public struct WalySnapshotInput: Equatable, Sendable {
         self.linkedSite = linkedSite
         self.previewRunning = previewRunning
         self.recent = recent
+        self.jobs = jobs
     }
 }
 
@@ -148,6 +151,10 @@ public enum WalyProjectSnapshot {
         let site = input.linkedSite?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         pieces.append(Piece(priority: 85, text: "Linked site: \(site.isEmpty ? "none" : site)"))
         pieces.append(Piece(priority: 85, text: "Preview running: \(input.previewRunning ? "yes" : "no")"))
+        let running = WalyJobs.snapshotLine(input.jobs)
+        if !running.isEmpty {
+            pieces.append(Piece(priority: 92, text: running))
+        }
         let recent = Array(input.recent.suffix(3))
         pieces.append(contentsOf: lines(recent.enumerated().map { index, item in
             // Oldest first in the list, and oldest dropped first.

@@ -119,7 +119,7 @@ struct WorkspaceScreen: View {
         .onChange(of: projectID, initial: true) { _, _ in
             isToolStripExpanded = true
             toolDrag = nil
-            waly.cancel()
+            waly.cancelAll()
             model.clearFocus()
             rootFocused = true
         }
@@ -352,7 +352,7 @@ struct WorkspaceScreen: View {
         }
         // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
         .onDisappear {
-            waly.cancel()
+            waly.cancelAll()
             waly.onSend = nil
             waly.onRunSiteOnCanvas = nil
             waly.takePendingQuestion = nil

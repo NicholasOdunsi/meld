@@ -32,6 +32,12 @@ struct WalyLayer: View {
                 .offset(x: clampX(controller.anchor.x, width: 300), y: clampY(controller.anchor.y))
                 .transition(.opacity)
             }
+            let background = controller.jobs.running.filter { $0.session != controller.session }
+            if !background.isEmpty {
+                WalyJobList(jobs: background)
+                    .offset(x: clampX(controller.anchor.x, width: 220),
+                            y: clampY(controller.anchor.y) + WalyFigure.size.height + OrionSpacing.sm)
+            }
         }
         // Fills whatever it is laid over; `bounds` is only for clamping, so it never sizes the workspace.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

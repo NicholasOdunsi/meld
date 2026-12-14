@@ -10,20 +10,22 @@ enum WalyAgent {
                     circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
                     budget: WalyAgentBudget = .init()) async -> Bool {
-        let cancels = waly.cancels
+        waly.noteRun(session)
+        defer { waly.endRun(session) }
         func stillWanted() -> Bool {
-            !Task.isCancelled && waly.cancels == cancels && waly.isCurrent(session)
+            !Task.isCancelled && !waly.isStopped(session)
                 && frame.visibleStream?.roomID == roomID && frame.currentProject?.id == projectID
         }
+        func ownsBubble() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         let stop = await WalyAgentLoop.run(
             request: request,
-            snapshot: { snapshot(roomID: roomID, projectID: projectID, frame: frame, model: model,
+            snapshot: { snapshot(roomID: roomID, projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, memory: memory) },
-            plan: { request, snapshot, history in
+            plan: { request, snapshot, history, check in
                 guard stillWanted() else { return nil }
                 let historyJSON = json(history)
                 let planned = await frame.routeWalyStep(request: request, snapshot: snapshot,
-                                                        historyJSON: historyJSON, roomID: roomID)
+                                                        historyJSON: historyJSON, roomID: roomID, check: check)
                 if let planned {
                     let tools = planned.steps.map(\.tool).joined(separator: ", ")
                     WalyDebugLog.write("agent say=\(planned.say ?? "") steps=\(tools) done=\(planned.done)")
@@ -35,7 +37,7 @@ enum WalyAgent {
                               frame: frame, model: model, waly: waly, marks: marks, stillWanted: stillWanted)
             },
             say: { text in
-                guard stillWanted() else { return }
+                guard ownsBubble() else { return }
                 waly.say(.init(text: text, style: .bubble))
             },
             stillWanted: stillWanted,
@@ -50,7 +52,7 @@ enum WalyAgent {
             return true
         case .finished:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
-            if stillWanted(), stop.history.last?.ok == true {
+            if ownsBubble(), stop.history.last?.ok == true {
                 let waitingOnOwner = model.developmentSetup == .siteNotRunning || model.walyDocUndo != nil
                 if !waitingOnOwner, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
                     waly.apply(.done)
@@ -58,7 +60,7 @@ enum WalyAgent {
             }
             return true
         case .waiting(let question, let answers):
-            guard stillWanted() else { return true }
+            guard ownsBubble() else { return true }
             remember(stop.history, request: request, projectID: projectID, memory: memory)
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
@@ -104,7 +106,8 @@ enum WalyAgent {
     }
 
     private static func snapshot(roomID: String, projectID: String, frame: FrameModel, model: WorkspaceModel,
-                                 circles: [WalyCircle], pointedAt: WalyCircle?, memory: WalyRecentMemory) -> String {
+                                 waly: WalyController, circles: [WalyCircle], pointedAt: WalyCircle?,
+                                 memory: WalyRecentMemory) -> String {
         let stream = frame.visibleStream
         let openID = model.docs.current?.id
         let docs = model.docs.documents.entries.compactMap { entry -> WalySnapshotDoc? in
@@ -149,7 +152,8 @@ enum WalyAgent {
             flows: flows,
             linkedSite: stream?.buildCodeName ?? model.githubRepository,
             previewRunning: running,
-            recent: memory.recent(projectID: projectID)
+            recent: memory.recent(projectID: projectID),
+            jobs: waly.jobs.snapshotJobs()
         ))
     }
 
@@ -174,45 +178,58 @@ enum WalyAgent {
             guard let doc = document(id, in: model) else { return .failed("Unknown doc \(id).") }
             return .looked(doc.doc.body)
         case .writeDoc(let brief, _):
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             await WalyDocuments.write(brief, edit: false, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .editDoc(let id, let brief):
             guard let entry = document(id, in: model) else { return .failed("Unknown doc \(id).") }
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, title: entry.title, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             guard await model.docs.flush(), model.docs.selectNow(entry.id) else {
+                waly.endJob(session: session)
                 return .failed("That doc couldn't be opened.")
             }
             model.request(.docs)
             model.focused = .docs
             await WalyDocuments.write(brief, edit: true, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .designFlow(let brief, let title, let docIds, let reuseKeys, let endOn):
             guard let instruction = flowInstruction(brief, docIds: docIds, reuseKeys: reuseKeys, endOn: endOn,
                                                     frame: frame, model: model) else {
                 return .failed("That flow names a doc or screen that isn't in the project.")
             }
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
                                         waly: waly, session: session, poll: .seconds(2))
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .editScreen(let id, let brief):
             guard let screen = screen(id, in: frame.visibleStream?.screens ?? []) else {
                 return .failed("Unknown screen \(id).")
             }
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, title: screen.name, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             await WalyDesign.generate(brief, title: nil, screen: screen, roomID: roomID, frame: frame,
                                       model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .makeBoard(let brief, let title):
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             await WalyDesign.board(request, title: title, brief: brief, roomID: roomID, frame: frame,
                                    model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .draw(let brief):
-            if busy(frame) { return .failed("A design is already running.") }
+            guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
             await WalyDrawing.draw(brief, roomID: roomID, frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .editElement(let edit):
             guard !marks.isEmpty else { return .failed("Circle the element to change.") }
             var fellBack = false
@@ -221,14 +238,16 @@ enum WalyAgent {
             }
             if !stillWanted() { return .cancelled }
             if fellBack { return .failed("No circled element to change.") }
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .showSite:
             await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: session)
-            return settled(undoBefore: undoBefore, model: model, waly: waly, stillWanted: stillWanted)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .ask(let question, let answers):
             return .asked(question: question, answers: answers)
         case .say(let text):
-            waly.say(.init(text: text, style: .bubble))
+            if waly.isCurrent(session), !waly.isStopped(session) {
+                waly.say(.init(text: text, style: .bubble))
+            }
             return .ok(text)
         }
     }
@@ -314,15 +333,52 @@ enum WalyAgent {
         return flows.first { $0.id.lowercased() == needle || $0.name.lowercased() == needle }
     }
 
-    private static func busy(_ frame: FrameModel) -> Bool {
-        frame.visibleStream?.screens.contains { $0.updating } == true
+    /// Waits when this step's screen, flow, or doc is already being built, or when three jobs are running.
+    /// Starts the job before returning so the next request can see it.
+    private static func reserve(_ step: WalyAgentStep, session: Int, title jobTitle: String? = nil,
+                                waly: WalyController, stillWanted: () -> Bool) async -> Bool {
+        guard var job = step.backgroundJob else { return true }
+        if let jobTitle {
+            let trimmed = jobTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { job.title = trimmed }
+        }
+        let owns = { waly.isCurrent(session) && !waly.isStopped(session) }
+        var ticket: UUID?
+        var told = false
+        while stillWanted() {
+            if let ticket {
+                if waly.jobs.nextToStart()?.id == ticket,
+                   waly.beginJob(session: session, title: job.title, tool: job.tool, targets: job.targets, progress: job.title) {
+                    waly.jobs.drop(id: ticket)
+                    return true
+                }
+            } else if case .start = waly.jobs.admission(targets: job.targets), waly.jobs.nextToStart() == nil {
+                if waly.beginJob(session: session, title: job.title, tool: job.tool, targets: job.targets, progress: job.title) {
+                    return true
+                }
+            } else if ticket == nil {
+                let queued = waly.jobs.enqueue(session: session, title: job.title, tool: job.tool, targets: job.targets)
+                ticket = queued.id
+                if !told, owns(), let blocking = waly.jobs.blockingTitle(for: job.targets) {
+                    told = true
+                    waly.say(.init(text: "I'll do that once \(blocking) finishes", style: .bubble))
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if let ticket { waly.jobs.drop(id: ticket) }
+        return false
     }
 
     /// A handler reports failure through the bubble. A saved doc revision and a site that
     /// still needs starting are the two successes that also leave Waly waiting.
-    private static func settled(undoBefore: UUID?, model: WorkspaceModel, waly: WalyController,
+    private static func settled(undoBefore: UUID?, session: Int, model: WorkspaceModel, waly: WalyController,
                                 stillWanted: () -> Bool) -> WalyStepEffect {
         guard stillWanted() else { return .cancelled }
+        if let failure = waly.takeJobFailure(session: session) {
+            if waly.state == .needsYou { model.walyQuestion = nil }
+            return .failed(failure)
+        }
         if model.developmentSetup == .siteNotRunning {
             return .ok("The site isn't running yet.")
         }

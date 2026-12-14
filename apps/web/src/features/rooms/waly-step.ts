@@ -18,6 +18,7 @@ const Input = z.object({
   request: z.string().trim().min(1).max(10_000),
   snapshot: z.string().max(16_000),
   history: z.array(HistoryItem).max(12),
+  check: z.string().trim().min(1).max(500).nullable().optional(),
 });
 
 // Keep in step with the connector's waly_step timeout and the Mac's bridge race.
@@ -29,7 +30,12 @@ const POLL_MS = 400;
 export async function routeWalyStep(input: unknown): Promise<WalyStepResult | null> {
   const parsed = Input.safeParse(input);
   if (!parsed.success) return null;
-  const instruction = walyStepInstruction(parsed.data);
+  const instruction = walyStepInstruction({
+    request: parsed.data.request,
+    snapshot: parsed.data.snapshot,
+    history: parsed.data.history,
+    check: parsed.data.check,
+  });
   if (!instruction) return null;
   const deadline = Date.now() + DEADLINE_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;

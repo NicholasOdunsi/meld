@@ -95,6 +95,34 @@ Preview running: no`,
     },
   },
   {
+    id: "colours-doc-then-board",
+    request: "write a short doc about our colours, then show the design system on the canvas",
+    snapshot: `Project: Pocket Picnic
+The product is the project, never Orion.
+Open panes: Canvas (focused).
+Screens:
+- home Home (mobile)
+Linked site: none
+Preview running: no`,
+    tools: ["write_doc", "make_board"],
+    output: {
+      say: "I'll write a short doc about the colours, then put the design system on the canvas.",
+      steps: [
+        {
+          tool: "write_doc",
+          brief: "A short doc about Pocket Picnic's colours.",
+          title: "Colours",
+        },
+        {
+          tool: "make_board",
+          brief: "Show the design system, including the colours from the doc, as one visual board.",
+          title: "Design system",
+        },
+      ],
+      done: true,
+    },
+  },
+  {
     id: "show-site",
     request: "show the site on canvas",
     snapshot: `Project: Pocket Picnic

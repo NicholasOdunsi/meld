@@ -37,6 +37,34 @@ struct WalyBubble: View {
     }
 }
 
+/// Long jobs that kept going after a new summon. One short line each, beside Waly.
+struct WalyJobList: View {
+    let jobs: [WalyRunningJob]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.xs) {
+            ForEach(jobs) { job in
+                Text(Self.line(job))
+                    .font(OrionFont.ui(size: 12))
+                    .foregroundStyle(OrionColor.black.color)
+                    .lineLimit(2)
+                    .padding(.horizontal, OrionSpacing.sm)
+                    .padding(.vertical, OrionSpacing.xs)
+                    .frame(maxWidth: 220, alignment: .leading)
+                    .walySpeechBackground()
+                    .accessibilityLabel(Self.line(job))
+            }
+        }
+    }
+
+    /// The first line of the progress text, so the chip stays one compact note.
+    static func line(_ job: WalyRunningJob) -> String {
+        let progress = job.progress.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+        let trimmed = progress.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? job.title : trimmed
+    }
+}
+
 /// A quick note ("Done", "On it.") or the live transcript: one line, fades away.
 struct WalyPill: View {
     let text: String

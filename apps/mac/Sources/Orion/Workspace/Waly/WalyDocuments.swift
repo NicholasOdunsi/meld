@@ -5,24 +5,25 @@ import OrionAppCore
 enum WalyDocuments {
     static func write(_ request: String, edit: Bool, roomID: String, frame: FrameModel,
                       model: WorkspaceModel, waly: WalyController, session: Int) async {
-        let cancels = waly.cancels
         /// The job is still wanted: no esc, same project. A new summon doesn't stop it.
-        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         /// Waly's bubble still belongs to this job (nothing newer was asked).
-        func owns() -> Bool { waly.isCurrent(session) }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
         func fail(_ text: String) {
+            waly.noteJobFailure(session: session, text)
             guard current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
-        guard current() else { return }
+        guard wanted() else { return }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.docs) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Docs.")
             return
         }
-        guard await model.docs.flush(), current() else {
+        guard await model.docs.flush(), wanted() else {
             fail("Couldn’t save the open document. Try again.")
             return
         }
@@ -37,25 +38,29 @@ enum WalyDocuments {
 
         if let original, let format = SelectionFormat(request),
            let revised = await model.docs.editor?.formattedSelection(format, in: original) {
-            guard current() else { return }
+            guard wanted() else { return }
             guard model.droppedFile == nil, model.droppedText == nil, model.docs.current == original,
                   model.docs.replace(original, with: revised) else {
                 fail(model.docs.saveError ?? "The open draft changed. Select the text and try again.")
                 return
             }
             model.walyDocUndo = .init(previous: original, applied: .init(id: original.id, doc: revised))
-            waly.apply(.needsYou)
+            if owns() { waly.apply(.needsYou) }
             return
         }
-        guard current() else { return }
-        waly.apply(.working)
+        guard wanted() else { return }
         let started = ContinuousClock.now
         func progress() -> String {
             WalyProgress.text(edit ? "Revising your doc…" : "Writing your doc…", elapsed: .now - started, typical: "under a minute")
         }
-        waly.say(.init(text: progress(), style: .bubble))
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            waly.beginJob(session: session, title: "your doc", tool: edit ? "edit_doc" : "write_doc",
+                          targets: [], progress: progress())
+        }
+        if owns() { waly.apply(.working) }
+        waly.noteJobProgress(session: session, progress(), speak: true)
         let start = await frame.startWalyDoc(roomID: roomID, request: request, current: original?.doc)
-        guard current() else { return }
+        guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }
             else { fail("I couldn’t start writing the document. Try again.") }
@@ -108,13 +113,13 @@ enum WalyDocuments {
                 return
             case .queued, .pending:
                 try? await Task.sleep(for: .seconds(2))
-                if current() { waly.updateProgress(progress()) }
+                waly.noteJobProgress(session: session, progress(), speak: false)
             }
         }
         fail("The document took too long to finish. Try again.")
         /// A job finished after you asked Waly something else: a short note, only if Waly is free.
         func quietlyAnnounce(_ text: String) {
-            if waly.state == .resting { waly.say(.pill(text)) }
+            if !waly.state.isListening, waly.state != .working { waly.say(.pill(text)) }
         }
     }
 
