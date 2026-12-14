@@ -255,7 +255,11 @@ export function NativeStreamBridge({
       lease: createCompilerLease(compiler),
       engine: createLiveEngine(roomId, {
         readSource: readScreenSource,
-        saveScreenVersion,
+        saveScreenVersion: async (input) => {
+          const result = await saveScreenVersion(input);
+          if (result.status === "saved") void refreshScreens();
+          return result;
+        },
         readConversion: readBoardConversion,
         loadLegacy: async (id) => {
           const screen = await loadRoomScreen(roomId, id);
@@ -270,7 +274,7 @@ export function NativeStreamBridge({
         now: Date.now,
       }),
     };
-  }, [roomId]);
+  }, [roomId, refreshScreens]);
   useEffect(() => {
     live.lease.retain();
     return () => live.lease.release(live.engine.settle());
@@ -298,6 +302,12 @@ export function NativeStreamBridge({
         }
         return result;
       },
+      designVersions: async (input) => {
+        if (input.roomId !== roomId) return [];
+        const rows = await listRoomScreenFeed(roomId);
+        setScreenRows(rows);
+        return rows.flatMap((row) => (row.currentVersionId ? [{ id: row.id, versionId: row.currentVersionId }] : []));
+      },
       designStatus: async (input) => {
         if (input.roomId !== roomId) return SEND_FAILED;
         const task = latestTaskStatuses.current.find((item) => item.taskId === input.taskId && item.kind === "design_screen_generate");
@@ -307,8 +317,8 @@ export function NativeStreamBridge({
         }
         const result = await getDesignScreenGeneration(input.taskId);
         if (!result?.versionId) return { status: "pending" };
-        void refreshScreens();
-        return { status: "ready", screenId: result.screenId, promoted: result.promoted === true };
+        await refreshScreens();
+        return { status: "ready", screenId: result.screenId, promoted: result.promoted === true, versionId: result.versionId };
       },
       designFlow: async (input) => {
         if (input.roomId !== roomId) return SEND_FAILED;

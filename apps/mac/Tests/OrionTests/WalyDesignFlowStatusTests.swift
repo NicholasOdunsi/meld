@@ -12,6 +12,11 @@ struct WalyDesignFlowStatusTests {
         #expect(WalyDesignFlowStatus.parse(["status": "building", "name": "Onboarding", "ready": 2, "total": 7] as [String: Any])
                 == .building(name: "Onboarding", ready: 2, total: 7))
         #expect(WalyDesignFlowStatus.parse([
+            "status": "building", "name": "Plan A Picnic", "ready": 4, "total": 4,
+            "detail": "Adding the Plan A Picnic button to Home…",
+        ] as [String: Any]) == .addingButton(name: "Plan A Picnic", ready: 4, total: 4,
+                                             detail: "Adding the Plan A Picnic button to Home…"))
+        #expect(WalyDesignFlowStatus.parse([
             "status": "ready", "flowId": "f1", "name": "Onboarding", "screenIds": ["s1", "s2"], "total": 2,
         ] as [String: Any]) == .ready(flowID: "f1", name: "Onboarding", screenIDs: ["s1", "s2"], total: 2))
         #expect(WalyDesignFlowStatus.parse(["status": "ready", "flowId": "f1"] as [String: Any])

@@ -113,6 +113,9 @@ export const FRAME_BRIDGE_SOURCE = `(() => {
     if (event.source !== window.parent || !data || data.source !== ${JSON.stringify(HOST_MESSAGE_SOURCE)}) return;
     if (data.type === 'pick-mode' && typeof data.enabled === 'boolean' && Number.isSafeInteger(data.epoch) && data.epoch >= pickEpoch) {
       picking = data.enabled; pickEpoch = data.epoch;
+      // The prototype harness reads this so choice, toggle, and tab taps run
+      // only while the screen is in use. Tweak mode keeps clicks for picking.
+      window.__orionPicking = picking;
     }
     if (data.type === 'select-element' && typeof data.src === 'string' && Number.isSafeInteger(data.epoch) && data.epoch >= pickEpoch) {
       pickEpoch = data.epoch;
@@ -175,6 +178,19 @@ export const FRAME_BRIDGE_SOURCE = `(() => {
         : target && target.parentElement && target.parentElement.closest('[data-orion-src]');
       if (!choose(tagged)) { clearMark(); post({ type: 'deselected' }); }
       return;
+    }
+    // Play mode: a text field, textarea, or the screen picker keeps the click
+    // so the player can type. Tweak mode already swallowed the press above.
+    const typing = target && typeof target.closest === 'function'
+      ? target.closest('textarea, input, select')
+      : null;
+    if (typing && typing.tagName) {
+      const typingTag = String(typing.tagName).toLowerCase();
+      const typingType = String(typing.getAttribute ? (typing.getAttribute('type') || '') : '').toLowerCase();
+      const textLike = typingTag === 'textarea' || typingTag === 'select'
+        || (typingTag === 'input' && typingType !== 'button' && typingType !== 'submit' && typingType !== 'reset'
+          && typingType !== 'checkbox' && typingType !== 'radio' && typingType !== 'image');
+      if (textLike) return;
     }
     const element = target && typeof target.closest === 'function'
       ? target.closest('[data-goto],a[href]')

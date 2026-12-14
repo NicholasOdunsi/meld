@@ -70,6 +70,12 @@ final class BoardScreenPictures {
         return SleepingScreen(image: lookup.picture, phase: lookup.phase)
     }
 
+    /// Drops the picture held for a frame, so the next draw asks for the version Canvas has now.
+    func forget(frame: String) {
+        book.remove(frame: frame)
+        version += 1
+    }
+
     /// The page as it was when the screen was last awake. `html` is the page's own scriptless copy.
     func adopt(html: String, frame: String, roomID: String, revision: String?, size: CGSize) async {
         let size = Self.fitted(size)

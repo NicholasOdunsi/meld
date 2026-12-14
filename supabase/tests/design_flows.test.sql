@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(32);
 
 insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -36,6 +36,8 @@ values
    '{"kind":"design_flow_plan","partial":false,"payload":{"flowName":"Onboarding","screens":[{"key":"welcome","name":"Welcome","role":"main","from":null,"purpose":"Greets"}],"links":[]}}');
 insert into public.design_flows (id, room_id, name, kind, plan, plan_task_id, status)
 values ('f5000000-0000-4000-8000-000000000001','f4000000-0000-4000-8000-000000000001','New flow','design','{"screens":[],"links":[]}','f6000000-0000-4000-8000-000000000001','planning');
+insert into public.design_screens (id, room_id, workspace_id, name, state, screen_key, created_by)
+values ('f8000000-0000-4000-8000-000000000001','f4000000-0000-4000-8000-000000000001','f2000000-0000-4000-8000-000000000001','Home','built','home','f1000000-0000-4000-8000-000000000001');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','f1000000-0000-4000-8000-000000000001',true);
@@ -63,7 +65,7 @@ select is(public.read_design_flow_state('f5000000-0000-4000-8000-000000000001') 
 
 -- 7-11: the main-batch claim
 select is((public.start_design_flow_build('f5000000-0000-4000-8000-000000000001', 'main', 'Onboarding',
-  '{"screens":[{"key":"welcome","name":"Welcome","role":"main","from":null,"purpose":"Greets","samplePath":null}],"links":[]}',
+  '{"screens":[{"key":"home","name":"Home","role":"main","from":null,"purpose":"Plans","samplePath":null},{"key":"welcome","name":"Welcome","role":"main","from":null,"purpose":"Greets","samplePath":null}],"links":[{"from":"home","to":"welcome","label":"Plan A Picnic"}]}',
   'Welcome', 'Build the onboarding flow') ->> 'claimed')::boolean,
   true, 'the first caller claims the build');
 select is((public.start_design_flow_build('f5000000-0000-4000-8000-000000000001', 'main', 'Other',
@@ -84,7 +86,27 @@ select is((public.start_design_flow_build('f5000000-0000-4000-8000-000000000001'
 select is((public.start_design_flow_build('f5000000-0000-4000-8000-000000000001', 'side', 'Onboarding', null,
   'Forgot Password', 'Build the side screens') ->> 'claimed')::boolean, false, 'and not twice');
 
--- 14-15: finishing
+-- 14-18: editing the screen the flow starts from, instead of building another copy
+select is((public.start_design_flow_handoff('f5000000-0000-4000-8000-000000000001', 'home',
+  'Add a button labeled "Plan A Picnic" with data-meld-action="welcome".') ->> 'claimed')::boolean,
+  true, 'the first handoff edits the existing screen');
+select is((public.start_design_flow_handoff('f5000000-0000-4000-8000-000000000001', 'home', 'again') ->> 'claimed')::boolean,
+  false, 'a second handoff returns the same edit');
+select is((
+  select generation.screen_id::text
+  from public.design_screen_generations as generation
+  where generation.task_id = (
+    select (flow.plan -> 'handoffs' -> 0 ->> 'taskId')::uuid
+    from public.design_flows as flow
+    where flow.id = 'f5000000-0000-4000-8000-000000000001'
+  )
+), 'f8000000-0000-4000-8000-000000000001', 'the edit runs on the screen the room already has');
+select is(public.read_design_flow_state('f5000000-0000-4000-8000-000000000001') -> 'handoffs' -> 0 ->> 'state',
+  'pending', 'the flow state shows the handoff still running');
+select throws_ok($$select public.start_design_flow_handoff('f5000000-0000-4000-8000-000000000001', 'missing', 'Add a button')$$,
+  'P0001', 'invalid_design_flow_request', 'a handoff needs a screen in this flow');
+
+-- 19-20: finishing
 select lives_ok($$select public.finish_design_flow('f5000000-0000-4000-8000-000000000001', 'ready')$$,
   'a building flow can finish');
 select throws_ok($$select public.finish_design_flow('f5000000-0000-4000-8000-000000000001', 'failed')$$,
@@ -117,6 +139,8 @@ select throws_ok($$select public.create_design_flow_plan('f4000000-0000-4000-800
   'P0001', 'invalid_design_flow_request', 'a viewer can''t start a flow');
 select throws_ok($$select public.finish_design_flow('f5000000-0000-4000-8000-000000000001', 'failed')$$,
   'P0001', 'invalid_design_flow_request', 'a viewer can''t change a flow');
+select throws_ok($$select public.start_design_flow_handoff('f5000000-0000-4000-8000-000000000001', 'home', 'Add a button')$$,
+  'P0001', 'invalid_design_flow_request', 'a viewer can''t edit a screen for a flow');
 
 -- 25-26: someone outside the room
 select set_config('request.jwt.claim.sub','f1000000-0000-4000-8000-000000000003',true);

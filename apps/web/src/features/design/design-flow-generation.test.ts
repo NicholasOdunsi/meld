@@ -196,19 +196,141 @@ describe("getDesignFlowStatus", () => {
     expect(await getDesignFlowStatus({ roomId, flowId }))
       .toEqual({ status: "building", name: "Onboarding", ready: 0, total: 5 });
     const [claim] = calls("start_design_flow_build");
-    const plan = claim?.target_plan as { screens: { key: string }[]; links: { from: string; to: string; label: string }[] };
-    expect(plan.screens.map((item) => item.key)).toEqual(["welcome-2", "name", "choose-vibe", "ready", "home"]);
+    const plan = claim?.target_plan as {
+      screens: { key: string }[];
+      links: { from: string; to: string; label: string }[];
+      entryFrom: string | null;
+      exitTo: string | null;
+    };
+    expect(plan.screens.map((item) => item.key)).toEqual(["welcome-2", "name", "vibe", "ready", "home"]);
+    expect(plan.entryFrom).toBeNull();
+    expect(plan.exitTo).toBe("home");
     expect(plan.links.map((link) => link.label)).toEqual(["Continue", "Next", "Next", "See your plans"]);
     expect(plan.links.at(-1)).toEqual({ from: "ready", to: "home", label: "See your plans" });
     const built = String(claim?.target_instruction);
     expect(built).toContain('- welcome-2 "Welcome" (main path)');
     expect(built).toContain('- name "Your Name" (main path)');
+    expect(built).toContain('- vibe "Choose Your Vibe" (main path)');
     expect(built).toContain('- ready "You\'re Ready" (main path)');
     expect(built).toContain("Other screens in this flow");
-    expect(built).toContain('- choose-vibe "Choose Your Vibe"');
     expect(built).toContain('- home "Your Picnic Plans"');
-    expect(built).not.toContain("choose-vibe \"Choose Your Vibe\" (main path)");
+    expect(built).not.toContain("choose-vibe");
     expect(built).not.toContain("Start Planning");
+  });
+
+  it("builds a new vibe screen when planning reuses one in the middle, and starts from home", async () => {
+    const instruction = JSON.stringify({
+      request: "Plan a picnic",
+      doc: null,
+      existingScreens: [
+        { key: "home", name: "Home" },
+        { key: "choose-vibe", name: "Choose Your Vibe" },
+      ],
+    });
+    rpcResults.read_design_flow_state = state({
+      planTask: {
+        state: "completed",
+        instruction,
+        result: {
+          flowName: "Plan A Picnic",
+          screens: [
+            { key: "home", name: "Home", role: "main", from: null, purpose: "Plans." },
+            { key: "name-picnic", name: "Name Your Picnic", role: "main", from: null, purpose: "Name it." },
+            { key: "choose-vibe", name: "Choose Your Vibe", role: "main", from: null, purpose: "Pick." },
+            { key: "basket", name: "Basket", role: "main", from: null, purpose: "Pack." },
+          ],
+          links: [
+            { from: "home", to: "name-picnic", label: "Plan A Picnic" },
+            { from: "name-picnic", to: "choose-vibe", label: "Next" },
+            { from: "choose-vibe", to: "basket", label: "Choose This Vibe" },
+          ],
+        },
+      },
+      takenKeys: ["home", "choose-vibe"],
+    });
+    rpcResults.start_design_flow_build = { taskId: buildId, claimed: true };
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "building", name: "Plan A Picnic", ready: 0, total: 4 });
+    const [claim] = calls("start_design_flow_build");
+    const plan = claim?.target_plan as { screens: { key: string }[]; entryFrom: string | null; exitTo: string | null };
+    expect(plan.screens.map((item) => item.key)).toEqual(["home", "name-picnic", "choose-vibe-2", "basket"]);
+    expect(plan.entryFrom).toBe("home");
+    expect(plan.exitTo).toBeNull();
+    const built = String(claim?.target_instruction);
+    expect(built).toContain('- choose-vibe-2 "Choose Your Vibe" (main path)');
+    expect(built).toContain('- on choose-vibe-2: "Choose This Vibe" -> basket');
+    expect(built).not.toContain("choose-vibe \"Choose Your Vibe\" (main path)");
+  });
+
+  it("adds the new button to Home after the new screens are built", async () => {
+    const instruction = JSON.stringify({
+      request: "Plan a picnic",
+      doc: null,
+      existingScreens: [{ key: "home", name: "Home" }],
+    });
+    const plan = {
+      screens: [
+        { key: "home", name: "Home", role: "main" as const, from: null, purpose: "Your plans.", samplePath: null },
+        { key: "name-picnic", name: "Name Your Picnic", role: "main" as const, from: null, purpose: "Name it.", samplePath: null },
+      ],
+      links: [{ from: "home", to: "name-picnic", label: "Plan A Picnic" }],
+      entryFrom: "home",
+      exitTo: null,
+    };
+    const builtScreens = [
+      { id: id(1), key: "home" },
+      { id: id(2), key: "name-picnic" },
+    ];
+    const handoffId = "60000000-0000-4000-8000-000000000004";
+    rpcResults.read_design_flow_state = state({
+      planTask: { state: "completed", result: null, instruction },
+      mainBuild: "completed",
+      builtScreens,
+    }, { status: "building", name: "Plan A Picnic", plan, buildTaskId: buildId });
+    rpcResults.start_design_flow_handoff = { taskId: handoffId, claimed: true };
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({
+      status: "building", name: "Plan A Picnic", ready: 2, total: 2,
+      detail: "Adding the Plan A Picnic button to Home…",
+    });
+    const [edit] = calls("start_design_flow_handoff");
+    expect(edit).toMatchObject({ target_flow_id: flowId, target_screen_key: "home" });
+    const text = String(edit?.target_instruction);
+    expect(text).toContain('data-meld-action="name-picnic"');
+    expect(text).toContain("Plan A Picnic");
+    expect(text).toContain("Keep every other part of the screen the same");
+    expect(calls("finish_design_flow")).toEqual([]);
+
+    rpc.mockClear();
+    rpcResults.read_design_flow_state = state({
+      planTask: { state: "completed", result: null, instruction },
+      mainBuild: "completed",
+      handoffs: [{ screenKey: "home", state: "pending" }],
+      builtScreens,
+    }, {
+      status: "building", name: "Plan A Picnic", buildTaskId: buildId,
+      plan: { ...plan, handoffs: [{ screenKey: "home", taskId: handoffId }] },
+    });
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({
+      status: "building", name: "Plan A Picnic", ready: 2, total: 2,
+      detail: "Adding the Plan A Picnic button to Home…",
+    });
+    expect(calls("start_design_flow_handoff")).toEqual([]);
+
+    rpc.mockClear();
+    rpcResults.read_design_flow_state = state({
+      planTask: { state: "completed", result: null, instruction },
+      mainBuild: "completed",
+      handoffs: [{ screenKey: "home", state: "completed" }],
+      builtScreens,
+    }, {
+      status: "building", name: "Plan A Picnic", buildTaskId: buildId,
+      plan: { ...plan, handoffs: [{ screenKey: "home", taskId: handoffId }] },
+    });
+    expect(await getDesignFlowStatus({ roomId, flowId })).toEqual({
+      status: "ready", flowId, name: "Plan A Picnic", total: 2,
+      screenIds: [id(1), id(2)],
+    });
+    expect(calls("finish_design_flow")).toEqual([{ target_flow_id: flowId, target_status: "ready" }]);
   });
 
   it.each([

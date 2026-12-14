@@ -39,11 +39,12 @@ struct NativeCanvasHost: View {
                 store: store, images: frame.boardImages, engine: frame, frame: frame,
                 screenPicture: { screenPicture(for: $0, size: $1, in: store) },
                 picturesVersion: { screenPictures.version &+ ScreenCardStore.shared.images.count },
-                onStill: { keepStill($1, for: $0, in: store) }
+                onStill: { keepStill($1, for: $0, loadedVersionID: $2, in: store) }
             )
             // A new room is a new board, with its own pointer state.
             .id(roomID)
             .onChange(of: focusKey(for: store), initial: true) { focus(store) }
+            .onChange(of: frame.promotedScreen?.requestID) { forgetPromotedPicture() }
             .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }
             .onChange(of: siteFlowKey(for: store), initial: true) { placeSiteFlows(in: store) }
         } else {
@@ -222,13 +223,25 @@ struct NativeCanvasHost: View {
         return image
     }
 
+    /// Drops the picture of a screen that was just saved, so the card cannot keep the previous version.
+    private func forgetPromotedPicture() {
+        guard let notice = frame.promotedScreen, notice.roomID == frame.visibleStream?.roomID else { return }
+        screenPictures.forget(frame: DesignVersionRefresh.boardScreenID(for: notice.screenID))
+    }
+
     /// The live screen's page, as it was when last looked at. It becomes the sleeping picture.
-    private func keepStill(_ html: String, for boardScreenID: String, in store: BoardStore) {
+    /// A page that loaded an older version does not get stored as the picture of the version now current.
+    private func keepStill(_ html: String, for boardScreenID: String, loadedVersionID: String?, in store: BoardStore) {
         let size = frameSize(of: boardScreenID, in: store)
         let revision: String?
         if boardScreenID.hasPrefix("ds-") {
             let designID = String(boardScreenID.dropFirst("ds-".count)).lowercased()
             revision = frame.visibleStream?.screens.first { $0.id.lowercased() == designID }?.versionID
+            if let loadedVersionID {
+                guard loadedVersionID.lowercased() == revision?.lowercased() else { return }
+            } else if revision != nil {
+                return
+            }
         } else {
             revision = store.document.screens.first { $0.id == boardScreenID }.map { "r\($0.rev)" }
         }

@@ -121,6 +121,25 @@ struct WalyDesignFlowTests {
         #expect(waly.state == .done)
     }
 
+    @Test func addingAButtonToAnExistingScreenSaysSo() async throws {
+        let (frame, commander) = try connectedFrame()
+        let (model, root) = isolatedWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        let bubbles = Bubbles()
+        commander.onFlowCall = { [weak waly] _ in bubbles.texts.append(waly?.reply?.text ?? "") }
+        commander.flowReplies = [
+            .queued(flowID: "f1", taskID: "t1"),
+            .addingButton(name: "Plan A Picnic", ready: 4, total: 4, detail: "Adding the Plan A Picnic button to Home…"),
+            .ready(flowID: "f1", name: "Plan A Picnic", screenIDs: ["s1"], total: 4),
+        ]
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDesign.generate("Plan a picnic", title: "Plan A Picnic", screen: nil, roomID: "main",
+                                  frame: frame, model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(bubbles.texts.contains { $0.hasPrefix("Adding the Plan A Picnic button to Home…") })
+    }
+
     @Test func aFlowUsesTheProjectsPlanWhenNoDocIsOpen() async throws {
         let (frame, commander) = try connectedFrame()
         let (model, root) = isolatedWorkspace()

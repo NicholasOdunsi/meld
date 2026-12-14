@@ -109,6 +109,183 @@ const HARNESS = `
     document.querySelectorAll("[data-meld-screen]")
   );
 
+  // Declarative controls. The host sets window.__orionPicking while tweak mode
+  // is on; absent (a prototype shown on its own) means the screen is in use.
+  function inUse() {
+    return typeof window === "undefined" || window.__orionPicking !== true;
+  }
+
+  function scopeOf(node) {
+    var screen = node;
+    while (screen && screen !== document.body && !(screen.hasAttribute && screen.hasAttribute("data-meld-screen"))) {
+      screen = screen.parentElement;
+    }
+    return screen && screen !== document.body ? screen : document.body;
+  }
+
+  function screenKey(node) {
+    var screen = scopeOf(node);
+    if (screen && screen.getAttribute && screen.hasAttribute && screen.hasAttribute("data-meld-screen")) {
+      return screen.getAttribute("data-meld-screen") || "";
+    }
+    return "";
+  }
+
+  function choiceRoot(item) {
+    var screen = scopeOf(item);
+    var node = item.parentElement;
+    while (node && node !== screen && node !== document.body) {
+      if (node.hasAttribute && node.hasAttribute("data-meld-multiple")) return node;
+      node = node.parentElement;
+    }
+    return screen || document.body;
+  }
+
+  function setSelected(el, on) {
+    if (!el.setAttribute) return;
+    if (on) el.setAttribute("data-meld-selected", "");
+    else el.removeAttribute("data-meld-selected");
+    el.setAttribute("aria-pressed", on ? "true" : "false");
+    el.setAttribute("aria-checked", on ? "true" : "false");
+  }
+
+  function setOn(el, on) {
+    if (!el.setAttribute) return;
+    if (on) el.setAttribute("data-meld-on", "");
+    else el.removeAttribute("data-meld-on");
+    el.setAttribute("aria-pressed", on ? "true" : "false");
+    el.setAttribute("aria-checked", on ? "true" : "false");
+    if (typeof el.checked === "boolean" && String(el.type).toLowerCase() === "checkbox") el.checked = on;
+  }
+
+  function choicesIn(root, group) {
+    if (!root || !root.querySelectorAll) return [];
+    var found = [];
+    var nodes = root.querySelectorAll("[data-meld-choice]");
+    Array.prototype.forEach.call(nodes, function (el) {
+      if (el.getAttribute && el.getAttribute("data-meld-choice") === group) found.push(el);
+    });
+    return found;
+  }
+
+  function groupHasChoice(scope, group) {
+    var nodes = choicesIn(scope, group);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].hasAttribute && nodes[i].hasAttribute("data-meld-selected")) return true;
+    }
+    return false;
+  }
+
+  function selectChoice(item) {
+    var group = item.getAttribute("data-meld-choice");
+    if (!group) return;
+    var root = choiceRoot(item);
+    if (root.hasAttribute && root.hasAttribute("data-meld-multiple")) {
+      setSelected(item, !item.hasAttribute("data-meld-selected"));
+    } else {
+      var peers = choicesIn(root, group);
+      for (var i = 0; i < peers.length; i++) setSelected(peers[i], peers[i] === item);
+    }
+    syncRequires(scopeOf(item));
+  }
+
+  function setDisabled(el, disabled) {
+    if (!el.setAttribute) return;
+    el.setAttribute("aria-disabled", disabled ? "true" : "false");
+    if (typeof el.disabled === "boolean") el.disabled = disabled;
+  }
+
+  function syncRequires(scope) {
+    if (!scope || !scope.querySelectorAll) return;
+    var nodes = scope.querySelectorAll("[data-meld-requires]");
+    Array.prototype.forEach.call(nodes, function (el) {
+      var group = el.getAttribute && el.getAttribute("data-meld-requires");
+      if (!group) return;
+      setDisabled(el, !groupHasChoice(scopeOf(el), group));
+    });
+  }
+
+  function splitPair(value) {
+    if (!value) return null;
+    var i = value.indexOf(":");
+    if (i <= 0 || i >= value.length - 1) return null;
+    return { group: value.slice(0, i), id: value.slice(i + 1) };
+  }
+
+  function activateTab(tab) {
+    var pair = splitPair(tab.getAttribute("data-meld-tab"));
+    if (!pair) return;
+    var scope = scopeOf(tab);
+    if (!scope.querySelectorAll) return;
+    Array.prototype.forEach.call(scope.querySelectorAll("[data-meld-tab]"), function (el) {
+      var other = splitPair(el.getAttribute("data-meld-tab"));
+      if (!other || other.group !== pair.group) return;
+      var on = el === tab;
+      if (on) el.setAttribute("data-meld-selected", "");
+      else el.removeAttribute("data-meld-selected");
+      el.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    Array.prototype.forEach.call(scope.querySelectorAll("[data-meld-panel]"), function (el) {
+      var other = splitPair(el.getAttribute("data-meld-panel"));
+      if (!other || other.group !== pair.group) return;
+      el.hidden = other.id !== pair.id;
+    });
+  }
+
+  function isTypingTarget(node) {
+    if (!node || !node.tagName) return false;
+    var tag = String(node.tagName).toLowerCase();
+    if (tag === "textarea" || tag === "select") return true;
+    if (tag !== "input") return false;
+    var type = String((node.getAttribute && node.getAttribute("type")) || "text").toLowerCase();
+    return type !== "button" && type !== "submit" && type !== "reset" && type !== "checkbox" && type !== "radio" && type !== "image";
+  }
+
+  function syncDeclarative() {
+    var seen = {};
+    Array.prototype.forEach.call(document.querySelectorAll("[data-meld-choice]"), function (el) {
+      if (!el.getAttribute || !el.hasAttribute) return;
+      var group = el.getAttribute("data-meld-choice");
+      if (!group) return;
+      var root = choiceRoot(el);
+      var multiple = root.hasAttribute && root.hasAttribute("data-meld-multiple");
+      if (multiple) {
+        setSelected(el, el.hasAttribute("data-meld-selected"));
+        return;
+      }
+      var key = screenKey(el) + "\\n" + group;
+      if (el.hasAttribute("data-meld-selected")) {
+        if (seen[key]) setSelected(el, false);
+        else { seen[key] = true; setSelected(el, true); }
+      } else setSelected(el, false);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-meld-toggle]"), function (el) {
+      if (!el.hasAttribute || !el.hasAttribute("data-meld-toggle")) return;
+      setOn(el, el.hasAttribute("data-meld-on"));
+    });
+    var tabChosen = {};
+    var tabFirst = {};
+    Array.prototype.forEach.call(document.querySelectorAll("[data-meld-tab]"), function (el) {
+      if (!el.getAttribute || !el.hasAttribute) return;
+      var pair = splitPair(el.getAttribute("data-meld-tab"));
+      if (!pair) return;
+      var key = screenKey(el) + "\\n" + pair.group;
+      if (!tabFirst[key]) tabFirst[key] = el;
+      if (el.hasAttribute("data-meld-selected") && !tabChosen[key]) tabChosen[key] = el;
+    });
+    var tabStarted = {};
+    Array.prototype.forEach.call(document.querySelectorAll("[data-meld-tab]"), function (el) {
+      if (!el.getAttribute) return;
+      var pair = splitPair(el.getAttribute("data-meld-tab"));
+      if (!pair) return;
+      var key = screenKey(el) + "\\n" + pair.group;
+      if (tabStarted[key]) return;
+      tabStarted[key] = true;
+      activateTab(tabChosen[key] || tabFirst[key]);
+    });
+    syncRequires(document);
+  }
+
   function show(id) {
     var next = null;
     screens.some(function (screen) {
@@ -150,12 +327,31 @@ const HARNESS = `
   }
 
   document.addEventListener("click", function (event) {
+    // Tweak mode picks elements. Use-it mode (and a prototype with no host) runs these controls.
+    if (!inUse()) return;
     var node = event.target;
-    while (node && node !== document.body && !node.hasAttribute("data-meld-action")) {
+    if (!node || node === document.body || isTypingTarget(node)) return;
+    var kind = null;
+    while (node && node !== document.body) {
+      if (node.hasAttribute && node.hasAttribute("data-meld-choice")) { kind = "choice"; break; }
+      if (node.hasAttribute && node.hasAttribute("data-meld-toggle")) { kind = "toggle"; break; }
+      if (node.hasAttribute && node.hasAttribute("data-meld-tab")) { kind = "tab"; break; }
+      if (node.hasAttribute && node.hasAttribute("data-meld-action")) { kind = "action"; break; }
       node = node.parentElement;
     }
-    if (!node || node === document.body) return;
+    if (!node || node === document.body || !kind) return;
+    if (kind !== "action") {
+      event.preventDefault();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      if (kind === "choice") selectChoice(node);
+      else if (kind === "toggle") setOn(node, !node.hasAttribute("data-meld-on"));
+      else activateTab(node);
+      return;
+    }
     event.preventDefault();
+
+    var requires = node.getAttribute("data-meld-requires");
+    if (requires && !groupHasChoice(scopeOf(node), requires)) return;
 
     var action = node.getAttribute("data-meld-action");
     var screenEl = node;
@@ -190,6 +386,7 @@ const HARNESS = `
     });
   }
 
+  syncDeclarative();
   show(document.body.getAttribute("data-meld-start"));
 })();
 `.trim();

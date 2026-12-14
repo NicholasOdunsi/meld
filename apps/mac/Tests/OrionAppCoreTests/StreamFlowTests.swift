@@ -35,6 +35,19 @@ struct StreamFlowTests {
         #expect(flow.plan.screens[2].from == "signup")
         #expect(flow.plan.links == [FlowPlan.Link(from: "welcome", to: "signup", label: "Get started"),
                                     FlowPlan.Link(from: "signup", to: "forgot", label: "Forgot password")])
+        #expect(flow.plan.entryFrom == nil)
+        #expect(flow.plan.exitTo == nil)
+    }
+
+    @Test func readsWhereAFlowHandsOff() throws {
+        var fields = row()
+        var plan = try #require(fields["plan"] as? [String: Any])
+        plan["entryFrom"] = "home"
+        plan["exitTo"] = NSNull()
+        fields["plan"] = plan
+        let flow = try #require(StreamFlow.decode(fields))
+        #expect(flow.plan.entryFrom == "home")
+        #expect(flow.plan.exitTo == nil)
     }
 
     @Test func dropsAFlowItCantDraw() {

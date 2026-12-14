@@ -259,10 +259,19 @@ enum WalyDesign {
             let status = await frame.walyDesignStatus(roomID: roomID, taskID: taskID)
             guard wanted() else { return }
             switch status {
-            case .ready(let screenID, let promoted):
+            case .ready(let screenID, let promoted, let versionID):
                 guard promoted else {
                     fail("I saved a version, but another update took priority. You can find it in the screen’s version history.")
                     return
+                }
+                let resolved: String?
+                if let versionID {
+                    resolved = versionID
+                } else {
+                    resolved = await frame.designVersions(roomID: roomID)[screenID.lowercased()]
+                }
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: false)
                 }
                 guard owns() else {
                     // You moved on to something else: the screen is on Canvas; don't pull you away.
@@ -276,7 +285,11 @@ enum WalyDesign {
                     fail("Your design is saved. Close a pane to make room for Canvas.")
                     return
                 }
-                frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: true)
+                } else {
+                    frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                }
                 if reports {
                     waly.say(.pill("Updated \(screen.name) on Canvas"))
                     waly.apply(.done)
@@ -351,6 +364,12 @@ enum WalyDesign {
             case .ready(_, let name, let screenIDs, let total):
                 let label = name.isEmpty ? (title?.nilIfEmpty ?? "your flow") : name
                 let pill = addedText(name: label, built: screenIDs.count, total: total)
+                let versions = await frame.designVersions(roomID: roomID)
+                for id in screenIDs {
+                    if let version = versions[id.lowercased()] {
+                        frame.notePromotedDesign(screenID: id, versionID: version, roomID: roomID, reveal: false)
+                    }
+                }
                 guard owns() else {
                     // You moved on to something else: the flow is on Canvas; don't pull you away.
                     if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
@@ -362,7 +381,13 @@ enum WalyDesign {
                     return
                 }
                 // Part 1 fits the flow's card when the screen belongs to a flow.
-                if let first = screenIDs.first { frame.focusWorkspaceScreen(first, roomID: roomID) }
+                if let first = screenIDs.first {
+                    if let version = versions[first.lowercased()] {
+                        frame.notePromotedDesign(screenID: first, versionID: version, roomID: roomID, reveal: true)
+                    } else {
+                        frame.focusWorkspaceScreen(first, roomID: roomID)
+                    }
+                }
                 if reports {
                     waly.say(.pill(pill))
                     waly.apply(.done)
@@ -374,6 +399,9 @@ enum WalyDesign {
             case .building(_, let ready, let total):
                 action = designingText(ready: ready, total: total)
                 typical = "3–6 minutes"
+            case .addingButton(_, _, _, let detail):
+                action = detail
+                typical = "1–2 minutes"
             case .queued, .planning:
                 break
             }
@@ -431,10 +459,19 @@ enum WalyDesign {
             let status = await frame.walyDesignStatus(roomID: roomID, taskID: taskID)
             guard wanted() else { return }
             switch status {
-            case .ready(let screenID, let promoted):
+            case .ready(let screenID, let promoted, let versionID):
                 guard promoted else {
                     fail("I saved a version, but another update took priority. You can find it in the screen’s version history.")
                     return
+                }
+                let resolved: String?
+                if let versionID {
+                    resolved = versionID
+                } else {
+                    resolved = await frame.designVersions(roomID: roomID)[screenID.lowercased()]
+                }
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: false)
                 }
                 let pill = boardAddedText(title)
                 guard owns() else {
@@ -446,7 +483,11 @@ enum WalyDesign {
                     fail("Your board is saved. Close a pane to make room for Canvas.")
                     return
                 }
-                frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: true)
+                } else {
+                    frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                }
                 if reports {
                     waly.say(.pill(pill))
                     waly.apply(.done)

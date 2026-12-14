@@ -261,4 +261,165 @@ describe("prototype document harness (runtime, jsdom)", () => {
       Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
     }
   });
+
+  it("selects one vibe card per group, toggles a multi-select, and styles from data-meld-selected", () => {
+    const base = { styles: "", script: null, layout: null as null };
+    const html = buildPrototypeDocument({
+      startScreenId: "s1",
+      tokenCss: "",
+      screens: [
+        {
+          ...base,
+          id: "s1",
+          name: "Choose Your Vibe",
+          markup:
+            '<div><button id="calm" data-meld-choice="vibe" data-meld-selected><span id="calm-label">Calm</span></button>' +
+            '<button id="bold" data-meld-choice="vibe">Bold</button></div>' +
+            '<div data-meld-multiple><button id="a" data-meld-choice="chip">A</button>' +
+            '<button id="b" data-meld-choice="chip" data-meld-selected>B</button></div>',
+          actions: [],
+        },
+        {
+          ...base,
+          id: "s2",
+          name: "Later",
+          markup: '<button id="later" data-meld-choice="vibe" data-meld-selected>Kept</button>',
+          actions: [],
+        },
+      ],
+    });
+    render(html);
+    const calm = document.getElementById("calm")!;
+    const bold = document.getElementById("bold")!;
+    expect(calm.hasAttribute("data-meld-selected")).toBe(true);
+    expect(calm.getAttribute("aria-pressed")).toBe("true");
+    expect(calm.getAttribute("aria-checked")).toBe("true");
+    expect(bold.getAttribute("aria-pressed")).toBe("false");
+
+    document.getElementById("calm-label")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(calm.hasAttribute("data-meld-selected")).toBe(true);
+
+    bold.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(bold.hasAttribute("data-meld-selected")).toBe(true);
+    expect(bold.getAttribute("aria-pressed")).toBe("true");
+    expect(calm.hasAttribute("data-meld-selected")).toBe(false);
+    expect(calm.getAttribute("aria-pressed")).toBe("false");
+    expect(document.getElementById("later")!.hasAttribute("data-meld-selected")).toBe(true);
+
+    const a = document.getElementById("a")!;
+    const b = document.getElementById("b")!;
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(a.hasAttribute("data-meld-selected")).toBe(true);
+    expect(b.hasAttribute("data-meld-selected")).toBe(true);
+    b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(b.hasAttribute("data-meld-selected")).toBe(false);
+    expect(a.hasAttribute("data-meld-selected")).toBe(true);
+  });
+
+  it("toggles data-meld-on, switches tabs, and holds a required action until a choice exists", () => {
+    const base = { styles: "", script: null, layout: null as null };
+    const html = buildPrototypeDocument({
+      startScreenId: "s1",
+      tokenCss: "",
+      screens: [
+        {
+          ...base,
+          id: "s1",
+          name: "Choose",
+          markup:
+            '<button id="sw" data-meld-toggle>Alerts</button>' +
+            '<button id="mon" data-meld-tab="days:mon" data-meld-selected>Mon</button>' +
+            '<button id="tue" data-meld-tab="days:tue">Tue</button>' +
+            '<section id="mon-panel" data-meld-panel="days:mon">Monday</section>' +
+            '<section id="tue-panel" data-meld-panel="days:tue">Tuesday</section>' +
+            '<button id="calm" data-meld-choice="vibe">Calm</button>' +
+            '<button id="go" data-meld-action="go" data-meld-requires="vibe">Continue</button>' +
+            '<input id="name" type="text">' +
+            '<textarea id="notes"></textarea>',
+          actions: [{ id: "go", label: "Continue", targetScreenId: "s2" }],
+        },
+        { ...base, id: "s2", name: "Next", markup: "<p>Next</p>", actions: [] },
+      ],
+    });
+    render(html);
+
+    const sw = document.getElementById("sw")!;
+    expect(sw.hasAttribute("data-meld-on")).toBe(false);
+    expect(sw.getAttribute("aria-pressed")).toBe("false");
+    sw.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(sw.hasAttribute("data-meld-on")).toBe(true);
+    expect(sw.getAttribute("aria-pressed")).toBe("true");
+    sw.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(sw.hasAttribute("data-meld-on")).toBe(false);
+
+    expect(document.getElementById("mon")!.hasAttribute("data-meld-selected")).toBe(true);
+    expect(document.getElementById("mon-panel")!.hidden).toBe(false);
+    expect(document.getElementById("tue-panel")!.hidden).toBe(true);
+    document.getElementById("tue")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(document.getElementById("tue")!.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("tue")!.hasAttribute("data-meld-selected")).toBe(true);
+    expect(document.getElementById("mon")!.hasAttribute("data-meld-selected")).toBe(false);
+    expect(document.getElementById("tue-panel")!.hidden).toBe(false);
+    expect(document.getElementById("mon-panel")!.hidden).toBe(true);
+
+    const go = document.getElementById("go") as HTMLButtonElement;
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    expect(go.disabled).toBe(true);
+    go.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(document.querySelector('[data-meld-screen="s1"]')!.hasAttribute("hidden")).toBe(false);
+
+    const input = document.getElementById("name") as HTMLInputElement;
+    const notes = document.getElementById("notes") as HTMLTextAreaElement;
+    input.value = "Ada";
+    notes.value = "hello";
+    const typing = new MouseEvent("click", { bubbles: true, cancelable: true });
+    input.dispatchEvent(typing);
+    expect(typing.defaultPrevented).toBe(false);
+    expect(input.value).toBe("Ada");
+    expect(notes.value).toBe("hello");
+
+    document.getElementById("calm")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(go.getAttribute("aria-disabled")).toBe("false");
+    expect(go.disabled).toBe(false);
+    go.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(document.querySelector('[data-meld-screen="s2"]')!.hasAttribute("hidden")).toBe(false);
+    expect(document.querySelector('[data-meld-screen="s1"]')!.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("ignores choice taps while the host is picking elements", () => {
+    const html = buildPrototypeDocument({
+      startScreenId: "s1",
+      tokenCss: "",
+      screens: [
+        {
+          styles: "",
+          script: null,
+          layout: null,
+          id: "s1",
+          name: "Vibe",
+          markup: '<button id="bold" data-meld-choice="vibe">Bold</button>',
+          actions: [],
+        },
+      ],
+    });
+    const host = window as Window & { __orionPicking?: boolean };
+    host.__orionPicking = true;
+    try {
+      render(html);
+      const bold = document.getElementById("bold")!;
+      bold.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      expect(bold.hasAttribute("data-meld-selected")).toBe(false);
+      host.__orionPicking = false;
+      bold.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      expect(bold.hasAttribute("data-meld-selected")).toBe(true);
+    } finally {
+      delete host.__orionPicking;
+    }
+  });
 });

@@ -9,6 +9,8 @@ struct CanvasDock: View {
     let onImage: () -> Void
     /// Opens the paste-code sheet. This button is not a drawing tool.
     var onCode: () -> Void = {}
+    /// Plays the app from its first screen, in that flow's card. Hidden when the board has no such flow.
+    var onPlayApp: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @State private var shapesOpen = false
@@ -48,6 +50,10 @@ struct CanvasDock: View {
             }
             DockButton(icon: .code, label: "Paste code", active: false) {
                 onCode()
+            }
+            if let onPlayApp {
+                DockDivider()
+                DockButton(icon: .play, label: "Play whole app", active: false, action: onPlayApp)
             }
             DockButton(icon: CanvasIcons.icon(for: .eraser), label: CanvasIcons.tooltip(.eraser), active: store.tool == .eraser) {
                 choose(.eraser)

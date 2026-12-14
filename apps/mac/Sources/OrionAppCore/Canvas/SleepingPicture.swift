@@ -31,7 +31,7 @@ public enum SleepingFramePlan {
         case .rendering:
             return .placeholder(caption: onScreenWidth >= captionMinWidth ? "Making a picture…" : nil)
         case .unavailable:
-            return .placeholder(caption: onScreenWidth >= captionMinWidth ? "Double-click to open" : nil)
+            return .placeholder(caption: onScreenWidth >= captionMinWidth ? "Double-click to use it" : nil)
         }
     }
 }
