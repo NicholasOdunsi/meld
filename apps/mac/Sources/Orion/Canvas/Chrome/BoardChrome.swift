@@ -10,13 +10,15 @@ struct BoardChrome: View {
     var onImage: () -> Void = {}
     /// Used to paste code. Nil in tests that only draw chrome.
     var frame: FrameModel? = nil
+    /// Plays the app from its first screen. Nil hides the button.
+    var onPlayApp: (() -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
     @State private var pasteOpen = false
 
     var body: some View {
         ZStack {
             statusStack
-            HStack { CanvasDock(store: store, onImage: onImage, onCode: openPaste); Spacer() }
+            HStack { CanvasDock(store: store, onImage: onImage, onCode: openPaste, onPlayApp: onPlayApp); Spacer() }
                 .padding(.leading, OrionSpacing.md)
             VStack { Spacer(); HStack { Spacer(); ZoomControl(store: store) } }
                 .padding(OrionSpacing.md)

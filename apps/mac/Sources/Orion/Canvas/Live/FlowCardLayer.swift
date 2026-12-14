@@ -234,7 +234,7 @@ struct FlowCardLayer: View {
                 }
                 if let header = FlowCardPlacement.header(forCard: box, in: store.viewSize, expanded: card.state.expanded) {
                     FlowCardHeader(
-                        name: card.flow.name, count: card.flow.screenCount, expanded: card.state.expanded,
+                        name: title(for: card), count: card.flow.screenCount, expanded: card.state.expanded,
                         canPlay: card.flow.kind == .design || (card.flow.kind == .site && starID != nil),
                         canEdit: card.flow.kind == .design,
                         playState: card.flow.kind == .site ? (sitePlaying ? .stop : .play) : live.playState(of: card.element.id),
@@ -263,6 +263,19 @@ struct FlowCardLayer: View {
                   let flow = FlowCards.flow(for: element, flows: flows, screens: screens) else { return nil }
             return Card(element: element, state: state, flow: flow)
         }
+    }
+
+    /// The card's flow, or the path of flows play has walked, such as "Picnic Onboarding › Plan A Picnic".
+    private func title(for card: Card) -> String {
+        guard live.session?.elementID == card.element.id else { return card.flow.name }
+        var ids: [String] = []
+        if let route = live.route {
+            ids = route.backStack + [route.current]
+        } else if let current = live.session?.boardScreenID {
+            ids = [current]
+        }
+        return FlowHandoff.headerTitle(
+            cardName: card.flow.name, boardScreenIDs: ids, flows: flows, screens: screens)
     }
 
     /// ▶/■ on a site card. It does not open a design screen; the folded content starts the site.

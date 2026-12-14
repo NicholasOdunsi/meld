@@ -93,7 +93,7 @@ struct NativeCanvasView: View {
             }
             ScreenPlayLayer(store: store, live: live, screens: frame.visibleStream?.screens ?? [])
             BoardTextEditor(store: store, interaction: interaction)
-            BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame)
+            BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame, onPlayApp: wholeAppPlay)
             StarPreviewLayer(store: store, frame: frame)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
@@ -263,6 +263,20 @@ struct NativeCanvasView: View {
                                              screens: frame.visibleStream?.screens ?? [])
             }
         )
+    }
+
+    /// Play whole app: the entry screen of the flow nobody links into, played in that flow's card.
+    private var wholeAppPlay: (() -> Void)? {
+        let flows = frame.visibleStream?.flows ?? []
+        let screens = frame.visibleStream?.screens ?? []
+        guard let entry = FlowHandoff.wholeAppEntry(flows: flows, screens: screens) else { return nil }
+        guard let element = store.elements.first(where: { element in
+            guard !element.isDeleted, let state = FlowCardState(element: element) else { return false }
+            return state.flowID.lowercased() == entry.flowID.lowercased()
+        }) else { return nil }
+        let elementID = element.id
+        let boardID = entry.boardScreenID
+        return { live.use(elementID, on: boardID) }
     }
 
     private func fitIfNeeded() {
