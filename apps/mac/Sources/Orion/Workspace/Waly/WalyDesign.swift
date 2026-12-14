@@ -355,6 +355,9 @@ enum WalyDesign {
             case .building(_, let ready, let total):
                 action = designingText(ready: ready, total: total)
                 typical = "3–6 minutes"
+            case .addingButton(_, _, _, let detail):
+                action = detail
+                typical = "1–2 minutes"
             case .queued, .planning:
                 break
             }

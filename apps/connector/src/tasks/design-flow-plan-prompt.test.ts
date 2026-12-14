@@ -10,7 +10,7 @@ type JsonObject = { required?: string[]; properties?: Record<string, JsonObject>
 
 describe("design flow plan prompt", () => {
   it("is versioned", () => {
-    expect(DESIGN_FLOW_PLAN_PROMPT_VERSION).toBe("design-flow-plan-v2");
+    expect(DESIGN_FLOW_PLAN_PROMPT_VERSION).toBe("design-flow-plan-v3");
   });
 
   it("treats the doc and the room as data and states the plan rules", () => {
@@ -25,6 +25,8 @@ describe("design flow plan prompt", () => {
     expect(prompt).toContain("follow its steps, screen names, and order");
     expect(prompt).toContain("its existing key");
     expect(prompt).toContain("End the flow on an existing screen");
+    expect(prompt).toContain("Never reuse an existing screen as a middle step");
+    expect(prompt).toContain("picnic-vibe");
     expect(prompt).toContain("Main-path links move forward");
     expect(prompt).toContain("Back, Edit, or Change");
     expect(prompt).toContain("Never use a board as a flow screen");

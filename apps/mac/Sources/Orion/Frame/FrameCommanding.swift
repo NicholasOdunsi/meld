@@ -77,6 +77,8 @@ enum WalyDesignFlowStatus: Equatable {
     case queued(flowID: String, taskID: String)
     case planning
     case building(name: String, ready: Int, total: Int)
+    /// The new screens exist; Waly is adding a button to a screen another flow already owns.
+    case addingButton(name: String, ready: Int, total: Int, detail: String)
     case ready(flowID: String, name: String, screenIDs: [String], total: Int)
     case failed(String)
 
@@ -92,7 +94,11 @@ enum WalyDesignFlowStatus: Equatable {
         case "building":
             guard let ready = fields["ready"] as? Int, let total = fields["total"] as? Int,
                   total > 0, (0...total).contains(ready) else { return failure }
-            return .building(name: fields["name"] as? String ?? "", ready: ready, total: total)
+            let name = fields["name"] as? String ?? ""
+            if let detail = fields["detail"] as? String, !detail.isEmpty {
+                return .addingButton(name: name, ready: ready, total: total, detail: detail)
+            }
+            return .building(name: name, ready: ready, total: total)
         case "ready":
             guard let flowID = fields["flowId"] as? String else { return failure }
             let screenIDs = fields["screenIds"] as? [String] ?? []

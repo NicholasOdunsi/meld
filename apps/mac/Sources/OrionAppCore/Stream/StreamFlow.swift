@@ -71,9 +71,13 @@ public struct FlowPlan: Equatable, Sendable {
 
     public let screens: [Screen]
     public let links: [Link]
+    /// Another flow's screen this one starts on, when it does.
+    public let entryFrom: String?
+    /// Another flow's screen this one ends on, when it does.
+    public let exitTo: String?
 
-    public init(screens: [Screen], links: [Link]) {
-        self.screens = screens; self.links = links
+    public init(screens: [Screen], links: [Link], entryFrom: String? = nil, exitTo: String? = nil) {
+        self.screens = screens; self.links = links; self.entryFrom = entryFrom; self.exitTo = exitTo
     }
 
     static func decode(_ row: [String: Any], kind: StreamFlow.Kind) -> FlowPlan? {
@@ -113,7 +117,15 @@ public struct FlowPlan: Equatable, Sendable {
                   !label.isEmpty, label.utf16.count <= StreamScreenLink.maxLabel else { return nil }
             return Link(from: from, to: to, label: label)
         }
-        return FlowPlan(screens: kept, links: links)
+        return FlowPlan(screens: kept, links: links,
+                        entryFrom: handOff(row["entryFrom"]), exitTo: handOff(row["exitTo"]))
+    }
+
+    /// A screen key, or a flow id, naming where this flow hands off. Anything else is dropped.
+    private static func handOff(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (1...200).contains(text.utf16.count) else { return nil }
+        return text
     }
 
     private static func isValidKey(_ key: String, kind: StreamFlow.Kind) -> Bool {

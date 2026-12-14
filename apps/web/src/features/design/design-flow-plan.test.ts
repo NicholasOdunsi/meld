@@ -7,11 +7,16 @@ import {
   buildFlowBatchInstruction,
   buildFlowPlanInstruction,
   formatFlowPlanBlock,
+  handoffEdits,
+  handoffInstruction,
+  handoffProgressText,
   isBoardScreen,
   parseFlowPlanInstruction,
   partitionCanvasScreens,
+  releaseMiddleScreens,
   renameCollidingKeys,
   splitFlowBatches,
+  stampFlowHandOff,
 } from "./design-flow-plan";
 
 function screen(key: string, role: "main" | "side" = "main", from: string | null = null, purpose: string | null = `What ${key} does.`) {
@@ -136,7 +141,7 @@ describe("boards and existing screens", () => {
     expect(isBoardScreen({ key: "dash", name: "Dashboard" })).toBe(false);
   });
 
-  it("adopts an existing screen when the planned name matches", () => {
+  it("adopts an existing screen only when the flow starts or ends on it", () => {
     const plan = {
       screens: [
         screen("welcome"),
@@ -145,16 +150,64 @@ describe("boards and existing screens", () => {
       ],
       links: [{ from: "welcome", to: "plans", label: "Open" }, { from: "vibe", to: "plans", label: "Next" }],
     };
-    const adopted = adoptExistingScreens(plan, [
+    const existing = [
       { key: "choose-vibe", name: "Choose Your Vibe" },
       { key: "home", name: "Your Picnic Plans" },
-    ]);
-    expect(adopted.screens.map((item) => item.key)).toEqual(["welcome", "choose-vibe", "home"]);
+    ];
+    const adopted = adoptExistingScreens(plan, existing);
+    expect(adopted.screens.map((item) => item.key)).toEqual(["welcome", "vibe", "home"]);
     expect(adopted.links).toEqual([
       { from: "welcome", to: "home", label: "Open" },
-      { from: "choose-vibe", to: "home", label: "Next" },
+      { from: "vibe", to: "home", label: "Next" },
     ]);
     expect(adoptExistingScreens(plan, [{ key: "ok", name: "OK" }])).toBe(plan);
+
+    const start = {
+      screens: [{ ...screen("start"), name: "Home" }, screen("next")],
+      links: [{ from: "start", to: "next", label: "Plan A Picnic" }],
+    };
+    const started = adoptExistingScreens(start, [{ key: "home", name: "Home" }]);
+    expect(started.screens.map((item) => item.key)).toEqual(["home", "next"]);
+    expect(started.links[0]).toEqual({ from: "home", to: "next", label: "Plan A Picnic" });
+  });
+
+  it("gives a middle screen its own key and records the hand-off", () => {
+    const plan = {
+      screens: [
+        { ...screen("home", "main", null, "Plans."), name: "Plans" },
+        { ...screen("choose-vibe"), name: "Choose Your Vibe" },
+        screen("basket"),
+        screen("help", "side", "choose-vibe"),
+      ],
+      links: [
+        { from: "home", to: "choose-vibe", label: "Plan A Picnic" },
+        { from: "choose-vibe", to: "basket", label: "Choose This Vibe" },
+        { from: "choose-vibe", to: "help", label: "Help" },
+      ],
+    };
+    const existing = [
+      { key: "home", name: "Home" },
+      { key: "choose-vibe", name: "Choose Your Vibe" },
+    ];
+    const released = releaseMiddleScreens(plan, existing);
+    expect(released.screens.map((item) => item.key)).toEqual(["home", "choose-vibe-2", "basket", "help"]);
+    expect(released.screens[3]?.from).toBe("choose-vibe-2");
+    expect(released.links.map((link) => link.from)).toEqual(["home", "choose-vibe-2", "choose-vibe-2"]);
+    expect(released.links[0]?.to).toBe("choose-vibe-2");
+    const stamped = stampFlowHandOff(released, existing);
+    expect(stamped.entryFrom).toBe("home");
+    expect(stamped.exitTo).toBeNull();
+    expect(stamped.screens[0]?.name).toBe("Home");
+    const edits = handoffEdits(stamped, new Set(["home"]));
+    expect(edits).toEqual([{
+      screenKey: "home",
+      screenName: "Home",
+      buttons: [{ label: "Plan A Picnic", to: "choose-vibe-2" }],
+    }]);
+    expect(handoffProgressText("Home", ["Plan A Picnic"])).toBe("Adding the Plan A Picnic button to Home…");
+    expect(handoffInstruction(edits[0]!)).toContain('data-meld-action="choose-vibe-2"');
+    expect(handoffInstruction(edits[0]!)).toContain("Keep every other part of the screen the same");
+    expect(releaseMiddleScreens(plan, [{ key: "other", name: "Other" }])).toBe(plan);
   });
 });
 
