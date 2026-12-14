@@ -432,6 +432,82 @@ struct ScreenPlayTests {
         #expect(f.host.incoming == nil)
     }
 
+    @Test func aTapShowsProgressImmediatelyAndDoesNotWaitOnOtherWarms() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = linkedScreens
+        f.host.screens = { screens }
+        f.engine.held = ["ds-2", "ds-3"]
+        f.host.togglePlay(f.frameID)
+        let first = try #require(await awake(f.host))
+        for _ in 0..<200 where !f.engine.openedScreens.contains("ds-2") || !f.engine.openedScreens.contains("ds-3") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        first.receive(.goto("extra"))
+        #expect(f.host.navigating)
+        let next = try await completeHop(f.host, replacing: first)
+        #expect(next.boardScreenID == "ds-4")
+        #expect(f.host.navigating == false)
+        #expect(f.engine.held.contains("ds-2"))
+        #expect(f.engine.held.contains("ds-3"))
+        f.engine.release("ds-2")
+        f.engine.release("ds-3")
+    }
+
+    @Test func aTapOnAPageThatIsStillOpeningJumpsAheadAndClearsTheBarIfItFails() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = linkedScreens
+        f.host.screens = { screens }
+        f.engine.held = ["ds-2"]
+        f.host.togglePlay(f.frameID)
+        let first = try #require(await awake(f.host))
+        for _ in 0..<200 where !f.engine.openedScreens.contains("ds-2") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        first.receive(.goto("signup"))
+        #expect(f.host.navigating)
+        for _ in 0..<200 where !f.engine.boosted.contains("ds-2") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.engine.boosted.contains("ds-2"))
+        f.engine.openErrors["ds-2"] = "nope"
+        f.engine.release("ds-2")
+        for _ in 0..<200 where f.host.navigationError == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.host.navigating == false)
+        #expect(f.host.navigationError == "nope")
+        #expect(f.host.session === first)
+    }
+
+    @Test func playingWarmsEveryScreenInTheFlowAndKeepsTwoPages() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = linkedScreens
+        let flow = StreamFlow(
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Welcome", kind: .design, status: .ready, starID: nil,
+            plan: FlowPlan(screens: [
+                FlowPlan.Screen(key: "welcome", name: "Welcome", role: .main, from: nil, purpose: nil, samplePath: nil),
+                FlowPlan.Screen(key: "signup", name: "Sign up", role: .main, from: nil, purpose: nil, samplePath: nil),
+                FlowPlan.Screen(key: "dashboard", name: "Dashboard", role: .main, from: nil, purpose: nil, samplePath: nil),
+                FlowPlan.Screen(key: "extra", name: "Extra", role: .main, from: nil, purpose: nil, samplePath: nil),
+            ], links: []))
+        f.host.screens = { screens }
+        f.host.flows = { [flow] }
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        for _ in 0..<200 where f.engine.warmed.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.engine.warmed.first == ["ds-2", "ds-3", "ds-4"])
+        for _ in 0..<200 where f.host.prepared.count < LiveScreenHost.preparedLimit {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.host.prepared.count == LiveScreenHost.preparedLimit)
+        #expect(f.engine.openedScreens.contains("ds-4") == false)
+    }
+
     private var linkedScreens: [StreamScreen] {
         [
             StreamScreen(id: "1", name: "Welcome", state: .built, versionID: "v1", formFactor: "mobile",

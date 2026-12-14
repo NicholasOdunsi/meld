@@ -255,3 +255,30 @@ struct ScreenBackButton: View {
         .accessibilityLabel("Back")
     }
 }
+
+/// A hairline along the top of the playing card, shown the moment a tap asks for another screen.
+struct PlayProgressBar: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sliding = false
+
+    var body: some View {
+        let color = OrionColorRole.accent.resolve(in: scheme)
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                color.opacity(0.28)
+                color.frame(width: reduceMotion ? geo.size.width : max(OrionSpacing.lg, geo.size.width * 0.34))
+                    .offset(x: reduceMotion ? 0 : (sliding ? geo.size.width * 0.66 : 0))
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityLabel("Loading the next screen")
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: OrionMotion.expressive * 3).repeatForever(autoreverses: true)) {
+                sliding = true
+            }
+        }
+    }
+}

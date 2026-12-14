@@ -134,11 +134,34 @@ final class FakeLiveEngine: LiveEngine {
 
     /// Board screen id → error message. Those screens fail to open; the rest use `opened`.
     var openErrors: [String: String] = [:]
+    /// Opens of these screens wait until `release` is called with the id.
+    var held: Set<String> = []
+    var boosted: [String] = []
+    var warmed: [[String]] = []
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func release(_ boardScreenID: String) {
+        let pending = waiting.removeValue(forKey: boardScreenID) ?? []
+        for item in pending { item.resume() }
+    }
 
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
         openedScreens.append(boardScreenID)
+        if held.contains(boardScreenID) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                waiting[boardScreenID, default: []].append(continuation)
+            }
+        }
         if let message = openErrors[boardScreenID] { return .error(message) }
         return opened
+    }
+
+    func liveBoost(boardScreenID: String) async {
+        boosted.append(boardScreenID)
+    }
+
+    func liveWarm(roomID: String, targets: [LiveWarmTarget]) async {
+        warmed.append(targets.map(\.boardScreenID))
     }
 
     func liveInspect(session: String, src: String) async -> LiveInspectResult {

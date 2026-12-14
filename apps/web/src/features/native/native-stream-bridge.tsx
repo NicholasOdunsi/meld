@@ -26,7 +26,8 @@ import { readRoomExcalidrawBoard, saveRoomExcalidrawBoard } from "@/features/can
 import { createCompilerLease } from "@/features/canvas-excalidraw/live/compiler-lease";
 import { loadRuntimeBundle } from "@/features/canvas-excalidraw/live/runtime-bundle";
 import { createScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
-import { createCanvasScreen, readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { createCanvasScreen, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { fetchLiveScreen } from "./fetch-live-screen";
 import { nameCanvasScreen } from "@/features/design/canvas-screen-name";
 import { saveSiteFlows } from "@/features/design/site-flows";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
@@ -254,18 +255,11 @@ export function NativeStreamBridge({
     return {
       lease: createCompilerLease(compiler),
       engine: createLiveEngine(roomId, {
-        readSource: readScreenSource,
+        readLive: (boardScreenId) => fetchLiveScreen(roomId, boardScreenId),
         saveScreenVersion: async (input) => {
           const result = await saveScreenVersion(input);
           if (result.status === "saved") void refreshScreens();
           return result;
-        },
-        readConversion: readBoardConversion,
-        loadLegacy: async (id) => {
-          const screen = await loadRoomScreen(roomId, id);
-          return screen && !screen.sourceKind && screen.preview
-            ? buildFramePreviewDoc(screen, previewTheme(getComputedStyle(document.body)), previewChromeCss)
-            : null;
         },
         paste: { create: createCanvasScreen },
         nameScreen: nameCanvasScreen,

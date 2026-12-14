@@ -1,10 +1,22 @@
 import Foundation
 import OrionAppCore
 
+/// One screen to read and compile ahead of the tap. `versionID` is omitted when it isn't a uuid.
+struct LiveWarmTarget: Equatable, Sendable {
+    var boardScreenID: String
+    var versionID: String?
+}
+
 /// The page's live engine, called the same way `readBoard` is: one string of JSON back.
 @MainActor
 protocol LiveEngine: AnyObject {
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult
+    /// `urgent` is a tap. A warm-up passes false, so a later tap can jump ahead of it.
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult
+    /// Pulls a screen that is still queued behind warm-ups out to the front.
+    func liveBoost(boardScreenID: String) async
+    /// Reads and compiles these screens in the background. Does not open a page.
+    func liveWarm(roomID: String, targets: [LiveWarmTarget]) async
     func liveInspect(session: String, src: String) async -> LiveInspectResult
     func liveTweak(session: String, src: String, field: String, value: String, index: Int?) async -> LiveTweakResult
     /// `src` is the element that's selected, so history can hand back its new byte range.
@@ -18,6 +30,14 @@ extension LiveEngine {
     func liveHistory(session: String, undo: Bool) async -> LiveTweakResult {
         await liveHistory(session: session, undo: undo, src: nil)
     }
+
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult {
+        await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML)
+    }
+
+    func liveBoost(boardScreenID: String) async {}
+
+    func liveWarm(roomID: String, targets: [LiveWarmTarget]) async {}
 }
 
 private enum LiveEngineCopy {
@@ -27,13 +47,40 @@ private enum LiveEngineCopy {
 
 extension FrameModel: LiveEngine {
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
+        await liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML, versionID: nil, urgent: true)
+    }
+
+    func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool) async -> LiveOpenResult {
         guard visibleStream?.roomID == roomID else { return .error(LiveEngineCopy.loadFailed) }
-        var arguments: [String: any Sendable] = ["roomId": roomID, "boardScreenId": boardScreenID]
+        var arguments: [String: any Sendable] = [
+            "roomId": roomID, "boardScreenId": boardScreenID, "priority": urgent ? "now" : "warm",
+        ]
         if let boardHTML { arguments["boardHtml"] = boardHTML }
+        if let versionID, UUID(uuidString: versionID) != nil { arguments["versionId"] = versionID.lowercased() }
         let reply = await liveReply(
-            "return await window.__orionStream?.live?.open({roomId, boardScreenId, ...(typeof boardHtml === \"string\" ? {boardHtml} : {})}) ?? null;",
+            "return await window.__orionStream?.live?.open({roomId, boardScreenId, priority, ...(typeof boardHtml === \"string\" ? {boardHtml} : {}), ...(typeof versionId === \"string\" ? {versionId} : {})}) ?? null;",
             arguments: arguments)
         return reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
+    }
+
+    func liveBoost(boardScreenID: String) async {
+        _ = await liveReply(
+            "return await window.__orionStream?.live?.boost?.({boardScreenId}) ?? null;",
+            arguments: ["boardScreenId": boardScreenID])
+    }
+
+    func liveWarm(roomID: String, targets: [LiveWarmTarget]) async {
+        guard visibleStream?.roomID == roomID, !targets.isEmpty else { return }
+        let screens: [[String: String]] = targets.map { target in
+            var row = ["boardScreenId": target.boardScreenID]
+            if let versionID = target.versionID, UUID(uuidString: versionID) != nil {
+                row["versionId"] = versionID.lowercased()
+            }
+            return row
+        }
+        _ = await liveReply(
+            "return await window.__orionStream?.live?.warm?.({roomId, screens}) ?? null;",
+            arguments: ["roomId": roomID, "screens": screens])
     }
 
     func liveInspect(session: String, src: String) async -> LiveInspectResult {

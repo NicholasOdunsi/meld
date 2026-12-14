@@ -44,6 +44,7 @@ struct NativeCanvasView: View {
         let live = LiveScreenHost(store: store, engine: engine)
         live.onStill = onStill
         live.screens = { [weak frame] in frame?.visibleStream?.screens ?? [] }
+        live.flows = { [weak frame] in frame?.visibleStream?.flows ?? [] }
         live.flowHome = { [weak frame] element in
             FlowCards.shownBoardScreenID(of: element, flows: frame?.visibleStream?.flows ?? [],
                                          screens: frame?.visibleStream?.screens ?? [])
@@ -155,7 +156,7 @@ struct NativeCanvasView: View {
         // The page leaving stays opaque in its web view so the cross-fade has something to fade.
         // Everything else stays see-through until it is the page on screen and has painted.
         let showsPage = isFront ? stage.showsLivePage : fadingOut
-        return Group {
+        return ZStack {
             if let fit = liveFrame(for: session) {
                 LiveScreenView(
                     document: session.document, loadID: session.loadID, zoom: fit.zoom,
@@ -169,8 +170,15 @@ struct NativeCanvasView: View {
                     .opacity(isFront ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
                     .allowsHitTesting(isFront)
+                if isFront, live.navigating {
+                    PlayProgressBar()
+                        .frame(width: max(fit.page.width, 0), height: OrionSize.focusBorder)
+                        .position(x: fit.page.midX, y: fit.page.minY + OrionSize.focusBorder / 2)
+                        .allowsHitTesting(false)
+                }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Where the frame is in waking up. The picture stays in front until the page has painted.

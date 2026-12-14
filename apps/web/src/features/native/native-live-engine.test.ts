@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScreenSource } from "@meld/screen-runtime/source";
 import { createInlineCompiler } from "@/features/canvas-excalidraw/live/inline-compiler";
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
-import type { readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
 import { htmlPrototype, reactExample } from "@/features/canvas-excalidraw/paste/paste-fixtures";
+import type { LiveReadResult } from "./live-screen-payload";
 import { createLiveEngine, type LiveEngineDeps } from "./native-live-engine";
 
 const ROOM = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
@@ -33,27 +34,33 @@ const fakeCompiler: ScreenCompiler = {
   }),
 };
 
+const LEGACY_HTML = "<main>Old page</main>";
+
+function material(source: ScreenSource = REACT, legacy = false): LiveReadResult {
+  return {
+    status: "ok",
+    versionId: VERSION,
+    screenId: SCREEN,
+    legacy,
+    source: legacy ? { kind: "html", entry: "index.html", files: { "index.html": LEGACY_HTML } } : source,
+  };
+}
+
 function setup(overrides: Partial<LiveEngineDeps> & { source?: ScreenSource; legacy?: boolean } = {}) {
   const { source = REACT, legacy = false, ...rest } = overrides;
-  const readSource = vi.fn(async (screenId: string) => ({
-    status: "ok" as const,
-    screen: legacy
-      ? { screenId, versionId: VERSION, formFactor: "mobile" as const, legacy: true as const }
-      : { screenId, versionId: VERSION, formFactor: "mobile" as const, legacy: false as const, source, links: [] },
-  }));
+  const readLive = vi.fn(async (_boardScreenId: string) => material(source, legacy));
   const save = vi.fn<typeof saveScreenVersion>(async () => ({ status: "saved", versionId: NEWER }));
   const create = vi.fn(async () => ({ status: "created" as const, screenId: SCREEN, versionId: VERSION }));
   const deps: LiveEngineDeps = {
-    readSource: readSource as unknown as typeof readScreenSource,
+    readLive,
     saveScreenVersion: save,
-    loadLegacy: vi.fn(async () => "<main>Old page</main>"),
     paste: { create },
     compiler: fakeCompiler,
     runtimeBundle: async () => "/* runtime */",
     now: () => 1,
     ...rest,
   };
-  return { engine: createLiveEngine(ROOM, deps), deps, readSource, save, create };
+  return { engine: createLiveEngine(ROOM, deps), deps, readLive, save, create };
 }
 
 async function parse(reply: Promise<string>): Promise<Reply> {
@@ -68,6 +75,7 @@ async function openScreen(engine: ReturnType<typeof createLiveEngine>, boardScre
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("createLiveEngine: open", () => {
@@ -80,57 +88,59 @@ describe("createLiveEngine: open", () => {
   });
 
   it("refuses another room without calling anything", async () => {
-    const { engine, readSource, deps } = setup();
+    const { engine, readLive, deps } = setup();
     const compile = vi.spyOn(deps.compiler, "compile");
     const reply = await parse(engine.open({ roomId: OTHER, boardScreenId: BOARD_ID }));
     expect(reply.status).toBe("error");
-    expect(readSource).not.toHaveBeenCalled();
+    expect(readLive).not.toHaveBeenCalled();
     expect(compile).not.toHaveBeenCalled();
   });
 
   it("answers bad input with an error instead of throwing", async () => {
-    const { engine, readSource } = setup();
+    const { engine, readLive } = setup();
     const reply = await parse(engine.open({ roomId: ROOM } as never));
     expect(reply.status).toBe("error");
-    expect(readSource).not.toHaveBeenCalled();
+    expect(readLive).not.toHaveBeenCalled();
   });
 
   it("opens a screen that can't be read as an error", async () => {
-    const { engine, readSource } = setup();
-    readSource.mockResolvedValueOnce({ status: "error" } as never);
+    const { engine, readLive } = setup();
+    readLive.mockResolvedValueOnce({ status: "error" });
     expect((await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID }))).status).toBe("error");
+    expect(readLive).toHaveBeenCalledTimes(1);
   });
 
-  it("opens an older HTML-only screen through loadLegacy and saves it on top of its version", async () => {
+  it("opens an older HTML-only screen from the single read and saves it on top of its version", async () => {
     vi.useFakeTimers();
-    const { engine, deps, save } = setup({ legacy: true });
+    const { engine, readLive, save } = setup({ legacy: true });
     const opened = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID }));
-    expect(deps.loadLegacy).toHaveBeenCalledWith(SCREEN, VERSION);
+    expect(readLive).toHaveBeenCalledTimes(1);
+    expect(readLive).toHaveBeenCalledWith(BOARD_ID);
     expect(opened).toMatchObject({ status: "ok", kind: "html", entry: "index.html", editable: true });
     const session = opened.session as string;
-    const src = `index.html:0:${"<main>Old page</main>".length}`;
+    const src = `index.html:0:${LEGACY_HTML.length}`;
     await engine.tweak({ session, src, tweak: { field: "text", value: "New page" } });
     expect(await parse(engine.close({ session }))).toMatchObject({ status: "saved", versionId: NEWER });
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ screenId: SCREEN, baseVersionId: VERSION, kind: "html", entry: "index.html" }));
   });
 
-  it("opens a board-only screen read-only when nothing is converted behind it", async () => {
-    const readConversion = vi.fn(async () => ({ status: "ok" as const, screenId: null }));
-    const { engine, readSource } = setup({ readConversion: readConversion as unknown as typeof readBoardConversion });
+  it("opens a board-only screen read-only when the read says nothing is behind it", async () => {
+    const { engine, readLive } = setup();
+    readLive.mockResolvedValue({ status: "absent" });
     const reply = await parse(engine.open({ roomId: ROOM, boardScreenId: "scratch", boardHtml: "<p>Board only</p>" }));
     expect(reply).toMatchObject({ status: "ok", kind: "html", editable: false, files: { "index.html": "<p>Board only</p>" } });
-    expect(readSource).not.toHaveBeenCalled();
+    expect(readLive).toHaveBeenCalledTimes(1);
     const session = reply.session as string;
     const tweak = await parse(engine.tweak({ session, src: "index.html:0:18", tweak: { field: "text", value: "x" } }));
     expect(tweak.status).toBe("error");
   });
 
   it("opens a board-only screen that was converted as the screen behind it", async () => {
-    const readConversion = vi.fn(async () => ({ status: "ok" as const, screenId: SCREEN }));
-    const { engine, readSource } = setup({ readConversion: readConversion as unknown as typeof readBoardConversion });
+    const { engine, readLive } = setup();
     const reply = await parse(engine.open({ roomId: ROOM, boardScreenId: "scratch", boardHtml: "<p>Board only</p>" }));
     expect(reply).toMatchObject({ status: "ok", kind: "react", editable: true });
-    expect(readSource).toHaveBeenCalledWith(SCREEN);
+    expect(readLive).toHaveBeenCalledTimes(1);
+    expect(readLive).toHaveBeenCalledWith("scratch");
   });
 
   it("keeps at most 4 sessions and drops the oldest", async () => {
@@ -138,6 +148,74 @@ describe("createLiveEngine: open", () => {
     const first = await openScreen(engine);
     for (let index = 0; index < 4; index++) await openScreen(engine);
     expect(await parse(engine.close({ session: first }))).toEqual({ status: "error", message: GONE });
+  });
+
+  it("serves a cached version with no read and no compile, and a new session each time", async () => {
+    const { engine, readLive, deps } = setup();
+    const compile = vi.spyOn(deps.compiler, "compile");
+    const first = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, versionId: VERSION }));
+    const second = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, versionId: VERSION }));
+    expect(first.status).toBe("ok");
+    expect(second.session).not.toBe(first.session);
+    expect(second.document).toBe(first.document);
+    expect(readLive).toHaveBeenCalledTimes(1);
+    expect(compile).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads and compiles when the version is not cached", async () => {
+    const { engine, readLive, deps } = setup();
+    const compile = vi.spyOn(deps.compiler, "compile");
+    const other = "44444444-4444-4444-8444-444444444444";
+    readLive.mockResolvedValueOnce({ status: "ok", versionId: other, screenId: SCREEN, legacy: false, source: REACT });
+    const opened = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, versionId: other }));
+    expect(opened.status).toBe("ok");
+    expect(readLive).toHaveBeenCalledTimes(1);
+    expect(compile).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a version from the cache when it is saved, and serves the saved document instead", async () => {
+    const { engine, readLive, deps } = setup();
+    const compile = vi.spyOn(deps.compiler, "compile");
+    const opened = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, versionId: VERSION }));
+    const session = opened.session as string;
+    await engine.tweak({ session, src: HEADING, tweak: { field: "text", value: "Hello" } });
+    expect(await parse(engine.close({ session }))).toMatchObject({ status: "saved", versionId: NEWER });
+    readLive.mockClear();
+    compile.mockClear();
+    const again = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, versionId: VERSION }));
+    expect(readLive).not.toHaveBeenCalled();
+    expect(compile).not.toHaveBeenCalled();
+    expect(again.document).toContain("Hello");
+    expect(again.document).not.toContain("Welcome");
+    expect(again.session).not.toBe(session);
+  });
+
+  it("starts a tapped screen before warm-ups that are still waiting", async () => {
+    const first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const third = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const ids = [`ds-${first}`, `ds-${second}`, `ds-${third}`];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const started: string[] = [];
+    const { engine } = setup({
+      readLive: vi.fn(async (boardScreenId: string) => {
+        started.push(boardScreenId);
+        if (boardScreenId === ids[0]) await gate;
+        return { status: "ok", versionId: VERSION, screenId: first, legacy: false, source: REACT };
+      }),
+    });
+    const warming = engine.warm({
+      roomId: ROOM,
+      screens: ids.map((boardScreenId) => ({ boardScreenId })),
+    });
+    expect(started).toEqual([ids[0]]);
+    const opening = engine.open({ roomId: ROOM, boardScreenId: ids[2], priority: "now" });
+    expect(started).toEqual([ids[0], ids[2]]);
+    release();
+    expect((await parse(opening)).status).toBe("ok");
+    await warming;
+    expect(started).toEqual([ids[0], ids[2], ids[1]]);
   });
 });
 
