@@ -13,10 +13,15 @@ import { formatTasteBlock } from "@/features/inspiration/picking/format-taste-bl
 import { loadTasteBoard } from "@/features/inspiration/picking/load-taste-board";
 import { createClient } from "@/lib/supabase/server";
 import {
+  adoptExistingScreens,
   buildFlowBatchInstruction,
   buildFlowPlanInstruction,
+  isBoardScreen,
   parseFlowPlanInstruction,
+  partitionCanvasScreens,
+  planInstructionScreens,
   renameCollidingKeys,
+  reusedScreenKeys,
   splitFlowBatches,
   type FlowDoc,
   type KeyedName,
@@ -69,6 +74,31 @@ const StateSchema = z.object({
 });
 const ClaimSchema = z.object({ taskId: ID, claimed: z.boolean() });
 
+async function loadProjectName(supabase: Client, rooms: unknown): Promise<string> {
+  try {
+    const projectId = z.array(z.object({ project_id: z.string() })).catch([]).parse(rooms ?? [])[0]?.project_id;
+    if (!projectId) return "";
+    const projects = await supabase.from("projects").select("id,name").eq("id", projectId).limit(1);
+    const name = z.array(z.object({ id: z.string(), name: z.string() })).catch([]).parse(projects.data ?? [])
+      .find((row) => row.id === projectId)?.name.trim() ?? "";
+    return name.slice(0, 120);
+  } catch {
+    return "";
+  }
+}
+
+/** Screens the planner was told already exist, minus boards, so the build can link to them. */
+function reusableScreens(instruction: string | null): KeyedName[] {
+  return planInstructionScreens(instruction).filter((screen) => !isBoardScreen(screen));
+}
+
+function planForBuild(result: StoredPlan, taken: readonly string[], instruction: string | null): { plan: StoredPlan; reuse: Set<string> } {
+  const existing = reusableScreens(instruction);
+  const adopted = adoptExistingScreens(result, existing);
+  const reuse = reusedScreenKeys(adopted, existing);
+  return { plan: renameCollidingKeys(adopted, new Set(taken), reuse), reuse };
+}
+
 type Client = Awaited<ReturnType<typeof createClient>>;
 type FlowState = z.infer<typeof StateSchema>;
 type StoredPlan = FlowState["flow"]["plan"];
@@ -85,17 +115,21 @@ export async function generateDesignFlow(input: unknown): Promise<DesignFlowStar
     if (!selected) return { status: "error", message: OFFLINE };
     // Best effort: the plan avoids keys and names the room already uses; the
     // server renames any key that still collides.
-    const [screens, flows] = await Promise.all([
+    // Docs live on the Mac, which sends docTitle/docText. The project name is the room's project.
+    const [screens, flows, rooms] = await Promise.all([
       supabase.from("design_screens").select("screen_key,name").eq("room_id", roomId)
         .is("deleted_at", null).not("screen_key", "is", null)
         .order("created_at", { ascending: false }).limit(60),
       supabase.from("design_flows").select("name").eq("room_id", roomId).eq("kind", "design")
         .is("deleted_at", null).neq("status", "failed")
         .order("created_at", { ascending: false }).limit(20),
+      supabase.from("rooms").select("project_id").eq("id", roomId).limit(1),
     ]);
-    const existingScreens: KeyedName[] = z.array(z.object({ screen_key: z.string(), name: z.string() }))
+    const rows: KeyedName[] = z.array(z.object({ screen_key: z.string(), name: z.string() }))
       .catch([]).parse(screens.data ?? []).map((row) => ({ key: row.screen_key, name: row.name }));
+    const { screens: existingScreens, boards } = partitionCanvasScreens(rows);
     const existingFlows = z.array(z.object({ name: z.string() })).catch([]).parse(flows.data ?? []).map((row) => row.name);
+    const projectName = await loadProjectName(supabase, rooms.data);
     const doc: FlowDoc | null = docText && docText.trim().length > 0
       ? { title: docTitle && docTitle.length > 0 ? docTitle : "Untitled", text: docText }
       : null;
@@ -103,7 +137,9 @@ export async function generateDesignFlow(input: unknown): Promise<DesignFlowStar
       target_room_id: roomId,
       target_device_id: selected.deviceId,
       target_provider: selected.provider,
-      target_instruction: buildFlowPlanInstruction({ request: instruction, doc, existingScreens, existingFlows }),
+      target_instruction: buildFlowPlanInstruction({
+        request: instruction, projectName, doc, existingScreens, boards, existingFlows,
+      }),
     });
     const created = z.object({ flowId: ID, taskId: ID }).safeParse(data);
     if (error || !created.success) return { status: "error", message: START_FAILED };
@@ -207,8 +243,8 @@ async function startMainBatch(supabase: Client, state: FlowState): Promise<Desig
     await finish(supabase, state.flow.id, "failed");
     return { status: "error", message: PLAN_FAILED };
   }
-  const plan = renameCollidingKeys(toStoredFlowPlan(result.data), new Set(state.takenKeys));
-  const batch = splitFlowBatches(plan)[0] ?? [];
+  const { plan, reuse } = planForBuild(toStoredFlowPlan(result.data), state.takenKeys, task.instruction);
+  const batch = splitFlowBatches(plan, reuse)[0] ?? [];
   const first = plan.screens.find((screen) => screen.key === batch[0]);
   if (!first) {
     await finish(supabase, state.flow.id, "failed");
@@ -240,7 +276,8 @@ async function continueBuild(supabase: Client, state: FlowState): Promise<Design
   };
   if (state.mainBuild === "failed" || state.sideBuild === "failed") return settle(supabase, state);
   if (state.mainBuild !== "completed") return building;
-  const side = splitFlowBatches(flow.plan)[1];
+  const reuse = reusedScreenKeys(flow.plan, reusableScreens(state.planTask?.instruction ?? null));
+  const side = splitFlowBatches(flow.plan, reuse)[1];
   if (side && !flow.sideBuildTaskId) {
     const first = flow.plan.screens.find((screen) => screen.key === side[0]);
     if (!first) return settle(supabase, state);

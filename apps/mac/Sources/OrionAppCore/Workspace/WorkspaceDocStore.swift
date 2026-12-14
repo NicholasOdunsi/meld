@@ -51,7 +51,19 @@ public struct WorkspaceDocuments: Codable, Equatable, Sendable {
 
         public let id: UUID
         public var doc: WorkspaceDoc
-        public init(id: UUID = UUID(), doc: WorkspaceDoc) { self.id = id; self.doc = doc }
+        /// Seconds since 1970. Nil on drafts saved before this was recorded.
+        public var updatedAt: Int?
+        public init(id: UUID = UUID(), doc: WorkspaceDoc, updatedAt: Int? = nil) {
+            self.id = id
+            self.doc = doc
+            self.updatedAt = updatedAt
+        }
+
+        /// The draft is the id and its content. The edit time is bookkeeping, so a snapshot taken
+        /// before a save still matches the entry after the time is stamped.
+        public static func == (lhs: Entry, rhs: Entry) -> Bool {
+            lhs.id == rhs.id && lhs.doc == rhs.doc
+        }
     }
 
     public private(set) var entries: [Entry]
@@ -66,9 +78,11 @@ public struct WorkspaceDocuments: Codable, Equatable, Sendable {
         entries.first { $0.id == selectedID } ?? entries.first
     }
 
+    private static func touched() -> Int { Int(Date().timeIntervalSince1970) }
+
     @discardableResult
     public mutating func append(_ document: WorkspaceDoc) -> Entry {
-        let entry = Entry(doc: document)
+        let entry = Entry(doc: document, updatedAt: Self.touched())
         entries.append(entry)
         selectedID = entry.id
         return entry
@@ -105,6 +119,7 @@ public struct WorkspaceDocuments: Codable, Equatable, Sendable {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = entries.firstIndex(where: { $0.id == id }) else { return false }
         entries[index].doc.title = name
+        entries[index].updatedAt = Self.touched()
         return true
     }
 
@@ -127,6 +142,7 @@ public struct WorkspaceDocuments: Codable, Equatable, Sendable {
     public mutating func replace(_ entry: Entry, with document: WorkspaceDoc) -> Bool {
         guard let index = entries.firstIndex(of: entry) else { return false }
         entries[index].doc = document
+        entries[index].updatedAt = Self.touched()
         return true
     }
 }

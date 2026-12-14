@@ -41,13 +41,78 @@ enum WalyDesign {
         let text: String
     }
 
-    /// The open doc for a flow plan, by the same rule as `brief`, with room for 12,000 characters:
-    /// the plan is where the doc matters most.
-    static func planDoc(_ request: String, docTitle: String?, docText: String?, docsFocused: Bool) -> PlanDoc? {
-        guard pointsAtDoc(request) || docsFocused,
-              let text = docText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        let title = docTitle?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
-        return PlanDoc(title: String(title.prefix(200)), text: String(text.prefix(planDocLimit)))
+    /// One Docs draft in this project. `updatedAt` nil means the draft was saved before we recorded it.
+    struct ProjectDoc: Equatable {
+        var title: String
+        var text: String
+        var updatedAt: Date?
+
+        init(title: String, text: String, updatedAt: Date? = nil) {
+            self.title = title
+            self.text = text
+            self.updatedAt = updatedAt
+        }
+    }
+
+    /// The doc a flow plan should follow, at most `planDocLimit` characters.
+    /// The open doc wins when the request points at it or Docs is focused. Otherwise the project's
+    /// most relevant draft: the title that shares the most words with the request, or, when none match,
+    /// the most recently updated (later in the list when nothing has a time).
+    static func planDoc(_ request: String, docTitle: String?, docText: String?, docsFocused: Bool,
+                        projectDocs: [ProjectDoc] = []) -> PlanDoc? {
+        if pointsAtDoc(request) || docsFocused,
+           let text = docText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return clipped(title: docTitle ?? "", text: text)
+        }
+        return relevantProjectDoc(request, projectDocs)
+    }
+
+    private static let titleStopWords: Set<String> = [
+        "this", "that", "with", "from", "your", "have", "they", "them", "what", "when",
+        "where", "which", "about", "into", "over", "than", "then", "just", "only", "also",
+        "been", "were", "will", "would", "could", "should", "there", "their", "make", "want",
+        "need", "please", "doing", "users", "know", "meant",
+    ]
+
+    private static func significantWords(_ text: String) -> Set<String> {
+        var words = Set<String>()
+        var current = ""
+        func consider() {
+            if current.count >= 4, !titleStopWords.contains(current) { words.insert(current) }
+            current = ""
+        }
+        for character in text.lowercased() {
+            if character.isLetter { current.append(character) } else { consider() }
+        }
+        consider()
+        return words
+    }
+
+    private static func clipped(title: String, text: String) -> PlanDoc {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Untitled"
+        return PlanDoc(title: String(name.prefix(200)), text: String(text.prefix(planDocLimit)))
+    }
+
+    private static func relevantProjectDoc(_ request: String, _ docs: [ProjectDoc]) -> PlanDoc? {
+        let candidates: [(index: Int, doc: ProjectDoc)] = docs.enumerated().compactMap { index, doc in
+            let text = doc.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return (index, ProjectDoc(title: doc.title, text: text, updatedAt: doc.updatedAt))
+        }
+        guard !candidates.isEmpty else { return nil }
+        let requestWords = significantWords(request)
+        let scored = candidates.map { item -> (index: Int, doc: ProjectDoc, score: Int) in
+            (item.index, item.doc, significantWords(item.doc.title).intersection(requestWords).count)
+        }
+        let bestScore = scored.map(\.score).max() ?? 0
+        let pool = bestScore > 0 ? scored.filter { $0.score == bestScore } : scored
+        guard let winner = pool.max(by: { lhs, rhs in
+            let left = lhs.doc.updatedAt ?? .distantPast
+            let right = rhs.doc.updatedAt ?? .distantPast
+            if left != right { return left < right }
+            return lhs.index < rhs.index
+        }) else { return nil }
+        return clipped(title: winner.doc.title, text: winner.doc.text)
     }
 
     /// The name spoken in the bubble and written on the Canvas screen.
@@ -69,7 +134,7 @@ enum WalyDesign {
     static func boardInstruction(_ request: String, brief: String, docTitle: String?, docText: String?,
                                  docsFocused: Bool) -> String {
         let limit = 4_000
-        let rule = "Make ONE wide board on a single desktop screen. Do not build app screens, a user flow, or more than one screen."
+        let rule = "Make ONE wide board on a single desktop screen. Set screenKey to a slug that starts with board-. Do not build app screens, a user flow, or more than one screen."
         var text = rule
         func append(_ header: String, _ body: String) {
             let room = limit - text.count - header.count
@@ -183,7 +248,7 @@ enum WalyDesign {
         fail("The design is taking longer than expected. Check Canvas for the result.")
     }
 
-    /// Plan the flow (reading the open doc), then build it: "Planning <name>…" →
+    /// Plan the flow (reading the project's plan doc), then build it: "Planning <name>…" →
     /// "Designing N screens… (k of N ready)" → "Added <name> to Canvas", then focus the flow card.
     static func designFlow(_ instruction: String, title: String?, roomID: String, frame: FrameModel,
                            model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration) async {
@@ -210,8 +275,13 @@ enum WalyDesign {
         func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: typical) }
         waly.say(.init(text: progress(), style: .bubble))
         let open = model.docs.current?.doc
+        let projectDocs = model.docs.documents.entries.map { entry in
+            ProjectDoc(title: entry.doc.title, text: entry.doc.body,
+                       updatedAt: entry.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+        }
         let doc = planDoc(instruction, docTitle: open?.title, docText: open?.body,
-                          docsFocused: model.focused == .docs && model.droppedFile == nil)
+                          docsFocused: model.focused == .docs && model.droppedFile == nil,
+                          projectDocs: projectDocs)
         let start = await frame.startWalyDesignFlow(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                     docTitle: doc?.title, docText: doc?.text)
         guard current() else { return }

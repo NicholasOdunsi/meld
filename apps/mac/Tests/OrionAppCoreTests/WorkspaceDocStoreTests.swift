@@ -49,6 +49,17 @@ struct WorkspaceDocStoreTests {
         #expect(try JSONDecoder().decode(WorkspaceDoc.self, from: legacyData) == legacy)
     }
 
+    @Test func anEditTimeRoundTripsWithTheDraft() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        var drafts = WorkspaceDocuments()
+        let created = drafts.append(WorkspaceDoc(title: "Plan", body: "one"))
+        try store.saveDocuments(drafts, projectID: "p1")
+        let loaded = try #require(store.loadDocuments(projectID: "p1").entries.first)
+        #expect(loaded.updatedAt == created.updatedAt)
+        #expect(loaded.doc.body == "one")
+    }
+
     @Test func projectIDsCannotEscapeTheFolder() throws {
         let store = tempStore()
         try store.save(WorkspaceDoc(title: "x", body: ""), projectID: "../evil")

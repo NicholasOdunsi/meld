@@ -7,6 +7,11 @@ import Testing
 struct WalyDesignFlowTests {
     private final class Bubbles { var texts: [String] = [] }
 
+    private func isolatedWorkspace() -> (WorkspaceModel, URL) {
+        let root = FileManager.default.temporaryDirectory.appending(path: "waly-flow-\(UUID().uuidString)", directoryHint: .isDirectory)
+        return (WorkspaceModel(projectID: "p1", docStore: WorkspaceDocStore(root: root)), root)
+    }
+
     private func connectedFrame() throws -> (FrameModel, FakeFrameCommander) {
         let frame = FrameModel()
         let commander = FakeFrameCommander()
@@ -30,11 +35,52 @@ struct WalyDesignFlowTests {
         #expect(WalyDesign.planDocLimit == 12_000)
     }
 
-    @Test func anUnrelatedFlowLeavesTheDocOut() {
+    @Test func anUnrelatedFlowLeavesTheOpenDocOutUntilAProjectDocFits() {
         #expect(WalyDesign.planDoc("Design a checkout flow", docTitle: "Hiring", docText: "Interview loop", docsFocused: false) == nil)
         #expect(WalyDesign.planDoc("Design this", docTitle: nil, docText: "Step one", docsFocused: true)
                 == WalyDesign.PlanDoc(title: "Untitled", text: "Step one"))
         #expect(WalyDesign.planDoc("Design from the doc", docTitle: "Plan", docText: "   ", docsFocused: true) == nil)
+    }
+
+    @Test func anOpenDocWinsOverACloserProjectDoc() {
+        let chosen = WalyDesign.planDoc(
+            "Design this", docTitle: "Scratch", docText: "Open text", docsFocused: true,
+            projectDocs: [.init(title: "Onboarding plan", text: "1. Welcome", updatedAt: Date())])
+        #expect(chosen == WalyDesign.PlanDoc(title: "Scratch", text: "Open text"))
+    }
+
+    @Test func theTitleThatMatchesTheRequestBeatsANewerDoc() {
+        let older = Date(timeIntervalSince1970: 1_000)
+        let newer = Date(timeIntervalSince1970: 2_000)
+        let chosen = WalyDesign.planDoc(
+            "Can you do a proper onboarding flow for this app",
+            docTitle: nil, docText: nil, docsFocused: false,
+            projectDocs: [
+                .init(title: "Hiring notes", text: "Interview loop", updatedAt: newer),
+                .init(title: "Onboarding plan", text: "1. Welcome 2. Choose a vibe", updatedAt: older),
+            ])
+        #expect(chosen == WalyDesign.PlanDoc(title: "Onboarding plan", text: "1. Welcome 2. Choose a vibe"))
+    }
+
+    @Test func withoutATitleMatchTheNewestDocIsThePlan() {
+        let older = Date(timeIntervalSince1970: 1_000)
+        let newer = Date(timeIntervalSince1970: 2_000)
+        let chosen = WalyDesign.planDoc(
+            "Can you do a proper onboarding flow for this app",
+            docTitle: "Ignored", docText: "Not sent", docsFocused: false,
+            projectDocs: [
+                .init(title: "Pocket Picnic App Plan", text: "Welcome, then a vibe, then home", updatedAt: older),
+                .init(title: "Meeting notes", text: "Bring a blanket", updatedAt: newer),
+                .init(title: "Empty", text: "   ", updatedAt: newer),
+            ])
+        #expect(chosen == WalyDesign.PlanDoc(title: "Meeting notes", text: "Bring a blanket"))
+    }
+
+    @Test func aFallbackDocStopsAtThePlanLimit() {
+        let chosen = WalyDesign.planDoc(
+            "Design an onboarding flow", docTitle: nil, docText: nil, docsFocused: false,
+            projectDocs: [.init(title: "Onboarding", text: String(repeating: "a", count: 20_000))])
+        #expect(chosen?.text.count == WalyDesign.planDocLimit)
     }
 
     @Test func progressReadsLikeTheSpec() {
@@ -48,7 +94,8 @@ struct WalyDesignFlowTests {
 
     @Test func walyPlansThenBuildsAFlowAndFocusesIt() async throws {
         let (frame, commander) = try connectedFrame()
-        let model = frame.workspace(for: "p1")
+        let (model, root) = isolatedWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
         let waly = WalyController(listener: FakeListener(), cursor: { _ in })
         let bubbles = Bubbles()
         commander.onFlowCall = { [weak waly] _ in bubbles.texts.append(waly?.reply?.text ?? "") }
@@ -74,9 +121,30 @@ struct WalyDesignFlowTests {
         #expect(waly.state == .done)
     }
 
+    @Test func aFlowUsesTheProjectsPlanWhenNoDocIsOpen() async throws {
+        let (frame, commander) = try connectedFrame()
+        let (model, root) = isolatedWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(model.docs.create(WorkspaceDoc(title: "Pocket Picnic App Plan", body: "1. Welcome\n2. Choose a vibe\n3. Home")))
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        commander.flowReplies = [
+            .queued(flowID: "f1", taskID: "t1"),
+            .ready(flowID: "f1", name: "Onboarding", screenIDs: ["s1"], total: 1),
+        ]
+        waly.apply(.tap)
+        waly.apply(.tap)
+        await WalyDesign.generate(
+            "Can you do a proper onboarding flow for this app, so users know what they are meant to do?",
+            title: "Onboarding", screen: nil, roomID: "main",
+            frame: frame, model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(commander.flowCalls.first?["docTitle"] as? String == "Pocket Picnic App Plan")
+        #expect(commander.flowCalls.first?["docText"] as? String == "1. Welcome\n2. Choose a vibe\n3. Home")
+    }
+
     @Test func aPlanThatFailsSaysSoAndAddsNothing() async throws {
         let (frame, commander) = try connectedFrame()
-        let model = frame.workspace(for: "p1")
+        let (model, root) = isolatedWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
         let waly = WalyController(listener: FakeListener(), cursor: { _ in })
         commander.flowReplies = [.queued(flowID: "f1", taskID: "t1"), .failed("I couldn't plan that flow. Try again.")]
         waly.apply(.tap)

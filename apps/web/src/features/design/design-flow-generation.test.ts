@@ -80,8 +80,15 @@ function state(overrides: Record<string, unknown> = {}, flow: Record<string, unk
 
 describe("generateDesignFlow", () => {
   it("queues a plan with the doc and what the room already has", async () => {
-    tables.design_screens = [{ screen_key: "home", name: "Home" }];
+    tables.design_screens = [
+      { screen_key: "home", name: "Your Picnic Plans" },
+      { screen_key: "choose-vibe", name: "Choose Your Vibe" },
+      { screen_key: "welcome", name: "Design System" },
+      { screen_key: "board-mood", name: "Picnic colours" },
+    ];
     tables.design_flows = [{ name: "Checkout" }];
+    tables.rooms = [{ project_id: "80000000-0000-4000-8000-000000000001" }];
+    tables.projects = [{ id: "80000000-0000-4000-8000-000000000001", name: "Pocket Picnic" }];
     rpcResults.create_design_flow_plan = { flowId, taskId };
     const result = await generateDesignFlow({
       roomId, instruction: "Design onboarding from my doc", docTitle: "Plan", docText: "1. Verify phone",
@@ -91,8 +98,16 @@ describe("generateDesignFlow", () => {
     expect(args).toMatchObject({ target_room_id: roomId, target_device_id: "mac", target_provider: "codex" });
     expect(JSON.parse(String(args?.target_instruction))).toEqual({
       request: "Design onboarding from my doc",
+      projectName: "Pocket Picnic",
       doc: { title: "Plan", text: "1. Verify phone" },
-      existingScreens: [{ key: "home", name: "Home" }],
+      existingScreens: [
+        { key: "home", name: "Your Picnic Plans" },
+        { key: "choose-vibe", name: "Choose Your Vibe" },
+      ],
+      boards: [
+        { key: "welcome", name: "Design System" },
+        { key: "board-mood", name: "Picnic colours" },
+      ],
       existingFlows: ["Checkout"],
     });
   });
@@ -139,6 +154,61 @@ describe("getDesignFlowStatus", () => {
     expect(instruction).toContain("FLOW PLAN");
     expect(instruction).toContain('- on welcome-2: "Get started" -> verify');
     expect(instruction.length).toBeLessThanOrEqual(4_000);
+  });
+
+  it("reuses an existing screen and drops a link back along the main path", async () => {
+    const instruction = JSON.stringify({
+      request: "Design onboarding",
+      projectName: "Pocket Picnic",
+      doc: { title: "Pocket Picnic App Plan", text: "Welcome, name, vibe, home." },
+      existingScreens: [
+        { key: "choose-vibe", name: "Choose Your Vibe" },
+        { key: "home", name: "Your Picnic Plans" },
+      ],
+      boards: [{ key: "welcome", name: "Design System" }],
+      existingFlows: [],
+    });
+    rpcResults.read_design_flow_state = state({
+      planTask: {
+        state: "completed",
+        instruction,
+        result: {
+          flowName: "Onboarding",
+          screens: [
+            { key: "welcome", name: "Welcome", role: "main", from: null, purpose: "Hello." },
+            { key: "name", name: "Your Name", role: "main", from: null, purpose: "Ask." },
+            { key: "vibe", name: "Choose Your Vibe", role: "main", from: null, purpose: "Pick." },
+            { key: "ready", name: "You're Ready", role: "main", from: null, purpose: "Done." },
+            { key: "plans", name: "Your Picnic Plans", role: "main", from: null, purpose: "The plans." },
+          ],
+          links: [
+            { from: "welcome", to: "name", label: "Continue" },
+            { from: "name", to: "vibe", label: "Next" },
+            { from: "vibe", to: "ready", label: "Next" },
+            { from: "ready", to: "plans", label: "See your plans" },
+            { from: "ready", to: "vibe", label: "Start Planning" },
+          ],
+        },
+      },
+      takenKeys: ["welcome", "choose-vibe", "home"],
+    });
+    rpcResults.start_design_flow_build = { taskId: buildId, claimed: true };
+    expect(await getDesignFlowStatus({ roomId, flowId }))
+      .toEqual({ status: "building", name: "Onboarding", ready: 0, total: 5 });
+    const [claim] = calls("start_design_flow_build");
+    const plan = claim?.target_plan as { screens: { key: string }[]; links: { from: string; to: string; label: string }[] };
+    expect(plan.screens.map((item) => item.key)).toEqual(["welcome-2", "name", "choose-vibe", "ready", "home"]);
+    expect(plan.links.map((link) => link.label)).toEqual(["Continue", "Next", "Next", "See your plans"]);
+    expect(plan.links.at(-1)).toEqual({ from: "ready", to: "home", label: "See your plans" });
+    const built = String(claim?.target_instruction);
+    expect(built).toContain('- welcome-2 "Welcome" (main path)');
+    expect(built).toContain('- name "Your Name" (main path)');
+    expect(built).toContain('- ready "You\'re Ready" (main path)');
+    expect(built).toContain("Other screens in this flow");
+    expect(built).toContain('- choose-vibe "Choose Your Vibe"');
+    expect(built).toContain('- home "Your Picnic Plans"');
+    expect(built).not.toContain("choose-vibe \"Choose Your Vibe\" (main path)");
+    expect(built).not.toContain("Start Planning");
   });
 
   it.each([

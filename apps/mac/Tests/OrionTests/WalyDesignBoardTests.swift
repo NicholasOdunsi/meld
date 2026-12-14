@@ -24,6 +24,8 @@ struct WalyDesignBoardTests {
             docTitle: "Hiring", docText: "Interview loop", docsFocused: false)
         for text in [mood, journey, system] {
             #expect(text.contains("ONE wide board"))
+            #expect(text.contains("screenKey"))
+            #expect(text.contains("board-"))
             #expect(text.contains("Do not build app screens"))
             #expect(!text.contains("Interview loop"))
             #expect(!text.contains("type scale"))

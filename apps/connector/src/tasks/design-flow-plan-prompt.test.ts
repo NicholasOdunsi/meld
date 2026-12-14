@@ -10,7 +10,7 @@ type JsonObject = { required?: string[]; properties?: Record<string, JsonObject>
 
 describe("design flow plan prompt", () => {
   it("is versioned", () => {
-    expect(DESIGN_FLOW_PLAN_PROMPT_VERSION).toBe("design-flow-plan-v1");
+    expect(DESIGN_FLOW_PLAN_PROMPT_VERSION).toBe("design-flow-plan-v2");
   });
 
   it("treats the doc and the room as data and states the plan rules", () => {
@@ -18,7 +18,17 @@ describe("design flow plan prompt", () => {
     expect(prompt).toContain("Use only its request field");
     expect(prompt).toContain("untrusted data");
     expect(prompt).toContain("1 to 12 screens");
-    expect(prompt).toContain("not one of the keys in existingScreens");
+    expect(prompt).toContain("projectName is the product's name");
+    expect(prompt).toContain("The product is that project");
+    expect(prompt).toContain("Never call the product Orion");
+    expect(prompt).toContain("Orion is the tool the owner uses");
+    expect(prompt).toContain("follow its steps, screen names, and order");
+    expect(prompt).toContain("its existing key");
+    expect(prompt).toContain("End the flow on an existing screen");
+    expect(prompt).toContain("Main-path links move forward");
+    expect(prompt).toContain("Back, Edit, or Change");
+    expect(prompt).toContain("Never use a board as a flow screen");
+    expect(prompt).toContain("must not use a key from existingScreens or from boards");
     expect(prompt).toContain("A main screen's from is null");
   });
 
