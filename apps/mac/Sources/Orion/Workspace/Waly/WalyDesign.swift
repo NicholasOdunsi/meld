@@ -3,10 +3,28 @@ import OrionAppCore
 
 @MainActor
 enum WalyDesign {
+    /// Built design screens the circles cover, in circle order. A circle can name several
+    /// (an open flow map). The same screen circled twice is edited once.
+    static func selectedScreens(circles: [WalyCircle], screens: [StreamScreen]) -> [StreamScreen] {
+        var seen = Set<String>()
+        var chosen: [StreamScreen] = []
+        for circle in circles where circle.tool == .canvas {
+            let ids = circle.screenIDs.isEmpty ? (circle.screenID.map { [$0] } ?? []) : circle.screenIDs
+            for id in ids {
+                guard seen.insert(id.lowercased()).inserted,
+                      let screen = screens.first(where: {
+                          $0.id.caseInsensitiveCompare(id) == .orderedSame && $0.state == .built
+                      }) else { continue }
+                chosen.append(screen)
+            }
+        }
+        return chosen
+    }
+
+    /// The one built design screen a circle landed on, or nil when it isn't exactly one.
     static func selectedScreen(circles: [WalyCircle], screens: [StreamScreen]) -> StreamScreen? {
-        let ids = Set(circles.filter { $0.tool == .canvas }.compactMap(\.screenID))
-        guard ids.count == 1, let id = ids.first else { return nil }
-        return screens.first { $0.id == id && $0.state == .built }
+        let found = selectedScreens(circles: circles, screens: screens)
+        return found.count == 1 ? found[0] : nil
     }
 
     /// Words that point at the open doc: "based on these documents", "from the plan".
@@ -168,10 +186,26 @@ enum WalyDesign {
         built < total ? "Added \(name) to Canvas (\(built) of \(total) built)" : "Added \(name) to Canvas"
     }
 
+    /// Each circled screen is updated in place, one after another, with the same instruction.
+    /// One screen says "Updating Settings…". Several say "Updating 2 screens…".
+    static func editScreens(_ instruction: String, screens: [StreamScreen], roomID: String,
+                            frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
+                            poll: Duration = .seconds(2)) async {
+        guard !screens.isEmpty else { return }
+        let progress = screens.count > 1 ? "Updating \(screens.count) screens…" : nil
+        for screen in screens {
+            guard waly.isCurrent(session), !Task.isCancelled else { return }
+            await generate(instruction, title: nil, screen: screen, roomID: roomID, frame: frame,
+                           model: model, waly: waly, session: session, banner: progress, poll: poll)
+            if waly.state == .needsYou || !waly.isCurrent(session) { return }
+        }
+    }
+
     /// Something new becomes a planned flow; a circled screen is updated in place.
+    /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
                          frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                         poll: Duration = .seconds(2)) async {
+                         banner: String? = nil, poll: Duration = .seconds(2)) async {
         guard let screen else {
             await designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
                              waly: waly, session: session, poll: poll)
@@ -200,7 +234,7 @@ enum WalyDesign {
             return
         }
         waly.apply(.working)
-        let action = "Updating \(screen.name)…"
+        let action = banner ?? "Updating \(screen.name)…"
         let started = ContinuousClock.now
         func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
         waly.say(.init(text: progress(), style: .bubble))

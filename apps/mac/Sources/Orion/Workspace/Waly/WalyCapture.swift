@@ -58,9 +58,11 @@ enum WalyCapture {
             let screenID = await model.captures[tool]?.screenID?(centre)
             let captured = await model.captures[tool]?.capture(rect) ?? (png: nil, detail: nil)
             let context = WalyCircleContext.current
+            let resolved = screenIDs(of: context.things)
+            let ids = resolved.isEmpty ? (screenID.map { [$0] } ?? []) : resolved
             WalyDebugLog.write("circle on \(tool.rawValue): stroke=\(describe(rect)) registered=\(model.captures[tool] != nil) detail=\(captured.detail ?? "none") picture=\(captured.png?.count ?? 0)B")
-            result.append((circle: WalyCircle(tool: tool, detail: captured.detail ?? (screenID == nil ? nil : "design screen"),
-                                              screenID: screenID),
+            result.append((circle: WalyCircle(tool: tool, detail: captured.detail ?? (ids.isEmpty ? nil : "design screen"),
+                                              screenID: ids.first, screenIDs: ids),
                            png: captured.png, things: context.things, taskID: context.taskID, live: context.live))
         }
         return result
@@ -76,10 +78,12 @@ enum WalyCapture {
         }
         let captured = await capture.capture(pointerArea(around: point))
         let screenID = await capture.screenID?(point)
+        let fromThings = tool == .canvas ? screenIDs(of: WalyCircleContext.current.things) : []
+        let ids = screenID.map { [$0] } ?? fromThings
         WalyDebugLog.write("pointer on \(tool.rawValue) at \(Int(point.x)),\(Int(point.y)): detail=\(captured.detail ?? "none")")
-        guard captured.detail != nil || captured.png != nil || screenID != nil else { return nil }
-        let detail = captured.detail ?? (screenID == nil ? nil : "design screen")
-        return (WalyCircle(tool: tool, detail: detail, screenID: screenID), captured.png)
+        guard captured.detail != nil || captured.png != nil || !ids.isEmpty else { return nil }
+        let detail = captured.detail ?? (ids.isEmpty ? nil : "design screen")
+        return (WalyCircle(tool: tool, detail: detail, screenID: ids.first, screenIDs: ids), captured.png)
     }
 
     /// A small picture around the wand; its centre is the wand itself.
@@ -147,18 +151,11 @@ enum WalyCapture {
         for element in store.elements.reversed() where !element.isDeleted && element.kind == .embeddable {
             let box = BoardGeometry.box(of: element)
             guard contains(scene, box) else { continue }
-            if let id = BoardFactory.screenID(fromLink: element.link), id.hasPrefix("ds-") {
-                return String(id.dropFirst(3))
+            if BoardFactory.flowID(fromLink: element.link) != nil {
+                return FlowCards.designScreenID(of: element, at: scene, flows: flows, screens: screens)
             }
-            // A flow card is the design screen it has selected, or the node under the point while open.
-            guard FlowCardState(element: element) != nil else { continue }
-            if let id = FlowCards.designScreenID(of: element, at: scene, flows: flows, screens: screens) {
-                return id
-            }
-            if let board = FlowCards.shownBoardScreenID(of: element, flows: flows, screens: screens), board.hasPrefix("ds-") {
-                return String(board.dropFirst(3))
-            }
-            return nil
+            guard let id = BoardFactory.screenID(fromLink: element.link), id.hasPrefix("ds-") else { continue }
+            return String(id.dropFirst(3))
         }
         return nil
     }
@@ -173,7 +170,10 @@ enum WalyCapture {
         }
         let elements = store.elements
         let scene = sceneRect(local, camera: store.camera)
-        var things = BoardCircle.shapes(in: scene, elements: elements)
+        let stream = frame.visibleStream
+        var things = FlowCards.resolve(
+            BoardCircle.shapes(in: scene, elements: elements),
+            in: scene, elements: elements, flows: stream?.flows ?? [], screens: stream?.screens ?? [])
         var pageShot: Data?
         var taskID: String?
         var live = false
@@ -292,6 +292,19 @@ enum WalyCapture {
             return starred.lowercased() == taskID.lowercased()
         case .pageElement: return false
         }
+    }
+
+    /// Design screen ids named by the circle, `ds-` stripped, first occurrence kept.
+    private static func screenIDs(of things: [CircledThing]) -> [String] {
+        var ids: [String] = []
+        var seen = Set<String>()
+        for thing in things {
+            guard case .screen(let id) = thing.kind else { continue }
+            let raw = id.hasPrefix("ds-") ? String(id.dropFirst(3)) : id
+            guard !raw.isEmpty, seen.insert(raw.lowercased()).inserted else { continue }
+            ids.append(raw)
+        }
+        return ids
     }
 
     /// Up to three descriptions. A screen uses its stream name when the board element has none.

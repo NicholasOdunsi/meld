@@ -83,6 +83,7 @@ struct WalyRulesTests {
         #expect(WalyState.didntCatch.timeout == .seconds(3))
         #expect(WalyState.listening.timeout == nil)
         #expect(WalyState.done.next(.timeout) == .resting)
+        #expect(WalyState.done.next(.working) == .working)
         #expect(WalyState.summoned.next(.needsYou) == .needsYou) // permission refused
         #expect(WalyState.listening.isListening && WalyState.pointing.isListening && WalyState.summoned.isListening)
         #expect(!WalyState.resting.isVisible && WalyState.working.isVisible)

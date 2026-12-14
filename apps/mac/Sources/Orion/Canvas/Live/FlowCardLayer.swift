@@ -27,22 +27,93 @@ enum FlowCards {
         return FlowMapLayout.layout(flow: flow, openSides: Set(state.openSides), frameSize: state.foldedSize)
     }
 
-    /// The design screen id (the part after `ds-`) an open map offers at `scene`.
-    /// The node under the point wins. Empty map uses the screen the card has selected
-    /// (`shown`, or the start when nothing has been picked). A folded card returns nil.
-    static func designScreenID(of element: BoardElement, at scene: CGPoint, flows: [StreamFlow], screens: [StreamScreen]) -> String? {
-        guard let state = FlowCardState(element: element), state.expanded,
-              let flow = flow(for: element, flows: flows, screens: screens), flow.kind == .design,
-              let map = map(for: element, flow: flow) else { return nil }
-        let local = CGPoint(x: scene.x - element.x, y: scene.y - element.y)
-        if let hit = map.nodes.first(where: { $0.rect.contains(local) }) {
-            guard let node = flow.nodes.first(where: { $0.key == hit.key }),
-                  let board = PrototypeFlow.boardScreenID(for: node), board.hasPrefix("ds-") else { return nil }
-            return String(board.dropFirst(3))
+    /// The design screen id (the part after `ds-`) under a point. A folded card is the screen it
+    /// shows. An open map is the node under the point, or the screen the card has selected when the
+    /// point sits between nodes.
+    static func designScreenID(of element: BoardElement, at scene: CGPoint,
+                               flows: [StreamFlow], screens: [StreamScreen]) -> String? {
+        let dot = CGRect(x: scene.x, y: scene.y, width: 1, height: 1)
+        return circledScreens(of: element, in: dot, flows: flows, screens: screens).first?.id.lowercased()
+    }
+
+    /// Built design screens a circle covers, in map order. A folded card is the screen it shows.
+    /// An open map is every screen node the circle overlaps. When it overlaps none, the card's
+    /// selected screen, then the screen it shows (the start screen when nothing is selected).
+    static func circledScreens(of element: BoardElement, in circle: CGRect,
+                               flows: [StreamFlow], screens: [StreamScreen]) -> [StreamScreen] {
+        let area = circle.standardized
+        guard let state = FlowCardState(element: element),
+              let flow = flow(for: element, flows: flows, screens: screens), flow.kind == .design else { return [] }
+        if !state.expanded {
+            guard overlaps(BoardGeometry.box(of: element), area),
+                  let screen = chosen(state, flow: flow, screens: screens) else { return [] }
+            return [screen]
         }
-        guard let node = flow.node(key: state.shown),
-              let board = PrototypeFlow.boardScreenID(for: node), board.hasPrefix("ds-") else { return nil }
-        return String(board.dropFirst(3))
+        guard let map = map(for: element, flow: flow) else { return [] }
+        let origin = BoardGeometry.box(of: element).origin
+        var found: [StreamScreen] = []
+        var seen = Set<String>()
+        var hitNode = false
+        for box in map.nodes {
+            let frame = box.rect.offsetBy(dx: origin.x, dy: origin.y)
+            guard overlaps(frame, area) else { continue }
+            hitNode = true
+            guard let node = flow.nodes.first(where: { $0.key == box.key }),
+                  let id = node.screenID, seen.insert(id.lowercased()).inserted,
+                  let screen = built(id, in: screens) else { continue }
+            found.append(screen)
+        }
+        if hitNode { return found }
+        return chosen(state, flow: flow, screens: screens).map { [$0] } ?? []
+    }
+
+    /// A circled flow card becomes the design screens under the circle, named like a screen frame
+    /// (`the screen “Name”`). Anything else is left as it was. At most five, same as `BoardCircle`.
+    static func resolve(_ things: [CircledThing], in scene: CGRect, elements: [BoardElement],
+                        flows: [StreamFlow], screens: [StreamScreen]) -> [CircledThing] {
+        var result: [CircledThing] = []
+        for thing in things {
+            guard case .shape(let id) = thing.kind,
+                  let element = elements.first(where: { $0.id == id && !$0.isDeleted }),
+                  BoardFactory.flowID(fromLink: element.link) != nil else {
+                result.append(thing)
+                continue
+            }
+            let hits = circledScreens(of: element, in: scene, flows: flows, screens: screens)
+            guard !hits.isEmpty else {
+                result.append(thing)
+                continue
+            }
+            for screen in hits {
+                let name = screen.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = name.isEmpty ? screen.id : name
+                result.append(CircledThing(
+                    kind: .screen(id: "ds-" + screen.id.lowercased()),
+                    description: "the screen \u{201C}\(title)\u{201D}"))
+            }
+        }
+        return Array(result.prefix(5))
+    }
+
+    /// The screen the card has selected, or the start screen when that selection is missing.
+    private static func chosen(_ state: FlowCardState, flow: PrototypeFlow, screens: [StreamScreen]) -> StreamScreen? {
+        if let key = state.shown,
+           let node = flow.nodes.first(where: { $0.key == key }),
+           let id = node.screenID, let screen = built(id, in: screens) {
+            return screen
+        }
+        guard let node = flow.node(key: state.shown), let id = node.screenID else { return nil }
+        return built(id, in: screens)
+    }
+
+    private static func built(_ id: String, in screens: [StreamScreen]) -> StreamScreen? {
+        screens.first { $0.id.caseInsensitiveCompare(id) == .orderedSame && $0.state == .built }
+    }
+
+    private static func overlaps(_ bounds: CGRect, _ area: CGRect) -> Bool {
+        let width = min(bounds.maxX, area.maxX) - max(bounds.minX, area.minX)
+        let height = min(bounds.maxY, area.maxY) - max(bounds.minY, area.minY)
+        return width > 0 && height > 0
     }
 }
 
