@@ -10,7 +10,8 @@
     "test": "vitest run && pnpm test:bundle",
     "test:bundle": "pnpm build && node scripts/agent-bundle-smoke.mjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eval:waly": "tsx src/tasks/eval-waly.ts"
   },
   "dependencies": {
     "@meld/contracts": "workspace:*",

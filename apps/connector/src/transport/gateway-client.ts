@@ -86,6 +86,7 @@ export interface TaskResultEnvelope {
   kind:
     | "star_route"
     | "waly_action"
+    | "waly_step"
     | "waly_doc"
     | "waly_drawing"
     | "code_link"

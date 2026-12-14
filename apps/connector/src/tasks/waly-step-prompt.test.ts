@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { WALY_STEP_FIXTURES, WALY_STEP_TOOLS, WalyStepResultSchema } from "@meld/contracts";
+import { WALY_STEP_RESPONSE_SCHEMA, WALY_STEP_SYSTEM_PROMPT } from "./waly-step-prompt";
+
+describe("waly step prompt", () => {
+  it("states the rules and describes tools without a phrase list", () => {
+    const prompt = WALY_STEP_SYSTEM_PROMPT;
+    expect(prompt).toContain("Follow the project's plan doc.");
+    expect(prompt).toContain("Reuse existing screens.");
+    expect(prompt).toContain("Boards are not app screens.");
+    expect(prompt).toContain("Prefer acting over asking.");
+    expect(prompt).toContain("Ask only for deletions or true ambiguity.");
+    expect(prompt).toContain("Keep say to one short sentence in the owner's language");
+    expect(prompt).toContain("Do not use tools");
+    expect(prompt).not.toContain("show our colours and fonts on canvas");
+    for (const tool of WALY_STEP_TOOLS) {
+      expect(prompt).toContain(tool);
+    }
+  });
+
+  it("lists every tool in the response schema and accepts the recorded plans", () => {
+    expect(WALY_STEP_RESPONSE_SCHEMA.additionalProperties).toBe(false);
+    expect(WALY_STEP_RESPONSE_SCHEMA.required).toEqual(["say", "steps", "done"]);
+    const branches = WALY_STEP_RESPONSE_SCHEMA.properties.steps.items.anyOf;
+    const tools = branches.map((branch) => branch.properties.tool.enum[0]);
+    expect(tools).toEqual([...WALY_STEP_TOOLS]);
+    for (const branch of branches) {
+      expect(branch.additionalProperties).toBe(false);
+      expect(branch.required[0]).toBe("tool");
+    }
+    for (const fixture of WALY_STEP_FIXTURES) {
+      expect(WalyStepResultSchema.parse(fixture.output).done).toBe(true);
+    }
+  });
+});
