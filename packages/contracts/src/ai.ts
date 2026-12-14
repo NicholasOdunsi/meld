@@ -120,6 +120,7 @@ export const AITaskKindSchema = z.enum([
   "room_reply",
   "star_route",
   "waly_action",
+  "waly_step",
   "waly_doc",
   "waly_drawing",
   "prd_generate",
