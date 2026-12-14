@@ -41,6 +41,8 @@ it.each([
   [{ action: "edit_element", confidence: 0.9, edit: { kind: "color" } }, "fallback"],
   [{ action: "edit_element", confidence: 0.9, edit: { kind: "move" } }, "fallback"],
   [{ action: "prototype", confidence: 0.9, edit: { kind: "remove" } }, "fallback"],
+  [{ action: "board", confidence: 0.94, title: "Design system" }, "fallback"],
+  [{ action: "prototype", confidence: 0.9, brief: "A mood board" }, "fallback"],
 ])("validates %j before choosing %s", async (result, expected) => {
   rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
   expect(await routeWalyAction(input)).toBe(expected);
@@ -53,6 +55,8 @@ it.each([
   { action: "write_doc", confidence: 0.9 },
   { action: "edit_doc", confidence: 0.54 },
   { action: "draw", title: "Sign-up flow", confidence: 0.9 },
+  { action: "board", title: "Design system", brief: "Show the colours and fonts.", confidence: 0.94 },
+  { action: "board", title: "Mood", brief: "A calm picnic mood board.", confidence: 0.52 },
   { action: "edit_element", confidence: 0.91, edit: { kind: "color", value: "#ef4444" } },
   { action: "edit_element", confidence: 0.52, edit: { kind: "remove" } },
 ])("returns structured choices and confidence", async (result) => {

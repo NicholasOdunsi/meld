@@ -9,6 +9,7 @@ const remove = { kind: "remove" };
 describe("Waly action contract", () => {
   it("names edit_element", () => {
     expect(WalyActionSchema.options).toContain("edit_element");
+    expect(WalyActionSchema.options).toContain("board");
   });
 
   it("accepts an edit only on edit_element, with the fields that kind needs", () => {
@@ -52,6 +53,12 @@ describe("Waly action contract", () => {
       edit: null,
     }).edit).toBeNull();
     expect(WalyActionResultSchema.parse({ action: "prototype", title: "Settings", confidence: 0.9 }).action).toBe("prototype");
+    expect(WalyActionResultSchema.parse({
+      action: "board",
+      title: "Design system",
+      brief: "Show the colours and fonts.",
+      confidence: 0.94,
+    })).toMatchObject({ action: "board", title: "Design system", brief: "Show the colours and fonts." });
   });
 
   it("rejects an edit that is missing, unexpected, or incomplete", () => {
@@ -71,6 +78,12 @@ describe("Waly action contract", () => {
       { action: "edit_element", confidence: 0.9, edit: { kind: "backgroundColor" } },
       { action: "edit_element", confidence: 0.9, edit: { kind: "remove", extra: true } },
       { action: "prototype", confidence: 0.9, edit: remove },
+      { action: "board", confidence: 0.9 },
+      { action: "board", confidence: 0.9, brief: null },
+      { action: "board", confidence: 0.9, brief: "   " },
+      { action: "board", title: "Mood", confidence: 0.9, brief: "x".repeat(1001) },
+      { action: "prototype", confidence: 0.9, brief: "A mood board" },
+      { action: "draw", confidence: 0.9, brief: "A journey map" },
       { action: "draw", confidence: 0.9, edit: color },
       { action: "answer", confidence: 0.9, edit: remove },
       { action: "site_to_canvas", confidence: 0.9, edit: { kind: "remove" } },

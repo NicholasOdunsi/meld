@@ -39,7 +39,7 @@ describe("waly action prompt", () => {
     const schema = WALY_ACTION_RESPONSE_SCHEMA;
 
     expect(schema.additionalProperties).toBe(false);
-    expect(schema.required).toEqual(["action", "confidence", "title", "edit"]);
+    expect(schema.required).toEqual(["action", "confidence", "title", "brief", "edit"]);
     expect(schema.properties.action.enum).toContain("edit_element");
 
     const edit = schema.properties.edit.anyOf[0];
@@ -62,5 +62,33 @@ describe("waly action prompt", () => {
       edit: { kind: "color", value: "#ef4444", snippet: null, position: null },
     };
     expect(WalyActionResultSchema.parse(sample).edit).toEqual({ kind: "color", value: "#ef4444", snippet: null, position: null });
+  });
+
+  // A design system, a mood board, and a journey map are boards to look at.
+  // Onboarding screens are a prototype the owner clicks through.
+  it("routes a visual board to board and clickable screens to prototype", () => {
+    const prompt = WALY_ACTION_SYSTEM_PROMPT;
+    expect(prompt).toContain("Use board when");
+    expect(prompt).toContain("never prototype");
+    expect(prompt).toContain("\"show our colours and fonts on canvas\" is board");
+    expect(prompt).toContain("\"make a style guide\" is board");
+    expect(prompt).toContain("\"show our design system\" is board");
+    expect(prompt).toContain("\"make a mood board\" is board");
+    expect(prompt).toContain("\"lay out the user journey\" is board");
+    expect(prompt).toContain("\"design the onboarding screens\" is prototype");
+    expect(prompt).toContain("A journey map or mood board is board, not draw");
+    expect(prompt).toContain("Set brief to null unless the action is board");
+
+    expect(WALY_ACTION_RESPONSE_SCHEMA.properties.action.enum).toContain("board");
+    expect(WALY_ACTION_RESPONSE_SCHEMA.properties.brief).toEqual({
+      anyOf: [{ type: "string", maxLength: 1000 }, { type: "null" }],
+    });
+    expect(WalyActionResultSchema.parse({
+      action: "board",
+      confidence: 0.94,
+      title: "Design system",
+      brief: "Show the colours and fonts.",
+      edit: null,
+    }).brief).toBe("Show the colours and fonts.");
   });
 });

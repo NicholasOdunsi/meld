@@ -29,8 +29,10 @@ final class FakeFrameCommander: FrameCommanding {
 
     var designReplies: [WalyDesignStatus] = []
     var designCalls: [[String: any Sendable]] = []
+    var onDesignCall: (([String: any Sendable]) -> Void)?
     func callWalyDesign(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDesignStatus {
         designCalls.append(arguments)
+        onDesignCall?(arguments)
         return designReplies.isEmpty ? .parse(nil) : designReplies.removeFirst()
     }
 

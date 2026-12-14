@@ -19,6 +19,8 @@ protocol FrameCommanding: AnyObject {
 enum WalyActionChoice {
     case siteToCanvas, ask, fallback
     case prototype(title: String?, confirm: Bool)
+    /// One visual to look at on Canvas. `brief` is what the chooser says the board should show.
+    case board(title: String?, brief: String, confirm: Bool)
     case editScreen(confirm: Bool)
     case editElement(WalyElementEdit, confirm: Bool)
     case document(edit: Bool, confirm: Bool)
@@ -33,6 +35,11 @@ enum WalyActionChoice {
         guard let fields = value as? [String: Any], let confidence = fields["confidence"] as? Double else { return .fallback }
         switch fields["action"] as? String {
         case "prototype": return .prototype(title: fields["title"] as? String, confirm: confidence < 0.7)
+        case "board":
+            // Keep in step with the brief max on WalyActionResultSchema.
+            guard let brief = (fields["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !brief.isEmpty, brief.utf16.count <= 1_000 else { return .fallback }
+            return .board(title: fields["title"] as? String, brief: brief, confirm: confidence < 0.7)
         case "edit_screen": return .editScreen(confirm: confidence < 0.7)
         case "edit_element":
             guard let editFields = fields["edit"] as? [String: Any], let edit = WalyElementEdit.parse(editFields) else { return .fallback }

@@ -39,6 +39,51 @@ struct WalyActionChoiceTests {
         #expect(moved.position == .after)
     }
 
+    @Test func aBoardKeepsTheBriefAndAsksBelowPointSeven() {
+        let low = WalyActionChoice.parse([
+            "action": "board",
+            "confidence": 0.69,
+            "title": "Design system",
+            "brief": "  Colours and fonts  ",
+        ])
+        guard case .board(let title, let brief, true) = low else {
+            Issue.record("expected a confirmation")
+            return
+        }
+        #expect(title == "Design system")
+        #expect(brief == "Colours and fonts")
+
+        let sure = WalyActionChoice.parse([
+            "action": "board",
+            "confidence": 0.7,
+            "brief": "A mood board",
+        ])
+        guard case .board(let untitled, let mood, false) = sure else {
+            Issue.record("0.7 does not ask first")
+            return
+        }
+        #expect(untitled == nil)
+        #expect(mood == "A mood board")
+
+        let journey = String(repeating: "a", count: 1_000)
+        guard case .board(_, let exact, false) = WalyActionChoice.parse([
+            "action": "board", "confidence": 0.8, "brief": journey,
+        ]) else {
+            Issue.record("a 1,000-character brief is the contract maximum")
+            return
+        }
+        #expect(exact.utf16.count == 1_000)
+    }
+
+    @Test func aBoardWithoutABriefFallsBack() {
+        #expect(isFallback(WalyActionChoice.parse(["action": "board", "confidence": 0.94, "title": "Design system"])))
+        #expect(isFallback(WalyActionChoice.parse(["action": "board", "confidence": 0.94, "brief": "   "])))
+        #expect(isFallback(WalyActionChoice.parse(["action": "board", "confidence": 0.94, "brief": NSNull()])))
+        #expect(isFallback(WalyActionChoice.parse([
+            "action": "board", "confidence": 0.94, "brief": String(repeating: "a", count: 1_001),
+        ])))
+    }
+
     @Test func aBrokenEditElementFallsBack() {
         #expect(isFallback(WalyActionChoice.parse(["action": "edit_element", "confidence": 0.9])))
         #expect(isFallback(WalyActionChoice.parse([
