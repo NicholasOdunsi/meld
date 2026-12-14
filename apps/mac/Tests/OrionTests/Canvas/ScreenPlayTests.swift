@@ -108,16 +108,20 @@ struct ScreenPlayTests {
         #expect(f.host.playState(of: f.frameID) == .stop)
     }
 
-    @Test func doubleClickStillWakesInTweakMode() async throws {
+    @Test func doubleClickWakesStraightIntoUseItMode() async throws {
         let f = await fixture()
         defer { withExtendedLifetime(f.source) {} }
-        f.host.open(f.frameID)
+        f.host.use(f.frameID)
         let session = try #require(await awake(f.host))
+        #expect(session.usingIt)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        // A second double-click leaves it in use. Edit is what opens tweak mode.
+        f.host.use(f.frameID)
+        #expect(session.usingIt)
+        f.host.edit(f.frameID)
+        #expect(f.host.session === session)
         #expect(session.usingIt == false)
         #expect(f.host.playState(of: f.frameID) == .play)
-        // Play on an already-awake tweak-mode screen switches it to use-it.
-        f.host.togglePlay(f.frameID)
-        #expect(session.usingIt)
     }
 
     @Test func escapePutsTheScreenToSleepAndItWakesInTweakModeNextTime() async throws {

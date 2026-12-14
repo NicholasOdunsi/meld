@@ -106,10 +106,61 @@ final class FrameModel {
 
     private(set) var workspaceScreenFocus: (roomID: String, screenID: String, requestID: UUID)?
 
+    /// A design screen whose current version just changed. Canvas reopens stale pages and, when
+    /// `reveal` is set, shows that screen on its folded card.
+    struct PromotedScreen: Equatable {
+        var roomID: String
+        var screenID: String
+        var versionID: String
+        var reveal: Bool
+        var requestID: UUID
+    }
+
+    private(set) var promotedScreen: PromotedScreen?
+    /// Promoted versions a late snapshot must not paint over with the copy it still has.
+    private var versionPins: [DesignVersionRefresh.VersionPin] = []
+
     func focusWorkspaceScreen(_ screenID: String, roomID: String) {
         guard visibleStream?.roomID == roomID else { return }
         canvasPreviewFocus = nil
         workspaceScreenFocus = (roomID, screenID, UUID())
+    }
+
+    /// Remembers `versionID` as the screen's current version and asks Canvas to draw it.
+    /// `reveal` also fits the card and, when the card is folded, shows this screen on it.
+    func notePromotedDesign(screenID: String, versionID: String, roomID: String, reveal: Bool) {
+        guard visibleStream?.roomID == roomID, !versionID.isEmpty else { return }
+        let previous = stream?.screens.first { $0.id.lowercased() == screenID.lowercased() }?.versionID
+        if previous?.lowercased() != versionID.lowercased() {
+            versionPins.removeAll { $0.screenID.lowercased() == screenID.lowercased() }
+            versionPins.append(.init(screenID: screenID, previous: previous, promoted: versionID))
+            if let current = stream {
+                stream = current.replacingVersion(of: screenID, with: versionID)
+            }
+        }
+        promotedScreen = PromotedScreen(roomID: roomID, screenID: screenID, versionID: versionID, reveal: reveal, requestID: UUID())
+        if reveal { focusWorkspaceScreen(screenID, roomID: roomID) }
+    }
+
+    /// The page's current design versions, after it re-reads them. Empty when the page has no such call.
+    func designVersions(roomID: String) async -> [String: String] {
+        guard visibleStream?.roomID == roomID, let commander else { return [:] }
+        guard let json = await commander.callString(
+            """
+            const stream = window.__orionStream;
+            if (!stream?.designVersions) return "[]";
+            const rows = await stream.designVersions({ roomId });
+            return JSON.stringify(Array.isArray(rows) ? rows : []);
+            """,
+            arguments: ["roomId": roomID]),
+              let data = json.data(using: .utf8),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [:] }
+        var versions: [String: String] = [:]
+        for row in rows {
+            guard let id = row["id"] as? String, let version = row["versionId"] as? String, !version.isEmpty else { continue }
+            versions[id.lowercased()] = version
+        }
+        return versions
     }
 
     func startWalyDrawing(roomID: String, instruction: String) async -> WalyDrawingStatus {
@@ -420,7 +471,15 @@ final class FrameModel {
         return stream
     }
 
-    func updateStream(_ value: StreamSnapshot) { stream = value }
+    func updateStream(_ value: StreamSnapshot) {
+        if stream?.roomID != value.roomID {
+            versionPins = []
+            promotedScreen = nil
+        }
+        let merged = DesignVersionRefresh.apply(versionPins, to: value)
+        versionPins = merged.pins
+        stream = merged.snapshot
+    }
 
     /// Only route the board once the bridge confirms the room for the selected project.
     var workspaceCanvasRoomID: String? {
@@ -794,6 +853,8 @@ final class FrameModel {
         snapshot = nil
         pendingDestination = nil
         stream = nil
+        versionPins = []
+        promotedScreen = nil
         projectPanel = nil
         openStarID = nil
         canvasStarID = nil

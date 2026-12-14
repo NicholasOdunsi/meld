@@ -161,7 +161,8 @@ struct BoardRenderer {
         drawPicture(image, in: box, context: context)
     }
 
-    /// A sleeping screen is its picture at every zoom (scaled to fit), or a quiet box while the picture is made.
+    /// A sleeping screen is a picture of the page at its CSS size, scaled with the camera like any
+    /// other bitmap, so its lines stay put at every zoom. A quiet box stands in while that picture is made.
     private func drawSleepingScreen(_ screen: SleepingScreen, in box: CGRect, context: GraphicsContext) {
         let look = SleepingFramePlan.look(phase: screen.phase, onScreenWidth: box.width * camera.zoom)
         if look == .picture, let image = screen.image {

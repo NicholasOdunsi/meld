@@ -54,7 +54,7 @@ enum WalyActionChoice {
 }
 
 enum WalyDesignStatus: Equatable {
-    case queued(String), pending, ready(screenID: String, promoted: Bool), failed(String)
+    case queued(String), pending, ready(screenID: String, promoted: Bool, versionID: String?), failed(String)
 
     static func parse(_ value: Any?) -> Self {
         let failure = Self.failed("Waly couldn’t reach the screen generator. Try again.")
@@ -65,7 +65,8 @@ enum WalyDesignStatus: Equatable {
         case "pending": return .pending
         case "ready":
             guard let id = fields["screenId"] as? String, let promoted = fields["promoted"] as? Bool else { return failure }
-            return .ready(screenID: id, promoted: promoted)
+            let version = (fields["versionId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return .ready(screenID: id, promoted: promoted, versionID: version)
         case "error": return (fields["message"] as? String).map(Self.failed) ?? failure
         default: return failure
         }

@@ -86,7 +86,7 @@ struct WalyDesignBoardTests {
         commander.onDesignCall = { [weak waly] _ in bubbles.texts.append(waly?.reply?.text ?? "") }
         commander.designReplies = [
             .queued("task-1"),
-            .ready(screenID: "screen-1", promoted: true),
+            .ready(screenID: "screen-1", promoted: true, versionID: nil),
         ]
         let request = "Based on this flow, spill out our colors and fonts"
         let brief = "A style board of the colours and fonts."

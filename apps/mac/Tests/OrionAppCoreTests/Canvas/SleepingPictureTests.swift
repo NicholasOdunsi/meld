@@ -17,7 +17,7 @@ struct SleepingFramePlanTests {
 
     @Test func aBigPlaceholderSaysWhatIsHappening() {
         #expect(SleepingFramePlan.look(phase: .rendering, onScreenWidth: 400) == .placeholder(caption: "Making a picture…"))
-        #expect(SleepingFramePlan.look(phase: .unavailable, onScreenWidth: 400) == .placeholder(caption: "Double-click to open"))
+        #expect(SleepingFramePlan.look(phase: .unavailable, onScreenWidth: 400) == .placeholder(caption: "Double-click to use it"))
     }
 
     @Test func theCaptionAppearsExactlyAtTheThreshold() {

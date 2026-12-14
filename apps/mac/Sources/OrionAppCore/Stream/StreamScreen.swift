@@ -57,6 +57,12 @@ public struct StreamScreen: Identifiable, Equatable, Sendable {
         self.screenKey = screenKey; self.links = links
     }
 
+    /// The same screen, with the version Canvas should draw. Pictures and the live page key off this.
+    public func with(versionID: String?) -> StreamScreen {
+        StreamScreen(id: id, name: name, state: state, versionID: versionID, formFactor: formFactor,
+                     createdAt: createdAt, updating: updating, starID: starID, screenKey: screenKey, links: links)
+    }
+
     public var cacheKey: String? { versionID.map { "\(id)-\($0)" } }
     public var pixelSize: CGSize { Self.pixelSize(formFactor: formFactor) }
 

@@ -164,7 +164,7 @@ export type StreamSnapshot = {
 export type WalyDesignStatus =
   | { status: "queued"; taskId: string }
   | { status: "pending" }
-  | { status: "ready"; screenId: string; promoted: boolean }
+  | { status: "ready"; screenId: string; promoted: boolean; versionId: string }
   | { status: "error"; message: string };
 
 export type WalyDrawingStatus =
@@ -183,6 +183,7 @@ export type StreamHandlers = {
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
   designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string }) => Promise<WalyDesignStatus>;
   designStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDesignStatus>;
+  designVersions?: (input: { roomId: string }) => Promise<{ id: string; versionId: string }[]>;
   designFlow?: (input: { roomId: string; instruction: string; docTitle?: string; docText?: string }) => Promise<DesignFlowStart>;
   designFlowStatus?: (input: { roomId: string; flowId: string }) => Promise<DesignFlowStatus>;
   walyAction?: (input: { roomId: string; transcript: string; context: string }) => Promise<"site_to_canvas" | "ask" | "fallback" | WalyActionResult>;

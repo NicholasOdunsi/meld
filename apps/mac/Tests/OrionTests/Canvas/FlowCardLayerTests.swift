@@ -120,7 +120,7 @@ struct FlowCardLayerTests {
         defer { withExtendedLifetime(source) {} }
         let width = store.document.element(id: element.id)?.width
         let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
-        FlowMapEditing.select("signup", cardID: element.id, flow: model, tweak: false, store: store, live: host)
+        FlowMapEditing.select("signup", cardID: element.id, flow: model, store: store)
         let state = try #require(cardState(element.id, in: store))
         #expect(state.expanded)
         #expect(state.shown == "signup")
@@ -129,23 +129,26 @@ struct FlowCardLayerTests {
         #expect(host.session == nil)
     }
 
-    @Test func doubleClickingAMapScreenOpensItForTweakingWithoutFolding() async throws {
+    @Test func doubleClickingAMapScreenPlaysItAndALaterClickOnlySelects() async throws {
         let (store, element, model, source) = await openMap()
         defer { withExtendedLifetime(source) {} }
         let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
-        FlowMapEditing.select("signup", cardID: element.id, flow: model, tweak: true, store: store, live: host)
+        FlowMapEditing.play("signup", cardID: element.id, flow: model, store: store, live: host)
         let session = try #require(host.session)
         #expect(session.boardScreenID == "ds-bbbb2")
-        #expect(!session.usingIt)
+        #expect(session.usingIt)
         let opened = try #require(cardState(element.id, in: store))
         #expect(opened.expanded)
         #expect(store.selection == [element.id])
-        FlowMapEditing.select("welcome", cardID: element.id, flow: model, tweak: false, store: store, live: host)
+        FlowMapEditing.select("welcome", cardID: element.id, flow: model, store: store)
+        #expect(host.session?.boardScreenID == "ds-bbbb2")
+        #expect(host.session?.usingIt == true)
+        let selected = try #require(cardState(element.id, in: store))
+        #expect(selected.expanded)
+        #expect(selected.shown == "welcome")
+        FlowMapEditing.edit("welcome", cardID: element.id, flow: model, store: store, live: host)
         #expect(host.session?.boardScreenID == "ds-aaaa1")
         #expect(host.session?.usingIt == false)
-        let followed = try #require(cardState(element.id, in: store))
-        #expect(followed.expanded)
-        #expect(followed.shown == "welcome")
     }
 
     @Test func anUnbuiltMapScreenDoesNothing() async throws {
@@ -159,7 +162,7 @@ struct FlowCardLayerTests {
             ],
             side: [], edges: [])
         let host = LiveScreenHost(store: store, engine: FakeLiveEngine())
-        FlowMapEditing.select("later", cardID: element.id, flow: unbuilt, tweak: true, store: store, live: host)
+        FlowMapEditing.edit("later", cardID: element.id, flow: unbuilt, store: store, live: host)
         let state = try #require(cardState(element.id, in: store))
         #expect(state.expanded)
         #expect(state.shown == nil)

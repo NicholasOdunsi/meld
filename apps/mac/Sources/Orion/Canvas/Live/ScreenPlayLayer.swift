@@ -53,15 +53,15 @@ enum ScreenPlayPlacement {
     }
 }
 
-/// A play button above the top-right corner of every screen frame, with the screen's name on the
-/// same row to its left.
+/// The name, ‹, Edit and ▶ above every screen frame. The row keeps its height at every zoom and
+/// drops the Edit label, then the name, when the frame is narrow.
 /// Play wakes a sleeping screen straight into use-it mode; stop returns an awake one to tweaking.
+/// Edit opens tweak mode. Double-click on the frame uses the screen.
 struct ScreenPlayLayer: View {
     let store: BoardStore
     let live: LiveScreenHost
     /// The project's design screens, for their names.
     var screens: [StreamScreen] = []
-    @Environment(\.colorScheme) private var scheme
 
     private func name(of element: BoardElement) -> String? {
         if let own = element.name?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty { return own }
@@ -74,25 +74,17 @@ struct ScreenPlayLayer: View {
             ForEach(screenElements, id: \.id) { element in
                 let box = store.camera.toView(BoardGeometry.box(of: element))
                 if let rect = ScreenPlayPlacement.frame(forScreen: box, in: store.viewSize) {
-                    let canGoBack = live.canGoBack(element.id)
-                    if let name = name(of: element),
-                       let label = ScreenPlayPlacement.nameFrame(forScreen: box, buttons: canGoBack ? 2 : 1) {
-                        Text(name)
-                            .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
-                            .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(width: label.width, height: label.height, alignment: .leading)
-                            .position(x: label.midX, y: label.midY)
-                            .allowsHitTesting(false)
-                    }
-                    if canGoBack {
-                        let back = ScreenPlayPlacement.backFrame(besidePlay: rect)
-                        ScreenBackButton { live.back(element.id) }
-                            .position(x: back.midX, y: back.midY)
-                    }
-                    ScreenPlayButton(state: live.playState(of: element.id)) { live.togglePlay(element.id) }
-                        .position(x: rect.midX, y: rect.midY)
+                    let header = CGRect(x: box.minX, y: rect.minY, width: box.width, height: rect.height)
+                    ScreenFrameHeader(
+                        name: name(of: element),
+                        playState: live.playState(of: element.id),
+                        canGoBack: live.canGoBack(element.id),
+                        onPlay: { live.togglePlay(element.id) },
+                        onBack: { live.back(element.id) },
+                        onEdit: { live.edit(element.id) }
+                    )
+                    .frame(width: header.width, height: header.height)
+                    .position(x: header.midX, y: header.midY)
                 }
             }
         }
@@ -103,6 +95,78 @@ struct ScreenPlayLayer: View {
         store.elements.filter {
             $0.kind == .embeddable && !$0.isDeleted && BoardFactory.screenID(fromLink: $0.link) != nil
         }
+    }
+}
+
+/// The row above one screen frame: its name, then ‹, Edit and ▶. Narrow frames drop the Edit
+/// label, then the name.
+struct ScreenFrameHeader: View {
+    let name: String?
+    let playState: ScreenPlayState
+    let canGoBack: Bool
+    let onPlay: () -> Void
+    let onBack: () -> Void
+    let onEdit: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(editLabel: true, showsName: true)
+            row(editLabel: false, showsName: true)
+            row(editLabel: false, showsName: false)
+        }
+    }
+
+    private func row(editLabel: Bool, showsName: Bool) -> some View {
+        HStack(spacing: OrionSpacing.xs) {
+            if showsName, let name, !name.isEmpty {
+                Text(name)
+                    .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+                    .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: OrionSpacing.xxs) {
+                if canGoBack { ScreenBackButton(action: onBack) }
+                ScreenEditButton(showsLabel: editLabel, action: onEdit)
+                ScreenPlayButton(state: playState, action: onPlay)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// Edit: icon and label when the row has room, otherwise just the icon. Opens tweak mode.
+struct ScreenEditButton: View {
+    var showsLabel: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: OrionSpacing.xxs) {
+                OrionIconView(.pencil)
+                if showsLabel {
+                    Text("Edit")
+                        .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme).opacity(hovering ? 1 : 0.7))
+            .padding(.horizontal, showsLabel ? OrionSpacing.xs : 0)
+            .frame(minWidth: ScreenPlayPlacement.side, minHeight: ScreenPlayPlacement.side)
+            .background(
+                OrionColorRole.surfaceStrong.resolve(in: scheme).opacity(hovering ? 1 : 0),
+                in: .rect(cornerRadius: OrionRadius.small))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Edit")
+        .accessibilityLabel("Edit")
     }
 }
 

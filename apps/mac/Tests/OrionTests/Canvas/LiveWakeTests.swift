@@ -96,7 +96,7 @@ struct LiveWakeTests {
         let engine = FakeLiveEngine()
         let host = LiveScreenHost(store: store, engine: engine)
         var stills: [(String, String)] = []
-        host.onStill = { id, html in stills.append((id, html)) }
+        host.onStill = { id, html, _ in stills.append((id, html)) }
 
         host.open(frame.id)
         let session = try #require(host.session)
