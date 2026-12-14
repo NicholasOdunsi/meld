@@ -18,40 +18,22 @@ public struct WorkspaceTopBarLayout: Equatable, Sendable {
         self.contentPadding = contentPadding
     }
 
-    /// How far the menu bar and the full-screen title-bar window cover a window, from its top.
-    /// In full screen only the sliding title-bar window counts: the screen's usable area keeps
-    /// reserving the menu bar even while it's hidden, which left an empty band above the tabs.
-    /// `overlays` are the full-screen title-bar windows' frames (bottom-left origin).
-    public static func chromeCover(windowTop: CGFloat, usableTop: CGFloat, isFullScreen: Bool,
-                                   overlays: [CGRect]) -> CGFloat {
-        var covered = isFullScreen ? 0 : max(0, windowTop - usableTop)
-        for frame in overlays {
-            let topGap = windowTop - frame.maxY
-            let overlap = windowTop - frame.minY
-            guard topGap < 80, topGap > -2, overlap > covered else { continue }
-            covered = overlap
-        }
-        return max(0, covered)
-    }
-
-    /// `fullscreenChrome` is how far the menu bar and the traffic-light bar
-    /// cover a full-screen window, measured from its top. It is 0 while that
-    /// chrome is hidden. A windowed title bar is transparent, so the strip
-    /// shares it and content only moves when the strip is taller.
+    /// In full screen the strip never moves: the menu bar and traffic lights
+    /// slide in *over* it, as they do over any full-screen app, and slide away
+    /// again. The frame ignores the top safe area there, so the panes start a
+    /// fixed `barHeight` from the top whether or not that chrome is showing.
+    /// A windowed title bar is transparent, so the strip shares it and content
+    /// only moves when the strip is taller.
     public static func make(
         safeAreaTop: CGFloat,
         barHeight: CGFloat,
-        isFullScreen: Bool,
-        fullscreenChrome: CGFloat = 0
+        isFullScreen: Bool
     ) -> WorkspaceTopBarLayout {
         let bar = max(0, barHeight)
-        let safe = max(0, safeAreaTop)
         if isFullScreen {
-            let barTop = max(0, fullscreenChrome)
-            let contentTop = barTop + bar
-            return WorkspaceTopBarLayout(barTop: barTop, contentPadding: max(0, contentTop - safe))
+            return WorkspaceTopBarLayout(barTop: 0, contentPadding: bar)
         }
-        return WorkspaceTopBarLayout(barTop: 0, contentPadding: max(0, bar - safe))
+        return WorkspaceTopBarLayout(barTop: 0, contentPadding: max(0, bar - max(0, safeAreaTop)))
     }
 
     /// Top of the content, measured from the top of the window.

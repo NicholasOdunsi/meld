@@ -20,9 +20,6 @@ struct OrionFrameView<Content: View>: View {
     /// Top safe area from the window: title bar, or the menu bar in full screen.
     @State private var topSafeArea: CGFloat = 0
     @State private var didMeasureSafeArea = false
-    /// How far the menu bar and the full-screen traffic lights cover the window.
-    /// Zero while that chrome is hidden.
-    @State private var fullscreenChrome: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -40,6 +37,10 @@ struct OrionFrameView<Content: View>: View {
                 .onGeometryChange(for: Double.self) { $0.size.width } action: { detailWidth = $0 }
         }
         .padding(.top, topBarLayout.contentPadding)
+        // Full-screen workspace: the menu bar slides in over the tab bar
+        // instead of pushing it (and the panes) down. Ignoring the top safe
+        // area keeps everything still while that chrome comes and goes.
+        .ignoresSafeArea(.container, edges: pinsWorkspaceToTop ? .top : [])
         .animation(.snappy(duration: 0.2), value: frame.showsSidebar)
         .animation(.snappy(duration: 0.2), value: frame.isAvailable)
         // Whole window sits on glass; the web page paints transparent so this shows through.
@@ -54,11 +55,6 @@ struct OrionFrameView<Content: View>: View {
                     if topSafeArea != inset { topSafeArea = inset }
                     if !didMeasureSafeArea { didMeasureSafeArea = true }
                 }
-        }
-        .background {
-            FullScreenChromeProbe { inset in
-                if fullscreenChrome != inset { fullscreenChrome = inset }
-            }
         }
         .overlay {
             GeometryReader { geometry in
@@ -100,7 +96,7 @@ struct OrionFrameView<Content: View>: View {
         .overlay(alignment: .top) {
             if frame.showsWorkspace, let project = frame.currentProject {
                 // The strip is not in the layout flow. Pin it to the top of the
-                // window, or just under the menu bar when that bar is showing.
+                // window; in full screen the menu bar slides over it.
                 // `contentPadding` keeps the panes below it.
                 WorkspaceProjectHeader(frame: frame, project: project, isFullScreen: isFullScreen)
                     .padding(.top, topBarLayout.barTop)
@@ -129,7 +125,7 @@ struct OrionFrameView<Content: View>: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // In full screen the workspace's toolbar is empty, yet macOS kept it as a strip
         // above the tab bar (a "double header"). Hide it with the menu bar; it slides in
-        // when the pointer reaches the top, and the probe moves the tab bar under it.
+        // over the tab bar when the pointer reaches the top, like any full-screen app.
         .windowToolbarFullScreenVisibility(frame.showsWorkspace ? .onHover : .automatic)
         .toolbar(removing: frame.isAvailable ? .title : nil)
         .toolbar {
@@ -230,9 +226,13 @@ struct OrionFrameView<Content: View>: View {
         return WorkspaceTopBarLayout.make(
             safeAreaTop: topSafeArea,
             barHeight: WorkspaceProjectHeader.height,
-            isFullScreen: isFullScreen,
-            fullscreenChrome: fullscreenChrome
+            isFullScreen: isFullScreen
         )
+    }
+
+    /// Full-screen workspace, where the frame ignores the top safe area.
+    private var pinsWorkspaceToTop: Bool {
+        frame.showsWorkspace && isFullScreen && didMeasureSafeArea
     }
 
     private func isMainWindow(_ notification: Notification) -> Bool {
@@ -377,71 +377,5 @@ private struct HeaderIconButton<Label: View>: View {
         .help(title)
         .accessibilityLabel(Text(title))
         .onHover { isHovered = $0 }
-    }
-}
-
-private func isFullScreenToolbarWindow(_ window: NSWindow) -> Bool {
-    String(describing: type(of: window)) == "NSToolbarFullScreenWindow"
-}
-
-/// How far the menu bar and the full-screen traffic-light window cover `window`,
-/// measured from the top of that window. Zero when that chrome is hidden.
-private struct FullScreenChromeProbe: NSViewRepresentable {
-    var onChange: (CGFloat) -> Void
-
-    func makeNSView(context: Context) -> Probe {
-        let view = Probe()
-        view.onChange = onChange
-        return view
-    }
-
-    func updateNSView(_ nsView: Probe, context: Context) {
-        nsView.onChange = onChange
-        nsView.report()
-    }
-
-    final class Probe: NSView {
-        var onChange: ((CGFloat) -> Void)?
-        private var moveObserver: NSObjectProtocol?
-        private var last: CGFloat = -1
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
-            moveObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didMoveNotification, object: nil, queue: .main
-            ) { [weak self] note in
-                guard let moved = note.object as? NSWindow,
-                      isFullScreenToolbarWindow(moved) else { return }
-                MainActor.assumeIsolated { self?.report() }
-            }
-            report()
-        }
-
-        override func layout() {
-            super.layout()
-            report()
-        }
-
-        isolated deinit {
-            if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
-        }
-
-        func report() {
-            let covered = Self.chrome(in: window)
-            guard covered != last else { return }
-            last = covered
-            onChange?(covered)
-        }
-
-        /// Distance from the top of `window` down to the bottom of the menu bar
-        /// or the full-screen traffic-light window, whichever reaches lower.
-        static func chrome(in window: NSWindow?) -> CGFloat {
-            guard let window, let screen = window.screen else { return 0 }
-            return WorkspaceTopBarLayout.chromeCover(
-                windowTop: window.frame.maxY, usableTop: screen.visibleFrame.maxY,
-                isFullScreen: window.styleMask.contains(.fullScreen),
-                overlays: NSApp.windows.filter { $0 !== window && isFullScreenToolbarWindow($0) }.map(\.frame))
-        }
     }
 }
