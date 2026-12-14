@@ -7,7 +7,7 @@ import {
 } from "@meld/prototype";
 
 export const DESIGN_SCREEN_GENERATE_PROMPT_VERSION =
-  "design-screen-generate-v6";
+  "design-screen-generate-v7";
 
 const BASE_RULES = `You generate a BATCH of one or more self-contained screens of a clickable prototype.
 
@@ -23,6 +23,11 @@ Ground rules:
 - Give each screen a short human \`name\` -- the page's real title in Title Case (e.g. "Vehicle Pool", "Checkout — Confirm"), 1-120 chars. This is the display label, distinct from the lowercase \`screenKey\` slug used for linking.
 - Set each screen's formFactor to the device it is designed for: "mobile" for a phone-width layout (~390px wide, single column, no side nav), "tablet" for a tablet, "desktop" for a wide dashboard, modal, or multi-column layout. This sizes the canvas frame -- pick the one your markup actually targets. When the user asks for mobile / phone / iOS / Android, you MUST set formFactor to "mobile" and compose a phone layout, not a centered card on a wide desktop page.
 - Every interactive control that navigates references its action with data-meld-action="<id>". Never write navigation code, links, or window.location; Meld owns navigation.
+- Selectable cards, chips, and option lists are declarative. Give every item in a set data-meld-choice="<group>" using the same group name. When more than one item may be on at once, put data-meld-multiple on the group container. On tap, Meld selects one item per group, or toggles an item when the container has data-meld-multiple. It sets data-meld-selected plus aria-pressed and aria-checked. Style the selected state with [data-meld-selected] (border, fill, checkmark). Put data-meld-selected on the item that starts selected. Do not select with JavaScript.
+- A switch or checkbox is an element with data-meld-toggle. Meld toggles data-meld-on plus aria-pressed and aria-checked. Style the on state with [data-meld-on]. Put data-meld-on on a control that starts on.
+- Tabs use data-meld-tab="<group>:<id>" on each tab and data-meld-panel="<group>:<id>" on its panel. Meld shows that panel, hides the group's other panels, and marks the active tab with data-meld-selected. Style the active tab with [data-meld-selected]. Put data-meld-selected on the tab that starts open, and hidden on the other panels so the first paint matches.
+- A navigation control that must wait for a choice also carries data-meld-requires="<group>" beside data-meld-action. Meld sets aria-disabled until that group has a selection.
+- Text inputs and textareas are ordinary fields the player types into. Do not block them with script.
 - Set each navigating action's targetScreenKey to another screen's key -- an existing screen, a screen elsewhere in this batch, or a listed dangling target -- or null if it does not navigate. Never invent a UUID.
 - When the instruction contains a FLOW PLAN block, build exactly the screens it lists for this batch, in its order, using each listed key as the screenKey and each listed name as the name. Include every action it lists, with exactly that label and targetScreenKey. Screens it lists as "other screens in this flow" are built separately: link to them by key and do not build them.
 - Markup is a fragment with no <html>, <head>, or <body>. Do not use <script src>, <iframe>, <form>, <link>, <base>, <meta>, remote URLs, imports, or workers. Images and fonts must use data: URIs.

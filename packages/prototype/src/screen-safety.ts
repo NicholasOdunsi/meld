@@ -50,6 +50,24 @@ const REMOTE_URL =
 const NAVIGATION_ATTRIBUTES = new Set(["action", "formaction", "href", "ping"]);
 const RESOURCE_ATTRIBUTES = new Set(["poster", "src", "xlink:href"]);
 
+// Inert attributes the prototype runtime interprets while a screen is in use.
+// They are not handlers and not URL sinks, so a value that looks like a URL
+// stays allowed. Generated screens still ship with script: null.
+export const DECLARATIVE_BEHAVIOUR_ATTRIBUTES = [
+  "data-meld-choice",
+  "data-meld-multiple",
+  "data-meld-selected",
+  "data-meld-toggle",
+  "data-meld-on",
+  "data-meld-tab",
+  "data-meld-panel",
+  "data-meld-requires",
+] as const;
+
+const DECLARATIVE_BEHAVIOUR_ATTRIBUTE_SET: ReadonlySet<string> = new Set(
+  DECLARATIVE_BEHAVIOUR_ATTRIBUTES,
+);
+
 const SCRIPT_RULES: ReadonlyArray<{ rule: ScreenSafetyRule; pattern: RegExp }> = [
   { rule: "module-import", pattern: /\bimport\s*\(|\bimport\s+["'{*A-Za-z_$]|\bimportScripts\s*\(/ },
   {
@@ -136,6 +154,8 @@ function inspectMarkup(
       for (const attribute of node.attrs) {
         const name = attributeName(attribute).toLowerCase();
         const value = attribute.value.trim();
+
+        if (DECLARATIVE_BEHAVIOUR_ATTRIBUTE_SET.has(name)) continue;
 
         if (NAVIGATION_ATTRIBUTES.has(name)) {
           findings.push({

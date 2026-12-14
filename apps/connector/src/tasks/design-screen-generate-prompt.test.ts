@@ -17,8 +17,28 @@ import {
 describe("design screen generate prompt", () => {
   it("is versioned", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v6",
+      "design-screen-generate-v7",
     );
+  });
+
+  it("teaches declarative choices, toggles, tabs, and fields without JavaScript", () => {
+    const prompt = DESIGN_SCREEN_GENERATE_SYSTEM_PROMPT;
+    for (const token of [
+      "data-meld-choice",
+      "data-meld-multiple",
+      "data-meld-selected",
+      "data-meld-toggle",
+      "data-meld-on",
+      "data-meld-tab",
+      "data-meld-panel",
+      "data-meld-requires",
+      "[data-meld-selected]",
+      "[data-meld-on]",
+    ]) {
+      expect(prompt).toContain(token);
+    }
+    expect(prompt).toMatch(/script field must be null/i);
+    expect(prompt).toMatch(/never generate javascript/i);
   });
 
   it("follows a FLOW PLAN block when the instruction has one", () => {
@@ -305,7 +325,7 @@ describe("design screen generate prompt", () => {
     // rules, token CSS, wrapper text); it grows slowly as BASE_RULES gains
     // rules across prompt versions.
     expect(Buffer.byteLength(prompt, "utf8")).toBeLessThan(
-      MAX_COMPONENT_PROMPT_BYTES + 5900,
+      MAX_COMPONENT_PROMPT_BYTES + 8000,
     );
     expect(prompt).toMatch(/component rules omitted/i);
   });
@@ -449,7 +469,7 @@ describe("design screen generate prompt", () => {
 describe("design screen generate prompt — icons", () => {
   it("is bumped to v4", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v6",
+      "design-screen-generate-v7",
     );
   });
 

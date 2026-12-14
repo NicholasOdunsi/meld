@@ -74,7 +74,8 @@ function runHarnessClick(html: string, actionId: string) {
       body,
       getElementById: (id: string) =>
         id === "meld-screen-picker" ? null : { textContent: routeJson },
-      querySelectorAll: () => screens,
+      querySelectorAll: (selector: string) =>
+        selector === "[data-meld-screen]" ? screens : [],
       addEventListener: (
         type: string,
         listener: typeof click,
