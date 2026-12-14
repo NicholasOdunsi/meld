@@ -30,6 +30,7 @@ final class BoardEventView: NSView {
     /// over them never arrives here. This watches the window and gives the canvas the wheel first.
     /// A playing page keeps a plain scroll; everything else zooms or pans, anchored at the pointer.
     private var wheelMonitor: Any?
+    private var hoverMonitor: Any?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -37,12 +38,25 @@ final class BoardEventView: NSView {
             NSEvent.removeMonitor(wheelMonitor)
             self.wheelMonitor = nil
         }
-        guard window != nil else { return }
+        if let hoverMonitor {
+            NSEvent.removeMonitor(hoverMonitor)
+            self.hoverMonitor = nil
+        }
+        guard let window else { return }
+        // The page and the flow map sit above this view, so a move over them never arrives here.
+        // Mouse-moved events have to be turned on or the window doesn't generate them.
+        window.acceptsMouseMovedEvents = true
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             let point = self.convert(event.locationInWindow, from: nil)
             guard self.bounds.contains(point) else { return event }
             return self.interaction?.takeWheel(event, at: point) == true ? nil : event
+        }
+        hoverMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            let point = self.convert(event.locationInWindow, from: nil)
+            self.interaction?.noteHover(at: self.bounds.contains(point) ? point : nil)
+            return event
         }
     }
 
@@ -56,7 +70,14 @@ final class BoardEventView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) { applyCursor(at: point(event)) }
-    override func mouseMoved(with event: NSEvent) { applyCursor(at: point(event)) }
+    override func mouseMoved(with event: NSEvent) {
+        interaction?.noteHover(at: point(event))
+        applyCursor(at: point(event))
+    }
+    override func mouseExited(with event: NSEvent) {
+        interaction?.noteHover(at: nil)
+        applyCursor(at: point(event))
+    }
     override func cursorUpdate(with event: NSEvent) { applyCursor(at: point(event)) }
 
     override func mouseDown(with event: NSEvent) {

@@ -164,7 +164,8 @@ struct NativeCanvasView: View {
                     session: session, passThrough: interaction.handleZones(),
                     interactive: isFront && live.incoming == nil,
                     notice: isFront ? (live.navigationError ?? "") : "",
-                    forwardWheel: { event, point in interaction.takeWheel(event, at: point) })
+                    forwardWheel: { event, point in interaction.takeWheel(event, at: point) },
+                    onDoubleClick: { live.use(session.elementID) })
                     .opacity(isFront ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
                     .allowsHitTesting(isFront)

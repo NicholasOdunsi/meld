@@ -19,8 +19,8 @@ extension BoardInteraction {
                 store.editingTextID = hit
                 return
             }
-            // A screen frame wakes up instead of being dragged.
-            if clickCount == 2, element.kind == .embeddable {
+            // A double-click plays a screen or flow card. Edit is the only way into the tweak panel.
+            if clickCount >= 2, element.kind == .embeddable {
                 store.select([hit])
                 onOpenScreen?(hit)
                 return

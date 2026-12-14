@@ -155,25 +155,37 @@ enum FlowMapEditing {
 enum FlowCardPlacement {
     static let height = OrionSpacing.lg
     static let gap = ScreenPlayPlacement.gap
-    /// A card narrower than this on screen has no room for its header, so it hides. The same as a
-    /// screen frame's ▶, so a flow card can be played at every zoom a single screen can.
-    static let minimumCardWidth = ScreenPlayPlacement.minimumFrameWidth
     /// An open map draws each screen's name just above it, so the header moves up one row more.
     static let mapNameRow = OrionSpacing.lg
     /// A header cut off by the board's edge stops this far inside it, clear of the board's border.
     static let edgeInset = OrionSpacing.lg
 
     /// The header row above the card, as wide as the part of the card that is on screen, or nil when
-    /// it wouldn't fit or is off the board's view. Keeping it on screen keeps Fold in reach on a wide map.
-    static func header(forCard box: CGRect, in viewSize: CGSize, expanded: Bool = false) -> CGRect? {
-        guard box.width.isFinite, box.height.isFinite else { return nil }
+    /// the bar is hidden or off the board's view. Keeping it on screen keeps Fold in reach on a wide map.
+    static func header(
+        forCard box: CGRect, in viewSize: CGSize, expanded: Bool = false, zoom: Double = 1,
+        hovered: Bool = false, selected: Bool = false, clearance: CGFloat = .infinity
+    ) -> CGRect? {
+        bar(forCard: box, in: viewSize, expanded: expanded, zoom: zoom, hovered: hovered, selected: selected, clearance: clearance)?.rect
+    }
+
+    static func bar(
+        forCard box: CGRect, in viewSize: CGSize, expanded: Bool = false, zoom: Double = 1,
+        hovered: Bool = false, selected: Bool = false, clearance: CGFloat = .infinity
+    ) -> PlacedFrameBar? {
+        guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0 else { return nil }
+        let onScreen = box.intersection(CGRect(origin: .zero, size: viewSize))
+        let screenWidth = onScreen.isNull ? 0 : onScreen.width
+        let layout = FrameBarLayout.decide(
+            screenWidth: screenWidth, zoom: zoom, hovered: hovered, selected: selected, clearance: clearance)
+        guard !layout.hidden else { return nil }
         let minX = max(box.minX, edgeInset)
         let maxX = min(box.maxX, viewSize.width - edgeInset)
-        guard maxX - minX >= minimumCardWidth else { return nil }
+        guard maxX - minX >= 1 else { return nil }
         let lift = gap + height + (expanded ? mapNameRow : 0)
         let rect = CGRect(x: minX, y: box.minY - lift, width: maxX - minX, height: height)
         guard rect.maxY > 0, rect.minY < viewSize.height else { return nil }
-        return rect
+        return PlacedFrameBar(rect: rect, layout: layout)
     }
 
     static func countLabel(_ count: Int) -> String { count == 1 ? "1 screen" : "\(count) screens" }
@@ -204,6 +216,7 @@ struct FlowCardLayer: View {
     }
 
     var body: some View {
+        let boxes = FrameBars.viewBoxes(in: store)
         ZStack {
             ForEach(cards, id: \.element.id) { card in
                 let box = store.camera.toView(BoardGeometry.box(of: card.element))
@@ -235,13 +248,20 @@ struct FlowCardLayer: View {
                         .frame(width: box.width, height: box.height)
                         .position(x: box.midX, y: box.midY)
                 }
-                if let header = FlowCardPlacement.header(forCard: box, in: store.viewSize, expanded: card.state.expanded) {
+                let free = FrameBarLayout.clearanceAbove(box, among: boxes)
+                let clearance = free - (card.state.expanded ? FlowCardPlacement.mapNameRow : 0)
+                if let bar = FlowCardPlacement.bar(
+                    forCard: box, in: store.viewSize, expanded: card.state.expanded, zoom: store.camera.zoom,
+                    hovered: store.hoveredElementID == card.element.id,
+                    selected: store.selection.contains(card.element.id), clearance: clearance
+                ) {
                     FlowCardHeader(
                         name: title(for: card), count: card.flow.screenCount, expanded: card.state.expanded,
                         canPlay: card.flow.kind == .design || (card.flow.kind == .site && starID != nil),
                         canEdit: card.flow.kind == .design,
                         playState: card.flow.kind == .site ? (sitePlaying ? .stop : .play) : live.playState(of: card.element.id),
                         canGoBack: live.canGoBack(card.element.id),
+                        layout: bar.layout,
                         onPlay: {
                             if card.flow.kind == .site, let starID {
                                 toggleSitePlay(elementID: card.element.id, starID: starID)
@@ -252,8 +272,8 @@ struct FlowCardLayer: View {
                         onBack: { live.back(card.element.id) },
                         onEdit: { edit(card) },
                         onToggle: { toggle(card) })
-                        .frame(width: header.width, height: header.height)
-                        .position(x: header.midX, y: header.midY)
+                        .frame(width: bar.rect.width, height: bar.rect.height)
+                        .position(x: bar.rect.midX, y: bar.rect.midY)
                 }
                 if highlightedCardID == card.element.id {
                     RoundedRectangle(cornerRadius: OrionRadius.medium)
@@ -344,9 +364,8 @@ struct FlowCardLayer: View {
     }
 }
 
-/// A flow card's header row: name, screen count, ‹ and ▶/■ while folded, Edit, and See full flow / Fold.
-/// On a narrow card it drops the count, then the Edit label, then turns See full flow / Fold into an icon,
-/// and finally shortens the name, so ▶, Edit and the map stay in reach at every zoom.
+/// A flow card's header row: name, and — when the card is hovered or selected and wide enough on
+/// screen — the screen count, ‹, ▶/■, Edit, and See full flow / Fold. Otherwise just the name.
 struct FlowCardHeader: View {
     let name: String
     let count: Int
@@ -355,6 +374,7 @@ struct FlowCardHeader: View {
     let canEdit: Bool
     let playState: ScreenPlayState
     let canGoBack: Bool
+    let layout: FrameBarLayout
     let onPlay: () -> Void
     let onBack: () -> Void
     let onEdit: () -> Void
@@ -362,31 +382,19 @@ struct FlowCardHeader: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(showsCount: true, editLabel: true, iconToggle: false)
-            row(showsCount: false, editLabel: true, iconToggle: false)
-            row(showsCount: false, editLabel: false, iconToggle: false)
-            row(showsCount: false, editLabel: false, iconToggle: true)
-            HStack(spacing: OrionSpacing.xs) {
-                title.truncationMode(.tail)
-                Spacer(minLength: 0)
-                buttons(editLabel: false, iconToggle: true)
-            }
-        }
-    }
-
-    private func row(showsCount: Bool, editLabel: Bool, iconToggle: Bool) -> some View {
         HStack(spacing: OrionSpacing.xs) {
-            title.fixedSize()
-            if showsCount {
+            title
+            if layout.showsControls, layout.density == .full {
                 Text(FlowCardPlacement.countLabel(count))
                     .font(OrionFont.ui(size: OrionTextStyle.caption.size))
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
                     .lineLimit(1)
                     .fixedSize()
             }
-            Spacer(minLength: OrionSpacing.xs)
-            buttons(editLabel: editLabel, iconToggle: iconToggle)
+            Spacer(minLength: 0)
+            if layout.showsControls {
+                buttons(editLabel: layout.density == .full, iconToggle: layout.density != .full)
+            }
         }
     }
 
@@ -395,6 +403,7 @@ struct FlowCardHeader: View {
             .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
             .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
             .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     @ViewBuilder
