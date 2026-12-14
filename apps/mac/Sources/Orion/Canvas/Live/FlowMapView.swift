@@ -4,8 +4,9 @@ import OrionDesignSystem
 import SwiftUI
 
 /// An open flow card: each screen's picture, the arrows between them with their labels, and "+N more"
-/// chips. Clicking a design screen selects it and leaves the map open; a double-click opens it for
-/// tweaking. A chip shows that node's side screens.
+/// chips. A single click selects a screen and leaves the map open. A double-click uses that screen,
+/// the same as ▶. Edit, in the card header, opens the selected screen for tweaking. A chip shows
+/// that node's side screens.
 struct FlowMapView: View {
     let map: FlowMapLayout
     let flow: PrototypeFlow

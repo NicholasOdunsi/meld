@@ -468,9 +468,52 @@ final class LiveScreenHost {
         self.engine = engine
     }
 
-    /// Double-click: wakes the screen so a click picks an element to tweak. Only while Select is the tool.
+    /// Wakes a sleeping screen into tweak mode. Double-click uses `use`; Edit uses `edit`.
     func open(_ elementID: String) {
         guard store.tool == .select else { return }
+        wake(elementID, usingIt: false)
+    }
+
+    /// Double-click: uses the screen, the same as ▶ on a sleeping screen. Stays in use if it already is.
+    func use(_ elementID: String) {
+        if let session, session.elementID == elementID, !session.isFailed {
+            if !session.usingIt {
+                session.usingIt = true
+                refreshPrepared()
+            }
+            return
+        }
+        store.tool = .select
+        store.select([elementID])
+        wake(elementID, usingIt: true)
+    }
+
+    /// Plays one chosen screen of a card in use-it mode: a map node, or the app's first screen.
+    func use(_ elementID: String, on boardScreenID: String) {
+        store.tool = .select
+        store.select([elementID])
+        if let session, session.elementID == elementID, session.boardScreenID == boardScreenID, !session.isFailed {
+            if !session.usingIt {
+                session.usingIt = true
+                refreshPrepared()
+            }
+            return
+        }
+        let painted = session?.elementID == elementID && session?.hasPainted == true && session?.isFailed != true
+        show(boardScreenID, on: elementID, usingIt: true, route: nil, buffer: painted)
+    }
+
+    /// Edit: opens the tweak panel and element picking. A screen already open stays on its page.
+    func edit(_ elementID: String) {
+        store.tool = .select
+        store.select([elementID])
+        if let session, session.elementID == elementID, !session.isFailed {
+            dropIncoming()
+            navigationError = nil
+            releasePrepared()
+            session.usingIt = false
+            return
+        }
         wake(elementID, usingIt: false)
     }
 
@@ -484,7 +527,7 @@ final class LiveScreenHost {
 
     /// True while ‹ has somewhere to go for this element.
     func canGoBack(_ elementID: String) -> Bool {
-        guard let session, session.elementID == elementID, let route else { return false }
+        guard let session, session.elementID == elementID, session.usingIt, let route else { return false }
         return route.canGoBack
     }
 

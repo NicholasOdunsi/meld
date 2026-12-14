@@ -19,8 +19,12 @@ final class BoardInteraction {
     let store: BoardStore
     var drag: Drag = .none
     var spaceHeld = false
-    /// Double-click on a screen frame. The canvas wakes that screen.
+    /// Double-click on a screen frame. The canvas uses that screen, the same as ▶.
     var onOpenScreen: (@MainActor (String) -> Void)?
+    /// Edit on a screen or flow card. The canvas opens tweak mode and element picking.
+    var onEditScreen: (@MainActor (String) -> Void)?
+    /// Esc. Stops playing and leaves edit.
+    var onEscape: (@MainActor () -> Void)?
     /// What a view point is over, and whether that live page is being used. The wheel asks this
     /// before it zooms, pans, or lets the page scroll.
     var pointerSurface: (@MainActor (CGPoint) -> (under: CanvasPointerUnder, playing: Bool))?

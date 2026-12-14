@@ -11,7 +11,7 @@ extension BoardInteraction {
 
         switch event.keyCode {
         case 51, 117: deleteSelection(); return true                       // ⌫ ⌦
-        case 53: foldOpenMaps(); store.select([]); store.tool = .select; return true // esc
+        case 53: onEscape?(); foldOpenMaps(); store.select([]); store.tool = .select; return true // esc
         case 123: nudge(dx: shift ? -10 : -1, dy: 0); return true
         case 124: nudge(dx: shift ? 10 : 1, dy: 0); return true
         case 125: nudge(dx: 0, dy: shift ? 10 : 1); return true

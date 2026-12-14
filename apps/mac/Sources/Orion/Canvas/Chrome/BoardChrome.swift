@@ -28,7 +28,9 @@ struct BoardChrome: View {
                     PasteCodeSheet(
                         engine: engine,
                         store: store,
-                        onOpen: { interaction.onOpenScreen?($0) },
+                        onOpen: { id in
+                            if let edit = interaction.onEditScreen { edit(id) } else { interaction.onOpenScreen?(id) }
+                        },
                         onDismiss: { pasteOpen = false }
                     )
                 }

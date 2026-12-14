@@ -117,17 +117,36 @@ enum FlowCards {
     }
 }
 
-/// A click on a design screen inside an open map. The map stays open and that screen becomes
-/// the one the card shows. A double-click also opens it for tweaking; a later click follows.
+/// A click on a design screen inside an open map. The map stays open. A single click only selects
+/// that screen. A double-click uses it, the same as ▶. Edit opens it for tweaking.
 enum FlowMapEditing {
     @MainActor
-    static func select(_ key: String, cardID: String, flow: PrototypeFlow, tweak: Bool, store: BoardStore, live: LiveScreenHost) {
+    static func select(_ key: String, cardID: String, flow: PrototypeFlow, store: BoardStore) {
         guard flow.kind == .design,
               let node = flow.nodes.first(where: { $0.key == key }), node.screenID != nil else { return }
         store.edit { FlowCardShift.choose(key, cardID: cardID, in: &$0, ids: store.ids) }
         store.select([cardID])
-        let alreadyTweaking = live.session?.elementID == cardID && live.session?.usingIt == false
-        guard tweak || alreadyTweaking, let boardID = PrototypeFlow.boardScreenID(for: node) else { return }
+    }
+
+    /// Double-click: play from this screen, and leave the map open.
+    @MainActor
+    static func play(_ key: String, cardID: String, flow: PrototypeFlow, store: BoardStore, live: LiveScreenHost) {
+        guard flow.kind == .design,
+              let node = flow.nodes.first(where: { $0.key == key }),
+              let boardID = PrototypeFlow.boardScreenID(for: node) else { return }
+        store.edit { FlowCardShift.choose(key, cardID: cardID, in: &$0, ids: store.ids) }
+        store.select([cardID])
+        live.use(cardID, on: boardID)
+    }
+
+    /// Edit: open this screen for tweaking, and leave the map open.
+    @MainActor
+    static func edit(_ key: String, cardID: String, flow: PrototypeFlow, store: BoardStore, live: LiveScreenHost) {
+        guard flow.kind == .design,
+              let node = flow.nodes.first(where: { $0.key == key }),
+              let boardID = PrototypeFlow.boardScreenID(for: node) else { return }
+        store.edit { FlowCardShift.choose(key, cardID: cardID, in: &$0, ids: store.ids) }
+        store.select([cardID])
         live.focus(cardID, on: boardID)
     }
 }
@@ -191,12 +210,19 @@ struct FlowCardLayer: View {
                     FlowMapView(map: map, flow: card.flow, origin: box.origin, zoom: store.camera.zoom,
                                 screenPicture: screenPicture, selectedKey: card.state.shown ?? card.flow.start?.key,
                                 onSelect: { key in
-                                    guard card.flow.kind == .design else { open(card, key: key); return }
-                                    FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, tweak: false, store: store, live: live)
+                                    if card.flow.kind == .design {
+                                        FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, store: store)
+                                    } else {
+                                        selectNode(card, key: key)
+                                    }
                                 },
                                 onOpen: { key in
-                                    guard card.flow.kind == .design else { open(card, key: key); return }
-                                    FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, tweak: true, store: store, live: live)
+                                    if card.flow.kind == .design {
+                                        FlowMapEditing.play(key, cardID: card.element.id, flow: card.flow, store: store, live: live)
+                                    } else {
+                                        open(card, key: key)
+                                        if let starID { playingSite[starID.lowercased()] = card.element.id }
+                                    }
                                 },
                                 onChip: { showSides(card, of: $0) })
                 } else if card.flow.kind == .site, let node = card.flow.node(key: card.state.shown) {
@@ -210,6 +236,7 @@ struct FlowCardLayer: View {
                     FlowCardHeader(
                         name: card.flow.name, count: card.flow.screenCount, expanded: card.state.expanded,
                         canPlay: card.flow.kind == .design || (card.flow.kind == .site && starID != nil),
+                        canEdit: card.flow.kind == .design,
                         playState: card.flow.kind == .site ? (sitePlaying ? .stop : .play) : live.playState(of: card.element.id),
                         canGoBack: live.canGoBack(card.element.id),
                         onPlay: {
@@ -220,6 +247,7 @@ struct FlowCardLayer: View {
                             }
                         },
                         onBack: { live.back(card.element.id) },
+                        onEdit: { edit(card) },
                         onToggle: { toggle(card) })
                         .frame(width: header.width, height: header.height)
                         .position(x: header.midX, y: header.midY)
@@ -258,6 +286,25 @@ struct FlowCardLayer: View {
         store.edit { FlowCardShift.setExpanded(true, cardID: card.element.id, mapSize: map.size, in: &$0, ids: store.ids) }
     }
 
+    /// Edit on the card. An open map edits the selected screen. A folded card edits the screen it shows.
+    private func edit(_ card: Card) {
+        if card.state.expanded {
+            let key = card.state.shown ?? card.flow.start?.key
+            if let key {
+                FlowMapEditing.edit(key, cardID: card.element.id, flow: card.flow, store: store, live: live)
+            }
+            return
+        }
+        live.edit(card.element.id)
+    }
+
+    /// A single click on a site screen in the open map: select it, and leave the map open.
+    private func selectNode(_ card: Card, key: String) {
+        guard card.flow.nodes.contains(where: { $0.key == key }) else { return }
+        store.edit { FlowCardShift.choose(key, cardID: card.element.id, in: &$0, ids: store.ids) }
+        store.select([card.element.id])
+    }
+
     /// A "+N more" chip: shows that node's side screens.
     private func showSides(_ card: Card, of key: String) {
         guard !card.state.openSides.contains(key) else { return }
@@ -274,35 +321,38 @@ struct FlowCardLayer: View {
     }
 }
 
-/// A flow card's header row: name, screen count, ‹ and ▶/■ while folded, and See full flow / Fold.
-/// On a narrow card it drops the count, then turns See full flow / Fold into an icon, and finally
-/// shortens the name, so ▶ and the map stay in reach at every zoom.
+/// A flow card's header row: name, screen count, ‹ and ▶/■ while folded, Edit, and See full flow / Fold.
+/// On a narrow card it drops the count, then the Edit label, then turns See full flow / Fold into an icon,
+/// and finally shortens the name, so ▶, Edit and the map stay in reach at every zoom.
 struct FlowCardHeader: View {
     let name: String
     let count: Int
     let expanded: Bool
     let canPlay: Bool
+    let canEdit: Bool
     let playState: ScreenPlayState
     let canGoBack: Bool
     let onPlay: () -> Void
     let onBack: () -> Void
+    let onEdit: () -> Void
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row(showsCount: true, iconToggle: false)
-            row(showsCount: false, iconToggle: false)
-            row(showsCount: false, iconToggle: true)
+            row(showsCount: true, editLabel: true, iconToggle: false)
+            row(showsCount: false, editLabel: true, iconToggle: false)
+            row(showsCount: false, editLabel: false, iconToggle: false)
+            row(showsCount: false, editLabel: false, iconToggle: true)
             HStack(spacing: OrionSpacing.xs) {
                 title.truncationMode(.tail)
                 Spacer(minLength: 0)
-                buttons(iconToggle: true)
+                buttons(editLabel: false, iconToggle: true)
             }
         }
     }
 
-    private func row(showsCount: Bool, iconToggle: Bool) -> some View {
+    private func row(showsCount: Bool, editLabel: Bool, iconToggle: Bool) -> some View {
         HStack(spacing: OrionSpacing.xs) {
             title.fixedSize()
             if showsCount {
@@ -313,7 +363,7 @@ struct FlowCardHeader: View {
                     .fixedSize()
             }
             Spacer(minLength: OrionSpacing.xs)
-            buttons(iconToggle: iconToggle)
+            buttons(editLabel: editLabel, iconToggle: iconToggle)
         }
     }
 
@@ -325,10 +375,11 @@ struct FlowCardHeader: View {
     }
 
     @ViewBuilder
-    private func buttons(iconToggle: Bool) -> some View {
+    private func buttons(editLabel: Bool, iconToggle: Bool) -> some View {
         HStack(spacing: OrionSpacing.xxs) {
             if !expanded && canPlay && canGoBack { ScreenBackButton(action: onBack) }
             if !expanded && canPlay { ScreenPlayButton(state: playState, action: onPlay) }
+            if canEdit { ScreenEditButton(showsLabel: editLabel, action: onEdit) }
             if iconToggle {
                 FlowMapToggleButton(expanded: expanded, action: onToggle)
             } else {

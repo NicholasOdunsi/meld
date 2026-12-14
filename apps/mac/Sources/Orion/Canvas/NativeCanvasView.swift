@@ -47,7 +47,9 @@ struct NativeCanvasView: View {
                                          screens: frame?.visibleStream?.screens ?? [])
         }
         let interaction = BoardInteraction(store: store)
-        interaction.onOpenScreen = { [weak live] id in live?.open(id) }
+        interaction.onOpenScreen = { [weak live] id in live?.use(id) }
+        interaction.onEditScreen = { [weak live] id in live?.edit(id) }
+        interaction.onEscape = { [weak live] in live?.sleep() }
         _live = State(initialValue: live)
         _interaction = State(initialValue: interaction)
     }
