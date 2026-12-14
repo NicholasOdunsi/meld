@@ -3,6 +3,7 @@
 import {
   DesignFlowPlanResultSchema,
   StoredFlowPlanSchema,
+  flowPlanProblems,
   toStoredFlowPlan,
 } from "@meld/contracts";
 import { z } from "zod";
@@ -16,13 +17,18 @@ import {
   adoptExistingScreens,
   buildFlowBatchInstruction,
   buildFlowPlanInstruction,
+  handoffEdits,
+  handoffInstruction,
+  handoffProgressText,
   isBoardScreen,
   parseFlowPlanInstruction,
   partitionCanvasScreens,
   planInstructionScreens,
+  releaseMiddleScreens,
   renameCollidingKeys,
   reusedScreenKeys,
   splitFlowBatches,
+  stampFlowHandOff,
   type FlowDoc,
   type KeyedName,
 } from "./design-flow-plan";
@@ -33,13 +39,14 @@ export type DesignFlowStart =
 
 export type DesignFlowStatus =
   | { status: "planning" }
-  | { status: "building"; name: string; ready: number; total: number }
+  | { status: "building"; name: string; ready: number; total: number; detail?: string }
   | { status: "ready"; flowId: string; name: string; screenIds: string[]; total: number }
   | { status: "error"; message: string };
 
 const START_FAILED = "Waly couldn’t start planning that flow. Try again.";
 const OFFLINE = "Connect an agent on your Mac to have Waly design.";
 const PLAN_FAILED = "I couldn't plan that flow. Try again.";
+const REUSE_REJECTED = "An existing screen can only start or end a flow. Try again.";
 const BUILD_FAILED = "The flow’s screens couldn’t be built. Check your connected agent and try again.";
 const LOST = "Waly lost track of that flow. Try again.";
 const SCREEN_INSTRUCTION_MAX_CHARS = 4_000;
@@ -71,6 +78,7 @@ const StateSchema = z.object({
   takenKeys: z.array(z.string()),
   existingScreens: KeyedNames,
   existingLayouts: KeyedNames,
+  handoffs: z.array(z.object({ screenKey: z.string(), state: TaskState }).strict()).default([]),
 });
 const ClaimSchema = z.object({ taskId: ID, claimed: z.boolean() });
 
@@ -92,11 +100,17 @@ function reusableScreens(instruction: string | null): KeyedName[] {
   return planInstructionScreens(instruction).filter((screen) => !isBoardScreen(screen));
 }
 
-function planForBuild(result: StoredPlan, taken: readonly string[], instruction: string | null): { plan: StoredPlan; reuse: Set<string> } {
+function planForBuild(result: StoredPlan, taken: readonly string[], instruction: string | null): { plan: StoredPlan; reuse: Set<string> } | null {
   const existing = reusableScreens(instruction);
-  const adopted = adoptExistingScreens(result, existing);
+  // A middle step that names a screen another flow owns becomes its own screen
+  // before a start or an end is allowed to adopt one.
+  const released = releaseMiddleScreens(result, existing);
+  const adopted = adoptExistingScreens(released, existing);
   const reuse = reusedScreenKeys(adopted, existing);
-  return { plan: renameCollidingKeys(adopted, new Set(taken), reuse), reuse };
+  const plan = stampFlowHandOff(renameCollidingKeys(adopted, new Set(taken), reuse), existing);
+  const existingKeys = new Set(existing.map((screen) => screen.key));
+  const blocked = flowPlanProblems(plan, existingKeys).some((problem) => problem.endsWith("reuses an existing screen"));
+  return blocked ? null : { plan, reuse };
 }
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -235,6 +249,29 @@ async function batchInstruction(
   return composeInstruction({ base, tasteBlock, craftBlock, inspiration: [] });
 }
 
+async function editInstruction(supabase: Client, roomId: string, edit: Parameters<typeof handoffInstruction>[0]): Promise<string> {
+  const board = await loadTasteBoard(supabase, roomId).catch(() => null);
+  const base = handoffInstruction(edit);
+  const craftBlock = formatCraftRulesBlock(board);
+  return composeInstruction({
+    base,
+    tasteBlock: formatTasteBlock(board),
+    craftBlock,
+    inspiration: [],
+    maxChars: SCREEN_INSTRUCTION_MAX_CHARS,
+  });
+}
+
+function buildingDetail(state: FlowState, detail: string): DesignFlowStatus {
+  return {
+    status: "building",
+    name: state.flow.name,
+    ready: builtInPlanOrder(state).length,
+    total: state.flow.plan.screens.length,
+    detail,
+  };
+}
+
 async function startMainBatch(supabase: Client, state: FlowState): Promise<DesignFlowStatus> {
   const task = state.planTask;
   if (!task || task.state === "pending") return { status: "planning" };
@@ -243,7 +280,12 @@ async function startMainBatch(supabase: Client, state: FlowState): Promise<Desig
     await finish(supabase, state.flow.id, "failed");
     return { status: "error", message: PLAN_FAILED };
   }
-  const { plan, reuse } = planForBuild(toStoredFlowPlan(result.data), state.takenKeys, task.instruction);
+  const built = planForBuild(toStoredFlowPlan(result.data), state.takenKeys, task.instruction);
+  if (!built) {
+    await finish(supabase, state.flow.id, "failed");
+    return { status: "error", message: REUSE_REJECTED };
+  }
+  const { plan, reuse } = built;
   const batch = splitFlowBatches(plan, reuse)[0] ?? [];
   const first = plan.screens.find((screen) => screen.key === batch[0]);
   if (!first) {
@@ -297,5 +339,27 @@ async function continueBuild(supabase: Client, state: FlowState): Promise<Design
     return building;
   }
   if (side && state.sideBuild !== "completed") return building;
+  return continueHandoff(supabase, state);
+}
+
+/** After the new screens exist, edit a reused start so its new button is a real control. */
+async function continueHandoff(supabase: Client, state: FlowState): Promise<DesignFlowStatus> {
+  const reuse = reusedScreenKeys(state.flow.plan, reusableScreens(state.planTask?.instruction ?? null));
+  const edits = handoffEdits(state.flow.plan, reuse);
+  const known = new Map(state.handoffs.map((item) => [item.screenKey, item.state]));
+  for (const edit of edits) {
+    const editState = known.get(edit.screenKey);
+    if (editState === "completed" || editState === "failed") continue;
+    const detail = handoffProgressText(edit.screenName, edit.buttons.map((button) => button.label));
+    if (editState === "pending") return buildingDetail(state, detail);
+    const instruction = await editInstruction(supabase, state.flow.roomId, edit);
+    const { data, error } = await supabase.rpc("start_design_flow_handoff", {
+      target_flow_id: state.flow.id,
+      target_screen_key: edit.screenKey,
+      target_instruction: instruction,
+    });
+    if (error || !ClaimSchema.safeParse(data).success) return settle(supabase, state);
+    return buildingDetail(state, detail);
+  }
   return settle(supabase, state);
 }

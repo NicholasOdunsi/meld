@@ -95,11 +95,64 @@ function normalizeScreenName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
+/** The first and last main screens: the only places another flow's screen may sit. */
+function endKeys(plan: StoredFlowPlan): Set<string> {
+  const main = plan.screens.filter((screen) => screen.role === "main");
+  const keys = new Set<string>();
+  const first = main[0]?.key;
+  const last = main[main.length - 1]?.key;
+  if (first) keys.add(first);
+  if (last) keys.add(last);
+  return keys;
+}
+
+function freshKey(base: string, used: ReadonlySet<string>): string | null {
+  for (let n = 2; n < 1_000; n += 1) {
+    const suffix = `-${n}`;
+    const candidate = `${base.slice(0, KEY_MAX - suffix.length)}${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function remapKeys(plan: StoredFlowPlan, renames: ReadonlyMap<string, string>): StoredFlowPlan {
+  if (renames.size === 0) return plan;
+  const rename = (key: string) => renames.get(key) ?? key;
+  const next: StoredFlowPlan = {
+    ...plan,
+    screens: plan.screens.map((screen) => ({
+      ...screen,
+      key: rename(screen.key),
+      from: screen.from === null ? null : rename(screen.from),
+    })),
+    links: plan.links.map((link) => ({ ...link, from: rename(link.from), to: rename(link.to) })),
+  };
+  if (plan.entryFrom) next.entryFrom = rename(plan.entryFrom);
+  if (plan.exitTo) next.exitTo = rename(plan.exitTo);
+  if (plan.handoffs) next.handoffs = plan.handoffs.map((item) => ({ ...item, screenKey: rename(item.screenKey) }));
+  return next;
+}
+
+function withExistingNames(plan: StoredFlowPlan, existing: readonly KeyedName[]): StoredFlowPlan {
+  const names = new Map(existing.map((screen) => [screen.key, screen.name]));
+  let changed = false;
+  const screens = plan.screens.map((screen) => {
+    const name = names.get(screen.key);
+    if (!name || name === screen.name) return screen;
+    changed = true;
+    return { ...screen, name };
+  });
+  return changed ? { ...plan, screens } : plan;
+}
+
 /**
- * When a new screen is named exactly like an existing one, use that screen's key
- * so the flow links to it instead of building a second copy.
+ * A screen another flow already owns may only be this flow's start or its end.
+ * When a new screen is named exactly like one of those, use that screen's key
+ * so the flow links to it instead of building a second copy. A middle step keeps
+ * the key the plan gave it.
  */
 export function adoptExistingScreens(plan: StoredFlowPlan, existing: readonly KeyedName[]): StoredFlowPlan {
+  const ends = endKeys(plan);
   const byName = new Map<string, string>();
   for (const screen of existing) {
     const name = normalizeScreenName(screen.name);
@@ -109,22 +162,106 @@ export function adoptExistingScreens(plan: StoredFlowPlan, existing: readonly Ke
   const claimed = new Set(plan.screens.map((screen) => screen.key).filter((key) => existingKeys.has(key)));
   const renames = new Map<string, string>();
   for (const screen of plan.screens) {
-    if (existingKeys.has(screen.key)) continue;
+    if (!ends.has(screen.key) || existingKeys.has(screen.key)) continue;
     const match = byName.get(normalizeScreenName(screen.name));
-    if (!match || claimed.has(match)) continue;
+    if (!match || claimed.has(match) || plan.screens.some((other) => other.key === match)) continue;
     renames.set(screen.key, match);
     claimed.add(match);
   }
   if (renames.size === 0) return plan;
-  const rename = (key: string) => renames.get(key) ?? key;
-  return {
-    screens: plan.screens.map((screen) => ({
-      ...screen,
-      key: rename(screen.key),
-      from: screen.from === null ? null : rename(screen.from),
-    })),
-    links: plan.links.map((link) => ({ ...link, from: rename(link.from), to: rename(link.to) })),
-  };
+  return withExistingNames(remapKeys(plan, renames), existing);
+}
+
+/**
+ * An existing screen used as a middle step becomes a new screen (`choose-vibe` →
+ * `choose-vibe-2`) so this flow can give it its own buttons. The start and the
+ * end stay. Returns the same plan when nothing in the middle is reused.
+ */
+export function releaseMiddleScreens(plan: StoredFlowPlan, existing: readonly KeyedName[]): StoredFlowPlan {
+  const existingKeys = new Set(existing.map((screen) => screen.key));
+  const ends = endKeys(plan);
+  const used = new Set<string>([...existingKeys, ...plan.screens.map((screen) => screen.key)]);
+  const renames = new Map<string, string>();
+  for (const screen of plan.screens) {
+    if (ends.has(screen.key) || !existingKeys.has(screen.key)) continue;
+    const next = freshKey(screen.key, used);
+    if (!next) continue;
+    renames.set(screen.key, next);
+    used.add(next);
+  }
+  return remapKeys(plan, renames);
+}
+
+/**
+ * Records which other-flow screens this flow starts from and ends on.
+ * A reused screen keeps the name it already has.
+ */
+export function stampFlowHandOff(plan: StoredFlowPlan, existing: readonly KeyedName[]): StoredFlowPlan {
+  const named = withExistingNames(plan, existing);
+  const keys = new Set(existing.map((screen) => screen.key));
+  const main = named.screens.filter((screen) => screen.role === "main");
+  const entry = main[0]?.key ?? null;
+  const exit = main[main.length - 1]?.key ?? null;
+  const entryFrom = entry !== null && keys.has(entry) ? entry : null;
+  const exitTo = exit !== null && keys.has(exit) ? exit : null;
+  if (named === plan && plan.entryFrom === entryFrom && plan.exitTo === exitTo) return plan;
+  return { ...named, entryFrom, exitTo };
+}
+
+export type FlowHandoffEdit = {
+  screenKey: string;
+  screenName: string;
+  buttons: { label: string; to: string }[];
+};
+
+/** Reused screens that gained a button in this flow. Each needs an edit after the new screens exist. */
+export function handoffEdits(plan: StoredFlowPlan, reuse: ReadonlySet<string>): FlowHandoffEdit[] {
+  const edits: FlowHandoffEdit[] = [];
+  for (const screen of plan.screens) {
+    if (!reuse.has(screen.key)) continue;
+    const buttons = plan.links.filter((link) => link.from === screen.key).map((link) => ({ label: link.label, to: link.to }));
+    if (buttons.length === 0) continue;
+    edits.push({ screenKey: screen.key, screenName: screen.name, buttons });
+  }
+  return edits;
+}
+
+/** "Adding the Plan A Picnic button to Home…" */
+export function handoffProgressText(screenName: string, labels: readonly string[]): string {
+  const clean = labels.map((label) => label.trim()).filter((label) => label.length > 0);
+  const listed = clean.length === 0
+    ? "next"
+    : clean.length === 1
+      ? clean[0]
+      : `${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]}`;
+  const word = clean.length === 1 ? "button" : "buttons";
+  return `Adding the ${listed ?? "next"} ${word} to ${screenName}…`;
+}
+
+/** The edit run: one new control per outgoing link, data-meld-action set to the screen it opens. */
+export function handoffInstruction(edit: FlowHandoffEdit): string {
+  const lines = [
+    `Update the existing screen "${edit.screenName}" (screenKey "${edit.screenKey}"). Keep this screenKey, this name, and everything already on the screen.`,
+    "Add only the new controls below. Keep every other part of the screen the same.",
+  ];
+  const used = new Set<string>();
+  for (const button of edit.buttons) {
+    let id = button.to;
+    if (used.has(id)) {
+      for (let n = 2; n < 1_000; n += 1) {
+        const suffix = `-${n}`;
+        const candidate = `${button.to.slice(0, KEY_MAX - suffix.length)}${suffix}`;
+        if (!used.has(candidate)) {
+          id = candidate;
+          break;
+        }
+      }
+    }
+    used.add(id);
+    lines.push(`- Add a button labeled "${button.label}" with data-meld-action="${id}". Its action id is "${id}", its label is "${button.label}", and its targetScreenKey is "${button.to}".`);
+  }
+  lines.push("Do not remove, rename, or restyle anything else. Return this one screen only.");
+  return lines.join("\n");
 }
 
 /** Keys in the plan that name a screen the room already has. Those are not built again. */
@@ -153,16 +290,7 @@ export function renameCollidingKeys(plan: StoredFlowPlan, taken: ReadonlySet<str
       }
     }
   }
-  if (renames.size === 0) return plan;
-  const rename = (key: string) => renames.get(key) ?? key;
-  return {
-    screens: plan.screens.map((screen) => ({
-      ...screen,
-      key: rename(screen.key),
-      from: screen.from === null ? null : rename(screen.from),
-    })),
-    links: plan.links.map((link) => ({ ...link, from: rename(link.from), to: rename(link.to) })),
-  };
+  return remapKeys(plan, renames);
 }
 
 /**

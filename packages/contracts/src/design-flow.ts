@@ -48,8 +48,12 @@ export function omitBackwardMainLinks<T extends FlowPlanShape>(plan: T): T {
 /**
  * The plan rules from the spec (2b). Returns Meld's own descriptions (indexes,
  * never model text), so they are safe to log. Empty means valid.
+ *
+ * `existingKeys` are screens another flow already owns. Those may only be this
+ * flow's first main screen (where it starts) or its last main screen (where it
+ * ends). A middle step has to be a new screen.
  */
-export function flowPlanProblems(plan: FlowPlanShape): string[] {
+export function flowPlanProblems(plan: FlowPlanShape, existingKeys?: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   const byKey = new Map(plan.screens.map((screen) => [screen.key, screen]));
   if (plan.screens.length < 1 || plan.screens.length > DESIGN_FLOW_MAX_SCREENS) problems.push("screen count");
@@ -76,6 +80,18 @@ export function flowPlanProblems(plan: FlowPlanShape): string[] {
   });
   for (const index of backwardMainLinkIndexes(plan)) {
     problems.push(`links.${index} moves backward on the main path`);
+  }
+  if (existingKeys && existingKeys.size > 0) {
+    const main = plan.screens.filter((screen) => screen.role === "main");
+    const ends = new Set<string>();
+    const first = main[0]?.key;
+    const last = main[main.length - 1]?.key;
+    if (first) ends.add(first);
+    if (last) ends.add(last);
+    plan.screens.forEach((screen, index) => {
+      if (!existingKeys.has(screen.key) || ends.has(screen.key)) return;
+      problems.push(`screens.${index} reuses an existing screen`);
+    });
   }
   return problems;
 }
@@ -126,6 +142,18 @@ export const StoredFlowPlanSchema = z.object({
     to: z.string().min(1).max(200),
     label: z.string().min(1).max(DESIGN_FLOW_LABEL_MAX),
   }).strict()).max(DESIGN_FLOW_MAX_LINKS),
+  /**
+   * Screen key of another flow's screen this flow starts on, when it does.
+   * Absent on flows planned before hand-off was recorded.
+   */
+  entryFrom: z.string().min(1).max(200).nullable().optional(),
+  /** Screen key of another flow's screen this flow ends on, when it does. */
+  exitTo: z.string().min(1).max(200).nullable().optional(),
+  /** Edits queued so a reused screen gains this flow's buttons. Not part of the drawing. */
+  handoffs: z.array(z.object({
+    screenKey: z.string().min(1).max(200),
+    taskId: z.string().uuid(),
+  }).strict()).max(DESIGN_FLOW_MAX_SCREENS).optional(),
 }).strict();
 export type StoredFlowPlan = z.infer<typeof StoredFlowPlanSchema>;
 
