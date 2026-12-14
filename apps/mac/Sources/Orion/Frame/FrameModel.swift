@@ -709,6 +709,31 @@ final class FrameModel {
         )
     }
 
+    /// One plan from the step task. Nil when the page, the task, or the plan can't be read,
+    /// which sends the request down the older chooser.
+    func routeWalyStep(request: String, snapshot: String, historyJSON: String, roomID: String) async -> WalyStepPlan? {
+        guard visibleStream?.roomID == roomID, let commander else { return nil }
+        return await commander.callWalyStep(
+            """
+            const stream = window.__orionStream;
+            if (!stream?.walyStep) return null;
+            let history = [];
+            try { history = JSON.parse(historyJson); } catch { return null; }
+            if (!Array.isArray(history)) return null;
+            let timer;
+            try {
+              return await Promise.race([
+                stream.walyStep({roomId, request, snapshot, history}),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), 31000); }),
+              ]);
+            } finally {
+              clearTimeout(timer);
+            }
+            """,
+            arguments: ["roomId": roomID, "request": request, "snapshot": snapshot, "historyJson": historyJSON]
+        )
+    }
+
     func routeStream(_ body: String, provider: String?) async -> StarRouteChoice {
         guard let stream = visibleStream, let commander else { return .new }
         let stars = stream.stars.sorted { $0.createdAt > $1.createdAt }.prefix(5)

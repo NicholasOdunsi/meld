@@ -202,6 +202,15 @@ struct WorkspaceScreen: View {
                                                 docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
                                                 previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
                                                 stagedLink: model.stagedLink, pointedAt: pointed?.circle)
+                    if WalyAgentFlag.isOn() {
+                        let handled = await WalyAgent.run(
+                            request: transcript, session: session, roomID: roomID, projectID: project.id,
+                            frame: frame, model: model, waly: controller, circles: circles,
+                            pointedAt: pointed?.circle, marks: marks)
+                        guard controller.isCurrent(session), frame.visibleStream?.roomID == roomID,
+                              frame.currentProject?.id == project.id else { return }
+                        if handled { return }
+                    }
                     let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
                     guard controller.isCurrent(session), frame.visibleStream?.roomID == roomID,
                           frame.currentProject?.id == project.id else { return }

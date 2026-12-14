@@ -72,6 +72,17 @@ final class WorkspaceDocsModel {
         }
     }
 
+    /// Selects a draft immediately, after the caller has already flushed the editor.
+    /// `select` waits for its own flush, which races an edit that starts on the next line.
+    @discardableResult
+    func selectNow(_ id: UUID) -> Bool {
+        guard documents.entries.contains(where: { $0.id == id }) else { return false }
+        guard id != current?.id else { return true }
+        var next = documents
+        next.select(id)
+        return save(next)
+    }
+
     func cycle(_ direction: WorkspaceDocuments.Direction) {
         if let entry = documents.neighbor(direction) { select(entry.id) }
     }
