@@ -11,6 +11,18 @@ struct ScreenPlayRouteTests {
 
     private func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.001 }
 
+    @Test func actionKeysComeFromMeldActions() {
+        let html = """
+        <button data-meld-action="signup">Go</button>
+        <a data-meld-action = 'dashboard'>Dash</a>
+        <button data-meld-action="Nope">Bad</button>
+        <button data-meld-action="">Empty</button>
+        <span data-meld-action=done>Done</span>
+        """
+        #expect(ScreenPlayRoute.actionKeys(in: html) == ["signup", "dashboard", "done"])
+        #expect(ScreenPlayRoute.actionKeys(in: "<p>Hi</p>").isEmpty)
+    }
+
     @Test func aKeyResolvesToABuiltScreen() {
         let screens = [screen("A1", key: "welcome"), screen("B2", key: "signup"), screen("C3", key: "later", state: .building)]
         #expect(ScreenPlayRoute.target(forKey: "signup", among: screens)?.id == "B2")

@@ -19,6 +19,10 @@ struct LiveScreenView: NSViewRepresentable {
     var session: LiveScreenSession
     /// Board resize handles over the page. Pointer and clicks pass through them to the board.
     var passThrough: [CGRect] = []
+    /// False while a hop is in flight: clicks on the page are swallowed, so the board doesn't take them.
+    var interactive = true
+    /// A hop that failed. Shown on the page that stayed up.
+    var notice = ""
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -71,11 +75,12 @@ struct LiveScreenView: NSViewRepresentable {
             if !document.isEmpty { view.webView.loadHTMLString(document, baseURL: nil) }
         }
 
-        let signature = "\(Self.describe(state))|\(document.isEmpty)"
+        let signature = "\(Self.describe(state))|\(document.isEmpty)|\(notice)"
         if coordinator.signature != signature {
             coordinator.signature = signature
-            view.install(session: session, state: state)
+            view.install(session: session, state: state, notice: notice)
         }
+        view.interactive = interactive
         var hot = [CGRect]()
         if !document.isEmpty { hot.append(box) }
         if let error = view.error, !error.isHidden {
@@ -210,6 +215,7 @@ final class LiveScreenContainer: NSView {
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
+    var interactive = true
     var stopped: NSHostingView<LiveStoppedOverlay>?
     var error: NSHostingView<LiveErrorPill>?
 
@@ -233,12 +239,15 @@ final class LiveScreenContainer: NSView {
         let local = convert(point, from: superview)
         guard !passThrough.contains(where: { $0.contains(local) }) else { return nil }
         guard hotRects.contains(where: { $0.contains(local) }) else { return nil }
+        // A hop keeps the page where it is but doesn't let the click through to the board.
+        guard interactive else { return self }
         return super.hitTest(point)
     }
 
-    func install(session: LiveScreenSession, state: LiveScreenSession.State) {
+    func install(session: LiveScreenSession, state: LiveScreenSession.State, notice: String) {
         stopped = show(stopped, when: state == .stuck, in: self, content: LiveStoppedOverlay { Task { await session.reload() } })
-        let message = if case .failed(let text) = state { text } else { "" }
+        let failed = if case .failed(let text) = state { text } else { "" }
+        let message = notice.isEmpty ? failed : notice
         error = show(error, when: !message.isEmpty, in: self, content: LiveErrorPill(message: message))
     }
 

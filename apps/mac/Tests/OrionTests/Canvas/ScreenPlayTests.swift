@@ -32,6 +32,22 @@ struct ScreenPlayTests {
         return session
     }
 
+    /// A hop stays on `previous` until the next page has painted. This paints it, then returns what's shown.
+    private func completeHop(_ host: LiveScreenHost, replacing previous: LiveScreenSession) async throws -> LiveScreenSession {
+        if host.session !== previous, host.incoming == nil {
+            return try #require(await awake(host))
+        }
+        for _ in 0..<200 where host.incoming == nil && host.session === previous {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        if let incoming = host.incoming {
+            for _ in 0..<200 where incoming.state == .opening { try? await Task.sleep(for: .milliseconds(10)) }
+            if incoming.state == .live, !incoming.hasPainted { incoming.markPainted() }
+            for _ in 0..<200 where host.session !== incoming { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        return try #require(await awake(host))
+    }
+
     /// The owner couldn't see which screen was which: only the play button was drawn.
     @Test func aDesignScreenIsNamedFromTheProjectScreens() {
         let screens = [StreamScreen(id: "AB12", name: "Settings", state: .built, versionID: "v1",
@@ -172,7 +188,7 @@ struct ScreenPlayTests {
         defer { withExtendedLifetime(f.source) {} }
         let first = try await playing(f)
         first.receive(.goto("signup"))
-        let second = try #require(await awake(f.host))
+        let second = try await completeHop(f.host, replacing: first)
         #expect(second !== first)
         #expect(second.elementID == f.frameID)
         #expect(second.boardScreenID == "ds-2")
@@ -189,9 +205,9 @@ struct ScreenPlayTests {
         defer { withExtendedLifetime(f.source) {} }
         let first = try await playing(f)
         first.receive(.goto("signup"))
-        _ = try #require(await awake(f.host))
+        let second = try await completeHop(f.host, replacing: first)
         f.host.back(f.frameID)
-        let third = try #require(await awake(f.host))
+        let third = try await completeHop(f.host, replacing: second)
         #expect(third.boardScreenID == "ds-1")
         #expect(third.usingIt)
         #expect(f.host.canGoBack(f.frameID) == false)
@@ -224,9 +240,9 @@ struct ScreenPlayTests {
         defer { withExtendedLifetime(f.source) {} }
         let first = try await playing(f)
         first.receive(.goto("signup"))
-        _ = try #require(await awake(f.host))
+        let second = try await completeHop(f.host, replacing: first)
         f.host.togglePlay(f.frameID)
-        let home = try #require(await awake(f.host))
+        let home = try await completeHop(f.host, replacing: second)
         #expect(home.boardScreenID == "ds-1")
         #expect(home.usingIt == false)
         #expect(f.host.route == nil)
@@ -239,10 +255,10 @@ struct ScreenPlayTests {
         let first = try await playing(f)
         #expect(f.host.pageSize == nil)
         first.receive(.goto("dashboard"))
-        _ = try #require(await awake(f.host))
+        let dash = try await completeHop(f.host, replacing: first)
         #expect(f.host.pageSize == BoardScreenFrames.size(for: "desktop"))
         f.host.back(f.frameID)
-        _ = try #require(await awake(f.host))
+        _ = try await completeHop(f.host, replacing: dash)
         #expect(f.host.pageSize == nil)
     }
 
@@ -251,12 +267,182 @@ struct ScreenPlayTests {
         defer { withExtendedLifetime(f.source) {} }
         let first = try await playing(f)
         first.receive(.goto("signup"))
-        _ = try #require(await awake(f.host))
+        let second = try await completeHop(f.host, replacing: first)
         f.host.playFromStart(f.frameID)
-        let again = try #require(await awake(f.host))
+        let again = try await completeHop(f.host, replacing: second)
         #expect(again.boardScreenID == "ds-1")
         #expect(again.usingIt)
         #expect(f.host.route == nil)
+    }
+
+    @Test func aFollowKeepsTheCurrentPageUntilTheNextOnePaints() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.markPainted()
+        first.receive(.goto("signup"))
+        let incoming = try #require(f.host.incoming)
+        #expect(f.host.session === first)
+        #expect(incoming.boardScreenID == "ds-2")
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        #expect(f.host.canGoBack(f.frameID) == false)
+        #expect(f.host.pageSize == nil)
+        for _ in 0..<200 where incoming.state == .opening { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.session === first, "still the page that was up, until the next one paints")
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        incoming.markPainted()
+        #expect(f.host.session === incoming)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        #expect(f.host.canGoBack(f.frameID))
+    }
+
+    @Test func backKeepsTheCurrentPageUntilThePreviousOnePaints() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("signup"))
+        let second = try await completeHop(f.host, replacing: first)
+        f.host.back(f.frameID)
+        #expect(f.host.session === second)
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        let incoming = try #require(f.host.incoming)
+        #expect(incoming.boardScreenID == "ds-1")
+        for _ in 0..<200 where incoming.state == .opening { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.session === second)
+        incoming.markPainted()
+        #expect(f.host.session === incoming)
+        #expect(f.host.canGoBack(f.frameID) == false)
+        #expect(incoming.usingIt)
+    }
+
+    @Test func aFailedHopStaysOnTheCurrentPage() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        f.engine.openErrors["ds-2"] = "nope"
+        first.receive(.goto("signup"))
+        for _ in 0..<200 where f.host.navigationError == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.session === first)
+        #expect(f.host.incoming == nil)
+        #expect(f.host.navigationError == "nope")
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        #expect(f.host.canGoBack(f.frameID) == false)
+        #expect(f.engine.closes.isEmpty)
+    }
+
+    @Test func aPageErrorOnTheWayStaysOnTheCurrentPage() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let first = try await playing(f)
+        first.receive(.goto("dashboard"))
+        let incoming = try #require(f.host.incoming)
+        for _ in 0..<200 where incoming.state == .opening { try? await Task.sleep(for: .milliseconds(10)) }
+        incoming.receive(.error("broke"))
+        #expect(f.host.session === first)
+        #expect(f.host.incoming == nil)
+        #expect(f.host.navigationError == "broke")
+        #expect(f.host.playState(of: f.frameID) == .stop)
+        #expect(f.host.pageSize == nil)
+    }
+
+    @Test func playingWarmsAtMostTwoLinkedScreensAndDropsTheRest() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = linkedScreens
+        f.host.screens = { screens }
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        for _ in 0..<200 where f.host.prepared.count < LiveScreenHost.preparedLimit {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.host.prepared.map(\.boardScreenID) == ["ds-2", "ds-3"])
+        #expect(f.host.prepared.count == LiveScreenHost.preparedLimit)
+        for _ in 0..<200 where !f.engine.openedScreens.contains("ds-2") || !f.engine.openedScreens.contains("ds-3") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.engine.openedScreens.contains("ds-4") == false)
+
+        let first = try #require(f.host.session)
+        let opened = f.engine.openedScreens.filter { $0 == "ds-2" }.count
+        first.receive(.goto("signup"))
+        let incoming = try #require(f.host.incoming)
+        #expect(incoming.boardScreenID == "ds-2")
+        #expect(f.engine.openedScreens.filter { $0 == "ds-2" }.count == opened, "the warmed page is reused")
+        let second = try await completeHop(f.host, replacing: first)
+        #expect(second.boardScreenID == "ds-2")
+        for _ in 0..<200 where f.host.prepared.map(\.boardScreenID) != ["ds-5"] {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.host.prepared.map(\.boardScreenID) == ["ds-5"], "only the screen signup links to stays warm")
+    }
+
+    @Test func meldActionsWarmTheScreensTheyName() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        f.engine.opened = .ok(
+            session: "abc",
+            document: "<button data-meld-action=\"signup\">Go</button><a data-meld-action='dashboard'>Dash</a>",
+            kind: "react", files: ["App.tsx": "Hi"], entry: "App.tsx", editable: true)
+        let screens = [
+            StreamScreen(id: "1", name: "Welcome", state: .built, versionID: "v1", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "welcome"),
+            StreamScreen(id: "2", name: "Sign up", state: .built, versionID: "v2", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "signup"),
+            StreamScreen(id: "3", name: "Dashboard", state: .built, versionID: "v3", formFactor: "desktop",
+                         createdAt: .distantPast, updating: false, screenKey: "dashboard"),
+        ]
+        f.host.screens = { screens }
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        for _ in 0..<200 where f.host.prepared.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.prepared.map(\.boardScreenID) == ["ds-2", "ds-3"])
+    }
+
+    @Test func stoppingAndDeselectingCloseWarmedScreens() async throws {
+        let f = await fixture()
+        defer { withExtendedLifetime(f.source) {} }
+        let screens = linkedScreens
+        f.host.screens = { screens }
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        for _ in 0..<200 where f.host.prepared.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.prepared.count == 2)
+        f.host.togglePlay(f.frameID)
+        #expect(f.host.prepared.isEmpty)
+        #expect(f.host.playState(of: f.frameID) == .play)
+        for _ in 0..<200 where f.engine.closes.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.engine.closes.count >= 2)
+
+        f.host.togglePlay(f.frameID)
+        _ = try #require(await awake(f.host))
+        for _ in 0..<200 where f.host.prepared.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        let warmed = f.host.prepared.count
+        #expect(warmed == 2)
+        f.host.closeIfDeselected([])
+        for _ in 0..<200 where f.host.session != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(f.host.session == nil)
+        #expect(f.host.prepared.isEmpty)
+        #expect(f.host.incoming == nil)
+    }
+
+    private var linkedScreens: [StreamScreen] {
+        [
+            StreamScreen(id: "1", name: "Welcome", state: .built, versionID: "v1", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "welcome", links: [
+                            StreamScreenLink(label: "Sign up", targetKey: "signup"),
+                            StreamScreenLink(label: "Dashboard", targetKey: "dashboard"),
+                            StreamScreenLink(label: "Extra", targetKey: "extra"),
+                         ]),
+            StreamScreen(id: "2", name: "Sign up", state: .built, versionID: "v2", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "signup",
+                         links: [StreamScreenLink(label: "Done", targetKey: "done")]),
+            StreamScreen(id: "3", name: "Dashboard", state: .built, versionID: "v3", formFactor: "desktop",
+                         createdAt: .distantPast, updating: false, screenKey: "dashboard"),
+            StreamScreen(id: "4", name: "Extra", state: .built, versionID: "v4", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "extra"),
+            StreamScreen(id: "5", name: "Done", state: .built, versionID: "v5", formFactor: "mobile",
+                         createdAt: .distantPast, updating: false, screenKey: "done"),
+        ]
     }
 
     @Test func theBackButtonSitsLeftOfPlayAndTheNameMakesRoom() throws {

@@ -27,6 +27,7 @@ struct NativeCanvasView: View {
     @State private var interaction: BoardInteraction
     @State private var live: LiveScreenHost
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         store: BoardStore, images: BoardImages, engine: any LiveEngine, frame: FrameModel,
@@ -78,28 +79,14 @@ struct NativeCanvasView: View {
             FlowCardLayer(store: store, live: live, flows: frame.visibleStream?.flows ?? [],
                           screens: frame.visibleStream?.screens ?? [], screenPicture: screenPicture, frame: frame)
             // Above the catcher, but the page only accepts clicks inside its frame.
-            if let session = live.session, let fit = liveFrame(for: session) {
-                let stage = wakeStage(of: session)
-                if live.pageSize != nil {
-                    // A screen of another shape sits in the middle of the box; the rest is plain canvas.
-                    Rectangle()
-                        .fill(OrionColorRole.canvas.resolve(in: scheme))
-                        .frame(width: fit.box.width, height: fit.box.height)
-                        .position(x: fit.box.midX, y: fit.box.midY)
-                        .allowsHitTesting(false)
-                }
-                LiveScreenView(
-                    document: session.document, loadID: session.loadID, zoom: fit.zoom,
-                    commands: session.hostCommands, box: fit.page, state: session.state, showsPage: stage.showsLivePage,
-                    focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
-                    session: session, passThrough: interaction.handleZones())
-                    // A new screen gets a new web view, never the last one's page.
-                    .id(ObjectIdentifier(session))
-                if stage.showsOpeningHint {
-                    LiveOpeningHint()
-                        .position(x: fit.page.midX, y: fit.page.midY)
-                        .allowsHitTesting(false)
-                }
+            // A hop keeps every page mounted: the one on screen stays up, the next one paints
+            // out of sight, then they cross-fade. The sleeping picture never shows in between.
+            livePages
+            if live.incoming == nil, let session = live.session, wakeStage(of: session).showsOpeningHint,
+               let fit = liveFrame(for: session) {
+                LiveOpeningHint()
+                    .position(x: fit.page.midX, y: fit.page.midY)
+                    .allowsHitTesting(false)
             }
             ScreenPlayLayer(store: store, live: live, screens: frame.visibleStream?.screens ?? [])
             BoardTextEditor(store: store, interaction: interaction)
@@ -131,6 +118,48 @@ struct NativeCanvasView: View {
         return found
     }
 
+    /// The live pages, back to front. Hidden ones stay mounted so they can paint before they're shown.
+    private var livePages: some View {
+        let front = live.session.map { ObjectIdentifier($0) }
+        return ZStack {
+            if let session = live.session, live.pageSize != nil, let fit = liveFrame(for: session) {
+                // A screen of another shape sits in the middle of the box; the rest is plain canvas.
+                Rectangle()
+                    .fill(OrionColorRole.canvas.resolve(in: scheme))
+                    .frame(width: fit.box.width, height: fit.box.height)
+                    .position(x: fit.box.midX, y: fit.box.midY)
+                    .allowsHitTesting(false)
+            }
+            ForEach(live.mountedPages, id: \.viewID) { session in
+                livePage(session, front: front)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func livePage(_ session: LiveScreenSession, front token: ObjectIdentifier?) -> some View {
+        let isFront = live.session === session
+        let fadingOut = live.retiring === session && session.hasPainted
+        let stage = wakeStage(of: session)
+        // The page leaving stays opaque in its web view so the cross-fade has something to fade.
+        // Everything else stays see-through until it is the page on screen and has painted.
+        let showsPage = isFront ? stage.showsLivePage : fadingOut
+        return Group {
+            if let fit = liveFrame(for: session) {
+                LiveScreenView(
+                    document: session.document, loadID: session.loadID, zoom: fit.zoom,
+                    commands: session.hostCommands, box: fit.page, state: session.state,
+                    showsPage: showsPage, focus: NSColor(OrionColorRole.focus.resolve(in: scheme)),
+                    session: session, passThrough: interaction.handleZones(),
+                    interactive: isFront && live.incoming == nil,
+                    notice: isFront ? (live.navigationError ?? "") : "")
+                    .opacity(isFront ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
+                    .allowsHitTesting(isFront)
+            }
+        }
+    }
+
     /// Where the frame is in waking up. The picture stays in front until the page has painted.
     private func wakeStage(of session: LiveScreenSession) -> LiveWakeStage {
         var failed = false
@@ -151,7 +180,8 @@ struct NativeCanvasView: View {
         guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
         let box = store.camera.toView(BoardGeometry.box(of: element))
         guard box.width >= 1, box.height >= 1 else { return nil }
-        guard let size = live.pageSize, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
+        let size = LiveScreenHost.pageSize(of: session.boardScreenID, in: element, screens: frame.visibleStream?.screens ?? [])
+        guard let size, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
         let page = ScreenPlayRoute.letterbox(size, in: box)
         return (box, page, page.width / size.width)
     }
