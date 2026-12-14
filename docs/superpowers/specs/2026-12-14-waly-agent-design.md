@@ -1,6 +1,6 @@
 # Waly thinks for itself: from a menu to an agent
 
-Date: 2026-12-14 · Status: draft for the owner's approval
+Date: 2026-12-14 · Status: approved by the owner
 
 ## In plain words
 
@@ -121,6 +121,6 @@ Contract tests check that the prompt and parser accept these plans. A manual `pn
 - Deleting things.
 - Multi-project requests.
 
-## Open question for the owner
+## Owner decision (2026-12-14)
 
-1. **Ask less or ask more?** The default: Waly just does it, and asks only before deleting or when it really can't tell. The alternative: it shows its plan for anything bigger than one step and waits for "go".
+**Just do it.** Waly works out the steps and does them, telling you what it's doing in its bubble. It asks only before deleting something or when it really can't tell what you mean. Status: **approved**.
