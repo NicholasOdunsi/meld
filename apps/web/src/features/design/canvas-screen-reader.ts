@@ -266,7 +266,7 @@ type CanvasLayoutEntry = {
 // the returned map -- the caller treats that the same as no layout (all
 // fields null), not a read failure. A layout row with no promoted version
 // still gets an entry (key/name known, `layout` null).
-async function fetchCanvasLayoutsById(
+export async function fetchCanvasLayoutsById(
   supabase: Awaited<ReturnType<typeof createClient>>,
   roomId: string,
   layoutIds: string[],

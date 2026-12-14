@@ -90,6 +90,10 @@ final class LiveScreenSession {
     /// False while this page is being replaced, so its old copy cannot become the new version's picture.
     @ObservationIgnored private var acceptsStill = true
     @ObservationIgnored private let boardHTML: String?
+    /// The version the board thinks this screen is. Nil asks the page to read the current one.
+    @ObservationIgnored private var versionHint: String?
+    /// Set when a tap claims this page, including one that was only being warmed up.
+    @ObservationIgnored private var wantsNow = false
     @ObservationIgnored private let engine: any LiveEngine
     @ObservationIgnored private(set) var isClosed = false
     @ObservationIgnored private var didCloseEngine = false
@@ -107,16 +111,21 @@ final class LiveScreenSession {
     @ObservationIgnored private static let stillDelay = Duration.milliseconds(800)
     @ObservationIgnored private static let stillTimeout = Duration.seconds(1)
 
-    init(elementID: String, roomID: String, boardScreenID: String, boardHTML: String?, engine: any LiveEngine) {
+    init(elementID: String, roomID: String, boardScreenID: String, boardHTML: String?, versionID: String? = nil, engine: any LiveEngine) {
         self.elementID = elementID
         self.roomID = roomID
         self.boardScreenID = boardScreenID
         self.boardHTML = boardHTML
+        self.versionHint = versionID
         self.engine = engine
     }
 
-    func open() async {
+    /// `urgent` is a tap. A page opened only to be ready passes false, and a later tap
+    /// pulls that open in front of the other warm-ups instead of waiting for them.
+    func open(urgent: Bool = true) async {
+        if urgent { wantsNow = true }
         if let openTask {
+            if wantsNow { await engine.liveBoost(boardScreenID: boardScreenID) }
             await openTask.value
             return
         }
@@ -129,7 +138,9 @@ final class LiveScreenSession {
 
     private func performOpen() async {
         state = .opening
-        let result = await engine.liveOpen(roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML)
+        let result = await engine.liveOpen(
+            roomID: roomID, boardScreenID: boardScreenID, boardHTML: boardHTML,
+            versionID: versionHint, urgent: wantsNow)
         if isClosed {
             if case .ok(let id, _, _, _, _, _) = result { await closeEngine(id) }
             return
@@ -305,7 +316,8 @@ final class LiveScreenSession {
     }
 
     /// Puts the screen back up after it stopped responding. The old engine session is closed first.
-    func reload() async {
+    /// `versionID` is the version to open; nil reads whatever is current.
+    func reload(versionID: String? = nil) async {
         guard !isClosed, !reloading else { return }
         reloading = true
         defer { reloading = false }
@@ -321,10 +333,11 @@ final class LiveScreenSession {
         hasPainted = false
         loadID += 1
         state = .opening
+        versionHint = versionID
         if !old.isEmpty { _ = await engine.liveClose(session: old) }
         guard !isClosed else { return }
         openTask = nil
-        await open()
+        await open(urgent: true)
     }
 
     /// Waits until inspect and history work started by `receive` has finished. Tests use this.
@@ -439,6 +452,8 @@ final class LiveScreenHost {
     private(set) var prepared: [LiveScreenSession] = []
     /// Set when the page on the way fails. The screen that's up stays; the pill reads this.
     private(set) var navigationError: String?
+    /// True from the moment a tap asks for another screen until that screen is on the card, or the hop fails.
+    private(set) var navigating = false
     /// Where the playing element has got to after its buttons were followed. Nil on a fresh wake.
     private(set) var route: ScreenPlayRoute?
     /// The live page's own size when its shape doesn't match the element's box; the page letterboxes.
@@ -463,12 +478,16 @@ final class LiveScreenHost {
     @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String, _ loadedVersionID: String?) -> Void)?
     /// The project's design screens, to follow a button's key. The canvas view supplies them.
     @ObservationIgnored var screens: @MainActor () -> [StreamScreen] = { [] }
+    /// The project's flows, so playing one screen can warm the rest of its flow. The canvas view supplies them.
+    @ObservationIgnored var flows: @MainActor () -> [StreamFlow] = { [] }
     /// The screen a folded flow card shows, as a board screen id. Nil for anything else. The canvas view supplies it.
     @ObservationIgnored var flowHome: @MainActor (BoardElement) -> String? = { _ in nil }
     /// Applied when the page on the way has painted.
     @ObservationIgnored private var pending: Arrival?
     /// Screens whose page is already being reloaded, so a second notice doesn't open it twice.
     @ObservationIgnored private var reopening: Set<String> = []
+    /// The flow screens last handed to the page to read ahead. Cleared when play stops.
+    @ObservationIgnored private var warmedFlow: String?
 
     private struct Arrival {
         var route: ScreenPlayRoute?
@@ -522,6 +541,7 @@ final class LiveScreenHost {
         if let session, session.elementID == elementID, !session.isFailed {
             dropIncoming()
             navigationError = nil
+            navigating = false
             releasePrepared()
             session.usingIt = false
             return
@@ -557,6 +577,7 @@ final class LiveScreenHost {
             if session.usingIt {
                 dropIncoming()
                 navigationError = nil
+                navigating = false
                 route = nil
                 releasePrepared()
             }
@@ -628,6 +649,8 @@ final class LiveScreenHost {
         retiring = nil
         prepared = []
         navigationError = nil
+        navigating = false
+        warmedFlow = nil
         guard let closing else {
             Task { for item in extras { await item.close() } }
             return
@@ -685,11 +708,12 @@ final class LiveScreenHost {
             commitHop(next)
             return
         }
+        navigating = true
         Task { await self.openAndFinish(next) }
     }
 
     private func openAndFinish(_ next: LiveScreenSession) async {
-        await next.open()
+        await next.open(urgent: true)
         if !next.isFailed { opened(next) }
         guard incoming === next, !next.isFailed, !next.isClosed else { return }
         if next.hasPainted { commitHop(next) }
@@ -704,6 +728,7 @@ final class LiveScreenHost {
         incoming = nil
         pending = nil
         navigationError = nil
+        navigating = false
         route = arrival?.route
         pageSize = arrival?.pageSize
         session = next
@@ -725,6 +750,7 @@ final class LiveScreenHost {
         incoming = nil
         pending = nil
         navigationError = message
+        navigating = false
         Task { await next.close() }
     }
 
@@ -752,6 +778,7 @@ final class LiveScreenHost {
         retiring = nil
         pending = nil
         navigationError = nil
+        navigating = false
         self.route = route
         self.pageSize = pageSize
         session = next
@@ -779,7 +806,8 @@ final class LiveScreenHost {
     private func makeSession(elementID: String, boardScreenID: String) -> LiveScreenSession {
         LiveScreenSession(
             elementID: elementID, roomID: store.roomID, boardScreenID: boardScreenID,
-            boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html, engine: engine)
+            boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html,
+            versionID: versionID(for: boardScreenID), engine: engine)
     }
 
     private func connect(_ next: LiveScreenSession, element: BoardElement) {
@@ -796,6 +824,8 @@ final class LiveScreenHost {
                 self.retiring = nil
                 self.prepared = []
                 self.navigationError = nil
+                self.navigating = false
+                self.warmedFlow = nil
                 Task { for item in extras where item !== next { await item.close() } }
                 return
             }
@@ -858,7 +888,7 @@ final class LiveScreenHost {
         let page = session
         Task { [weak self, weak page] in
             guard let self, let page else { return }
-            await page.reload()
+            await page.reload(versionID: self.versionID(for: page.boardScreenID))
             guard self.session === page, !page.isClosed, !page.isFailed else {
                 self.reopening.remove(key)
                 return
@@ -901,6 +931,7 @@ final class LiveScreenHost {
             releasePrepared()
             return
         }
+        prefetchFlow(around: front)
         let targets = warmIDs(around: front)
         var keep: [LiveScreenSession] = []
         var drop: [LiveScreenSession] = []
@@ -934,7 +965,7 @@ final class LiveScreenHost {
     }
 
     private func finishWarm(_ page: LiveScreenSession) async {
-        await page.open()
+        await page.open(urgent: false)
         guard prepared.contains(where: { $0 === page }) else { return }
         if !page.isFailed { opened(page) }
         if page.isFailed || page.isClosed {
@@ -973,7 +1004,28 @@ final class LiveScreenHost {
         return ids
     }
 
+    /// Every other screen in the flow this page belongs to. The page reads and compiles
+    /// them in the background. Only `preparedLimit` web views are opened.
+    private func prefetchFlow(around front: LiveScreenSession) {
+        let list = screens()
+        guard let flow = FlowHandoff.owningFlow(boardScreenID: front.boardScreenID, flows: flows(), screens: list) else { return }
+        var targets: [LiveWarmTarget] = []
+        for item in flow.plan.screens {
+            guard let screen = list.first(where: { $0.screenKey == item.key }) else { continue }
+            let id = ScreenPlayRoute.boardScreenID(for: screen)
+            guard id != front.boardScreenID, !targets.contains(where: { $0.boardScreenID == id }) else { continue }
+            targets.append(LiveWarmTarget(boardScreenID: id, versionID: screen.versionID))
+        }
+        guard !targets.isEmpty else { return }
+        let key = targets.map(\.boardScreenID).joined(separator: "\n")
+        guard key != warmedFlow else { return }
+        warmedFlow = key
+        let roomID = store.roomID
+        Task { await self.engine.liveWarm(roomID: roomID, targets: targets) }
+    }
+
     private func releasePrepared() {
+        warmedFlow = nil
         closeAll(prepared)
         prepared = []
     }

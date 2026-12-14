@@ -7,12 +7,14 @@ import { MAX_SCREEN_HTML_CHARS } from "@/features/canvas-excalidraw/board-persis
 import { FRAME_CSP } from "@/features/canvas-excalidraw/frame-document";
 import { parseElementTag, remapTag } from "@/features/canvas-excalidraw/live/element-tag";
 import { shiftTag } from "@/features/canvas-excalidraw/live/element-session";
-import { resolveLiveSource } from "@/features/canvas-excalidraw/live/live-source";
+import { designScreenIdFromBoardId } from "@/features/canvas-excalidraw/live/live-source";
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createPastedScreen, type PasteDeps } from "@/features/canvas-excalidraw/paste/create-pasted-screen";
 import { detectScreenKind } from "@/features/canvas-excalidraw/paste/detect-kind";
 import { buildPastedSource, tooLargeMessage } from "@/features/canvas-excalidraw/paste/paste-source";
-import type { readBoardConversion, readScreenSource, saveScreenVersion } from "@/features/design/canvas-screen-source";
+import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { createOpenQueue, type OpenPriority } from "./live-open-queue";
+import type { LiveReadResult } from "./live-screen-payload";
 import {
   createSession, describeIssue, elementLabel, elementTagName, historyFlags, historyTarget, recordChange, sameFiles, stepHistory,
   type Files, type LiveSession,
@@ -24,7 +26,8 @@ import {
 // already does. Every answer is a JSON string, like the board handlers.
 export type LiveEngineHandlers = {
   // boardScreenId is the id in the board link, e.g. "ds-<uuid>" or a board-only id.
-  open(input: { roomId: string; boardScreenId: string; boardHtml?: string }): Promise<string>;
+  // `versionId` lets a screen already compiled at that version open from the cache. `priority` defaults to "now".
+  open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: "now" | "warm" }): Promise<string>;
   //  → { status: "ok", session: string, document: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
   //  | { status: "error", message: string }
   inspect(input: { session: string; src: string }): Promise<string>;
@@ -38,17 +41,21 @@ export type LiveEngineHandlers = {
   //  → { status: "ok", document: string } | { status: "compile-error", errors: string[] }
   close(input: { session: string }): Promise<string>;
   //  → { status: "saved", versionId: string } | { status: "unchanged" } | { status: "conflict" } | { status: "error", message: string }
+  // Reads and compiles every screen, at a lower priority than open. Fills the version cache only.
+  warm(input: { roomId: string; screens: { boardScreenId: string; versionId?: string }[] }): Promise<string>;
+  //  → { status: "ok" }
+  // A tap on a screen that is still waiting behind warm-ups. It runs next.
+  boost(input: { boardScreenId: string }): Promise<string>;
+  //  → { status: "ok" }
   paste(input: { roomId: string; name: string; code: string; formFactor: "phone" | "tablet" | "desktop" }): Promise<string>;
   //  → { status: "created", boardScreenId: string, width: number, height: number } | { status: "error", message: string }
 };
 type Field = (typeof FIELDS)[number];
 
 export type LiveEngineDeps = {
-  readSource: typeof readScreenSource;
+  // One read for everything open needs: the source, or the legacy document, and its version id.
+  readLive: (boardScreenId: string) => Promise<LiveReadResult>;
   saveScreenVersion: typeof saveScreenVersion;
-  // Finds the design screen behind a board-only screen. Without it, board-only screens open read-only.
-  readConversion?: typeof readBoardConversion;
-  loadLegacy: (screenId: string, versionId: string) => Promise<string | null>;
   paste: Pick<PasteDeps, "create">;
   // Best-effort name, as the web paste dialog does. Absent in tests.
   nameScreen?: (input: { screenId: string; placeholder: string; source: ScreenSource }) => Promise<unknown>;
@@ -72,7 +79,13 @@ const FORM_FACTORS: Record<"phone" | "tablet" | "desktop", FormFactor> = { phone
 const BoardId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const Session = z.string().min(1).max(100);
 const Schemas = {
-  open: z.object({ roomId: z.string().uuid(), boardScreenId: BoardId, boardHtml: z.string().max(MAX_SCREEN_HTML_CHARS).optional() }).strict(),
+  open: z.object({
+    roomId: z.string().uuid(),
+    boardScreenId: BoardId,
+    boardHtml: z.string().max(MAX_SCREEN_HTML_CHARS).optional(),
+    versionId: z.string().uuid().optional(),
+    priority: z.enum(["now", "warm"]).optional(),
+  }).strict(),
   inspect: z.object({ session: Session, src: z.string().min(1).max(200) }).strict(),
   tweak: z.object({
     session: Session,
@@ -86,6 +99,14 @@ const Schemas = {
   history: z.object({ session: Session, direction: z.enum(["undo", "redo"]), src: z.string().min(1).max(200).optional() }).strict(),
   setCode: z.object({ session: Session, files: ScreenFilesSchema }).strict(),
   close: z.object({ session: Session }).strict(),
+  boost: z.object({ boardScreenId: BoardId }).strict(),
+  warm: z.object({
+    roomId: z.string().uuid(),
+    screens: z.array(z.object({
+      boardScreenId: BoardId,
+      versionId: z.string().uuid().optional(),
+    }).strict()).max(24),
+  }).strict(),
   paste: z.object({
     roomId: z.string().uuid(),
     name: z.string().trim().min(1).max(120),
@@ -139,6 +160,84 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
     return { ok: true, document: assembleScreenDocument(result.screen, { csp: FRAME_CSP, runtimeBundle: await deps.runtimeBundle() }) };
   });
 
+  // Compiled documents, keyed by the immutable version they were built from.
+  type Prepared = { versionId: string; screenId: string; legacy: boolean; source: ScreenSource; document: string };
+  const byVersion = new Map<string, Prepared>();
+  const currentByScreen = new Map<string, string>();
+  const boardToScreen = new Map<string, string>();
+  const replaced = new Set<string>();
+  const queue = createOpenQueue();
+
+  function cached(boardScreenId: string, versionHint?: string): Prepared | undefined {
+    if (!versionHint) return undefined;
+    const exact = byVersion.get(versionHint);
+    if (exact) return exact;
+    if (!replaced.has(versionHint)) return undefined;
+    const screenId = designScreenIdFromBoardId(boardScreenId) ?? boardToScreen.get(boardScreenId);
+    const current = screenId ? currentByScreen.get(screenId) : undefined;
+    return current ? byVersion.get(current) : undefined;
+  }
+
+  function remember(boardScreenId: string, prepared: Prepared): void {
+    byVersion.set(prepared.versionId, prepared);
+    currentByScreen.set(prepared.screenId, prepared.versionId);
+    boardToScreen.set(boardScreenId, prepared.screenId);
+  }
+
+  // The saved version replaces the one this session opened. The old document must not be served again.
+  function rememberSaved(session: LiveSession, versionId: string): void {
+    const previous = session.base;
+    if (previous && previous !== versionId) {
+      byVersion.delete(previous);
+      replaced.add(previous);
+    }
+    if (!session.screenId) return;
+    remember(session.screenId, {
+      versionId,
+      screenId: session.screenId,
+      legacy: false,
+      source: { kind: session.kind, entry: session.entry, files: { ...session.files } },
+      document: session.document,
+    });
+  }
+
+  function opened(prepared: Prepared) {
+    const { source } = prepared;
+    const session = createSession({
+      id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
+      screenId: prepared.screenId, base: prepared.versionId, files: source.files, document: prepared.document,
+    });
+    admit(session);
+    return {
+      status: "ok" as const, session: session.id, document: prepared.document, kind: source.kind,
+      files: source.files, entry: source.entry, editable: true,
+    };
+  }
+
+  async function load(
+    boardScreenId: string, versionHint: string | undefined, priority: OpenPriority,
+  ): Promise<Prepared | { absent: true } | null> {
+    const ready = cached(boardScreenId, versionHint);
+    if (ready) return ready;
+    return queue.request(boardScreenId, priority, async () => {
+      const again = cached(boardScreenId, versionHint);
+      if (again) return again;
+      const read = await deps.readLive(boardScreenId);
+      if (read.status === "absent") return { absent: true as const };
+      if (read.status !== "ok") return null;
+      boardToScreen.set(boardScreenId, read.screenId);
+      const hit = byVersion.get(read.versionId);
+      if (hit) return hit;
+      const rendered = await render(read.source);
+      if (!rendered.ok) throw new LiveFailure(rendered.errors[0] ?? LOAD_FAILED);
+      const prepared: Prepared = {
+        versionId: read.versionId, screenId: read.screenId, legacy: read.legacy, source: read.source, document: rendered.document,
+      };
+      remember(boardScreenId, prepared);
+      return prepared;
+    });
+  }
+
   function withSession(id: string, run: (session: LiveSession) => Promise<unknown>): Promise<unknown> {
     const session = sessions.get(id);
     return session ? run(session) : Promise.resolve(failure(GONE));
@@ -166,11 +265,18 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
           links: await deps.compiler.links(files),
         });
         if (reply.status === "saved") {
+          rememberSaved(session, reply.versionId);
           session.saved = files;
           session.base = reply.versionId;
           return { status: "saved", versionId: reply.versionId };
         }
-        if (reply.status === "conflict") return { status: "conflict" };
+        if (reply.status === "conflict") {
+          if (session.base) {
+            byVersion.delete(session.base);
+            replaced.add(session.base);
+          }
+          return { status: "conflict" };
+        }
       } catch {
         // Falls through: a lost save is reported like a refused one.
       }
@@ -196,30 +302,41 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   return {
     open: handler(Schemas.open, async (input) => {
       if (input.roomId !== roomId) return failure(LOAD_FAILED);
-      const { boardScreenId, boardHtml } = input;
-      const resolved = await resolveLiveSource(boardScreenId, {
-        roomId,
-        canEdit: true,
-        store: { get: (id) => (boardHtml !== undefined && id === boardScreenId ? { id, rev: 0, html: boardHtml } : undefined) },
-        readSource: deps.readSource,
-        readConversion: deps.readConversion,
-        loadLegacy: deps.loadLegacy,
-      });
-      if (!resolved) return failure(LOAD_FAILED);
-      const rendered = await render(resolved.source);
-      if (!rendered.ok) return failure(rendered.errors[0]);
-      const { source, target } = resolved;
-      // A board-only screen with no design screen behind it has nowhere to save to: read-only.
-      const saveTarget = target && target.kind !== "board" ? target : null;
-      const session = createSession({
-        id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
-        screenId: saveTarget?.screenId ?? null, base: saveTarget?.versionId ?? null, files: source.files, document: rendered.document,
-      });
-      admit(session);
-      return {
-        status: "ok", session: session.id, document: rendered.document, kind: source.kind,
-        files: source.files, entry: source.entry, editable: saveTarget !== null,
-      };
+      const loaded = await load(input.boardScreenId, input.versionId, input.priority ?? "now");
+      if (!loaded) return failure(LOAD_FAILED);
+      if ("absent" in loaded) {
+        if (input.boardHtml === undefined) return failure(LOAD_FAILED);
+        const source: ScreenSource = { kind: "html", entry: "index.html", files: { "index.html": input.boardHtml } };
+        const rendered = await render(source);
+        if (!rendered.ok) return failure(rendered.errors[0] ?? LOAD_FAILED);
+        const session = createSession({
+          id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
+          screenId: null, base: null, files: source.files, document: rendered.document,
+        });
+        admit(session);
+        return {
+          status: "ok", session: session.id, document: rendered.document, kind: source.kind,
+          files: source.files, entry: source.entry, editable: false,
+        };
+      }
+      return opened(loaded);
+    }),
+
+    warm: handler(Schemas.warm, async (input) => {
+      if (input.roomId !== roomId) return { status: "ok" };
+      await Promise.all(input.screens.map(async (screen) => {
+        try {
+          await load(screen.boardScreenId, screen.versionId, "warm");
+        } catch {
+          // This screen can still be opened when the person reaches it.
+        }
+      }));
+      return { status: "ok" };
+    }),
+
+    boost: handler(Schemas.boost, async (input) => {
+      queue.promote(input.boardScreenId);
+      return { status: "ok" };
     }),
 
     inspect: handler(Schemas.inspect, (input) => withSession(input.session, (session) => session.ops(async () => {
