@@ -270,3 +270,28 @@ it("swallows pointer, mouse and submit events while selecting, and only then", (
   fire();
   expect(seen).toEqual(["pointerdown", "mousedown", "pointerup", "mouseup", "submit"]);
 });
+
+it("tells the prototype harness when tweak mode is on, and leaves text fields typeable in play", () => {
+  const { win, host } = install(
+    `<input id="name" type="text" value=""><textarea id="notes"></textarea><button data-orion-src="${SRC}">Go</button>`,
+  );
+  const frame = win as Window & { __orionPicking?: boolean };
+  expect(frame.__orionPicking).toBeUndefined();
+  host({ type: "pick-mode", enabled: true, epoch: 1 });
+  expect(frame.__orionPicking).toBe(true);
+  const realm = win as unknown as typeof globalThis;
+  const down = new realm.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  win.document.getElementById("name")!.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  host({ type: "pick-mode", enabled: false, epoch: 2 });
+  expect(frame.__orionPicking).toBe(false);
+  const play = new realm.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  const click = new realm.MouseEvent("click", { bubbles: true, cancelable: true });
+  const field = win.document.getElementById("name") as HTMLInputElement;
+  field.value = "Ada";
+  field.dispatchEvent(play);
+  field.dispatchEvent(click);
+  expect(play.defaultPrevented).toBe(false);
+  expect(click.defaultPrevented).toBe(false);
+  expect(field.value).toBe("Ada");
+});

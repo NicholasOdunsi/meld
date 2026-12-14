@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { DesignScreenPayload } from "./screen-payload";
-import { findScreenSafetyViolations } from "./screen-safety";
+import {
+  DECLARATIVE_BEHAVIOUR_ATTRIBUTES,
+  findScreenSafetyViolations,
+} from "./screen-safety";
 
 function payload(overrides: Partial<DesignScreenPayload> = {}): DesignScreenPayload {
   return {
@@ -19,6 +22,13 @@ function rules(input: DesignScreenPayload): string[] {
 describe("findScreenSafetyViolations", () => {
   it("passes a clean screen", () => {
     expect(findScreenSafetyViolations(payload())).toEqual([]);
+  });
+
+  it("allows declarative behaviour attributes even when the value looks like a URL", () => {
+    const markup = DECLARATIVE_BEHAVIOUR_ATTRIBUTES.map(
+      (name) => `<button ${name}="https://evil.test/x"></button>`,
+    ).join("");
+    expect(findScreenSafetyViolations(payload({ markup }))).toEqual([]);
   });
 
   it.each([
