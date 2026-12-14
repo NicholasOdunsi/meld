@@ -13,22 +13,6 @@ struct WorkspaceRulesTests {
         #expect(WorkspaceTool(key: "x") == nil)
     }
 
-    /// The owner's "double header": in full screen the screen's usable area still reserves the
-    /// hidden 30 pt menu bar, so the tab bar sat 30 pt down under an empty band.
-    @Test func fullScreenIgnoresTheReservedMenuBarAreaUntilChromeSlidesIn() {
-        let top: CGFloat = 900
-        // Menu bar hidden: nothing covers the window, even though the usable area ends at 870.
-        #expect(WorkspaceTopBarLayout.chromeCover(windowTop: top, usableTop: 870, isFullScreen: true, overlays: []) == 0)
-        // An overlay parked above the screen (hidden) still covers nothing.
-        let parked = CGRect(x: 0, y: 900, width: 1440, height: 52)
-        #expect(WorkspaceTopBarLayout.chromeCover(windowTop: top, usableTop: 870, isFullScreen: true, overlays: [parked]) == 0)
-        // Pointer at the top: the menu bar + title bar slide down and the tab bar follows.
-        let revealed = CGRect(x: 0, y: 848, width: 1440, height: 52)
-        #expect(WorkspaceTopBarLayout.chromeCover(windowTop: top, usableTop: 870, isFullScreen: true, overlays: [revealed]) == 52)
-        // A window that isn't full screen keeps clear of the menu bar it overlaps.
-        #expect(WorkspaceTopBarLayout.chromeCover(windowTop: top, usableTop: 870, isFullScreen: false, overlays: []) == 30)
-    }
-
     @Test func topBarStaysBelowTheMenuBarAndAboveThePanes() {
         let bar: CGFloat = 32
         // A taller title bar already clears the strip, which shares that band.
@@ -46,14 +30,10 @@ struct WorkspaceRulesTests {
         #expect(full == WorkspaceTopBarLayout(barTop: 0, contentPadding: bar))
         #expect(full.contentTop(safeAreaTop: 0) == full.barTop + bar)
 
-        // Full screen, menu bar and traffic lights showing: the strip sits
-        // under that chrome, and the panes start under the strip. SwiftUI may
-        // already be inset by part of the chrome.
-        let menu = WorkspaceTopBarLayout.make(safeAreaTop: 30, barHeight: bar, isFullScreen: true, fullscreenChrome: 62)
-        #expect(menu.barTop == 62)
-        #expect(menu.contentTop(safeAreaTop: 30) == 62 + bar)
-        let uncovered = WorkspaceTopBarLayout.make(safeAreaTop: 0, barHeight: bar, isFullScreen: true, fullscreenChrome: 62)
-        #expect(uncovered == WorkspaceTopBarLayout(barTop: 62, contentPadding: 62 + bar))
+        // Full screen, menu bar sliding in: it covers the strip like any
+        // full-screen app; the strip and panes stay exactly where they were.
+        let menu = WorkspaceTopBarLayout.make(safeAreaTop: 30, barHeight: bar, isFullScreen: true)
+        #expect(menu == full)
     }
 
     @Test func shortcutOnlyWhenNothingFocusedAndNoCommandOrControl() {
