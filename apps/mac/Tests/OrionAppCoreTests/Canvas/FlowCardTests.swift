@@ -124,4 +124,20 @@ struct FlowCardTests {
         #expect(elements[0].width == 390)
         #expect(elements[1].x == 470)
     }
+
+    @Test func choosingAScreenLeavesTheMapOpen() throws {
+        let ids = BoardIDs.counting(now: 1)
+        let card = BoardFactory.flowCard(flowID: flowID, rect: CGRect(x: 0, y: 0, width: 390, height: 844), ids: ids)
+        var elements = [card]
+        FlowCardShift.setExpanded(true, cardID: card.id, mapSize: CGSize(width: 1599, height: 892), in: &elements, ids: ids)
+        FlowCardShift.choose("signup", cardID: card.id, in: &elements, ids: ids)
+        let state = try #require(FlowCardState(element: elements[0]))
+        #expect(state.expanded)
+        #expect(state.shown == "signup")
+        #expect(elements[0].width == 1599)
+        FlowCardShift.setExpanded(false, cardID: card.id, mapSize: .zero, in: &elements, ids: ids)
+        FlowCardShift.choose("welcome", cardID: card.id, in: &elements, ids: ids)
+        #expect(FlowCardState(element: elements[0])?.shown == "signup")
+        #expect(FlowCardState(element: elements[0])?.expanded == false)
+    }
 }

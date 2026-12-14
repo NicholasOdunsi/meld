@@ -176,14 +176,39 @@ struct NativeCanvasView: View {
 
     /// The element's box and the live page's place in it, in view points, so the page moves and scales
     /// with the camera. A page of another shape is letterboxed, and its zoom keeps its own CSS width.
+    /// On an open flow map the page sits on the screen it shows, so the rest of the map stays clickable.
     private func liveFrame(for session: LiveScreenSession) -> (box: CGRect, page: CGRect, zoom: CGFloat)? {
         guard let element = store.document.element(id: session.elementID), !element.isDeleted else { return nil }
+        let screens = frame.visibleStream?.screens ?? []
+        let flows = frame.visibleStream?.flows ?? []
+        let size = LiveScreenHost.pageSize(of: session.boardScreenID, in: element, screens: screens)
+        if let node = nodeFrame(of: session, element: element, flows: flows, screens: screens) {
+            guard let size, size.width > 0 else { return (node, node, CGFloat(store.camera.zoom)) }
+            return (node, node, node.width / size.width)
+        }
         let box = store.camera.toView(BoardGeometry.box(of: element))
         guard box.width >= 1, box.height >= 1 else { return nil }
-        let size = LiveScreenHost.pageSize(of: session.boardScreenID, in: element, screens: frame.visibleStream?.screens ?? [])
         guard let size, size.width > 0 else { return (box, box, CGFloat(store.camera.zoom)) }
         let page = ScreenPlayRoute.letterbox(size, in: box)
         return (box, page, page.width / size.width)
+    }
+
+    /// The open map's node for this session, in view points. Nil when the card is folded or the
+    /// screen isn't one of the map's nodes.
+    private func nodeFrame(of session: LiveScreenSession, element: BoardElement, flows: [StreamFlow], screens: [StreamScreen]) -> CGRect? {
+        guard let state = FlowCardState(element: element), state.expanded,
+              let flow = FlowCards.flow(for: element, flows: flows, screens: screens),
+              let map = FlowCards.map(for: element, flow: flow),
+              let node = map.nodes.first(where: { box in
+                  guard let item = flow.nodes.first(where: { $0.key == box.key }) else { return false }
+                  return PrototypeFlow.boardScreenID(for: item) == session.boardScreenID
+              }) else { return nil }
+        let scene = CGRect(
+            x: element.x + node.rect.minX, y: element.y + node.rect.minY,
+            width: node.rect.width, height: node.rect.height)
+        let view = store.camera.toView(scene)
+        guard view.width >= 1, view.height >= 1 else { return nil }
+        return view
     }
 
     private var renderer: BoardRenderer {

@@ -520,6 +520,20 @@ final class LiveScreenHost {
         show(previous, on: elementID, usingIt: true, route: route, buffer: true)
     }
 
+    /// Opens `boardScreenID` for tweaking. An open flow map stays as it is; this only changes the page.
+    /// The same element can already be live on another screen: that page stays up until this one paints.
+    func focus(_ elementID: String, on boardScreenID: String) {
+        guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
+        store.tool = .select
+        store.select([elementID])
+        if let session, session.elementID == elementID, session.boardScreenID == boardScreenID, !session.isFailed {
+            session.usingIt = false
+            return
+        }
+        let painted = session?.elementID == elementID && session?.hasPainted == true && session?.isFailed != true
+        show(boardScreenID, on: elementID, usingIt: false, route: nil, buffer: painted)
+    }
+
     /// Plays the element from its own screen again, whatever was live on it.
     func playFromStart(_ elementID: String) {
         guard let element = store.document.element(id: elementID), !element.isDeleted,
