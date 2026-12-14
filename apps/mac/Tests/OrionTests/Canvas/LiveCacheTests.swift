@@ -173,7 +173,8 @@ struct LiveCacheTests {
         #expect(engine.externalRequests == [true, false])
         #expect(engine.closes.count == 1)
         let hash = try #require(engine.runtime?.hash)
-        #expect(await store.contains(hash) == false)
+        // Only a runtime that failed to load is set aside; a slow paint keeps it.
+        #expect(await store.contains(hash) == !scriptError)
         screen.receive(.error("Another error"))
         #expect(screen.isFailed)
         await screen.close()

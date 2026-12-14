@@ -219,11 +219,13 @@ final class LiveScreenSession {
         paintTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
-            self?.retryInline()
+            self?.retryInline(rejectRuntime: false)
         }
     }
 
-    private func retryInline() {
+    /// Opens the page again with the runtime inside it. Only a runtime that failed to load is
+    /// set aside for the rest of the run; a slow first paint just retries this page.
+    private func retryInline(rejectRuntime: Bool) {
         guard let hash = externalHash, !isClosed else { return }
         externalHash = nil
         paintTimeout?.cancel()
@@ -235,7 +237,7 @@ final class LiveScreenSession {
         hasPainted = false
         state = .opening
         openTask = Task {
-            await runtimes.reject(hash)
+            if rejectRuntime { await runtimes.reject(hash) }
             if !old.isEmpty { _ = await engine.liveClose(session: old) }
             await requestOpen(external: false)
         }
@@ -336,7 +338,7 @@ final class LiveScreenSession {
         case .error(let message):
             guard !isClosed, state != .opening else { return }
             if externalHash != nil, !ready {
-                retryInline()
+                retryInline(rejectRuntime: true)
                 return
             }
             state = .failed(message)

@@ -134,25 +134,22 @@ export type LiveEngine = LiveEngineHandlers & {
 
 const EXTERNAL_CSP = FRAME_CSP.replace("script-src 'unsafe-inline'", "script-src 'unsafe-inline' orion-runtime:");
 type Runtime = { js: string; hash: string };
-const runtimes = new WeakMap<LiveEngineDeps["runtimeBundle"], Promise<Runtime>>();
-
-function runtimeFor(load: LiveEngineDeps["runtimeBundle"]): Promise<Runtime> {
-  const cached = runtimes.get(load);
-  if (cached) return cached;
-  const pending = load().then(async (js) => {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(js));
-    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-    return { js, hash };
-  }).catch((error: unknown) => {
-    runtimes.delete(load);
-    throw error;
-  });
-  runtimes.set(load, pending);
-  return pending;
-}
 
 export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngine {
   const sessions = new Map<string, LiveSession>();
+
+  // The runtime and its sha256, worked out once. A failed load is tried again next time.
+  let runtimeOnce: Promise<Runtime> | undefined;
+  function sharedRuntime(): Promise<Runtime> {
+    runtimeOnce ??= deps.runtimeBundle().then(async (js) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(js));
+      return { js, hash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") };
+    }).catch((error: unknown) => {
+      runtimeOnce = undefined;
+      throw error;
+    });
+    return runtimeOnce;
+  }
 
   // Validates the input, then answers with JSON. Nothing escapes as an exception.
   function handler<S extends z.ZodType>(schema: S, run: (input: z.infer<S>) => Promise<unknown>) {
@@ -357,12 +354,12 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   }
 
   return {
-    runtime: handler(z.undefined(), async () => ({ status: "ok", ...await runtimeFor(deps.runtimeBundle) })),
+    runtime: handler(z.undefined(), async () => ({ status: "ok", ...await sharedRuntime() })),
     open: handler(Schemas.open, async (input) => {
       if (input.roomId !== roomId) return failure(LOAD_FAILED);
       const [loaded, runtime] = await Promise.all([
         load(input.boardScreenId, input.versionId, input.priority ?? "now"),
-        input.runtime === "external" ? runtimeFor(deps.runtimeBundle) : undefined,
+        input.runtime === "external" ? sharedRuntime() : undefined,
       ]);
       if (!loaded) return failure(LOAD_FAILED);
       if ("absent" in loaded) {
