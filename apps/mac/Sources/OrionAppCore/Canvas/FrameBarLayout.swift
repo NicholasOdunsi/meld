@@ -10,7 +10,7 @@ public struct FrameBarLayout: Equatable, Sendable {
     public enum Density: Equatable, Sendable {
         /// Name and the full controls, including labels.
         case full
-        /// Name plus icon controls. Only a selected card uses this.
+        /// Name plus icon controls, while the card is hovered or selected.
         case nameWithControls
         /// The name alone.
         case compact
@@ -22,8 +22,8 @@ public struct FrameBarLayout: Equatable, Sendable {
     public static let minimumScreenWidth: CGFloat = 64
     /// At least this wide, the bar can hold the name and the labelled controls. Onlook's compact floor.
     public static let fullWidth: CGFloat = 300
-    /// A selected card at least this wide keeps icon controls. Narrower than this, only the name.
-    public static let controlsWidth: CGFloat = 160
+    /// A hovered or selected card at least this wide keeps icon controls (‹, Edit, ▶). Narrower, only the name.
+    public static let controlsWidth: CGFloat = 96
     /// Screen points the bar needs above the frame so it doesn't land on the frame above it.
     public static let minimumClearance: CGFloat = 32
 
@@ -55,7 +55,7 @@ public struct FrameBarLayout: Equatable, Sendable {
         let density: Density
         if width >= fullWidth {
             density = .full
-        } else if selected && width >= controlsWidth {
+        } else if held && width >= controlsWidth {
             density = .nameWithControls
         } else {
             density = .compact

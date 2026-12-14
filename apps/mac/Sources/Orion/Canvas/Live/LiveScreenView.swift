@@ -189,11 +189,12 @@ struct LiveScreenView: NSViewRepresentable {
     }()
 
     /// Stops WebKit from enlarging text to a minimum size, which would wrap lines the layout didn't,
-    /// and from selecting a word when a double-click was meant to play the screen.
+    /// and from selecting a word when a double-click was meant to play the screen. Hides the desktop
+    /// scrollbar: a phone screen has none, and its width would narrow the page and wrap buttons.
     static let layoutLockSource = """
     (() => {
       const style = document.createElement('style');
-      style.textContent = 'html{-webkit-text-size-adjust:100% !important;text-size-adjust:100% !important;-webkit-user-select:none;user-select:none;}';
+      style.textContent = 'html{-webkit-text-size-adjust:100% !important;text-size-adjust:100% !important;-webkit-user-select:none;user-select:none;scrollbar-width:none;}::-webkit-scrollbar{display:none;width:0;height:0;}';
       const add = () => document.documentElement && document.documentElement.appendChild(style);
       if (document.documentElement) add();
       else document.addEventListener('DOMContentLoaded', add);
@@ -332,7 +333,7 @@ struct LiveScreenView: NSViewRepresentable {
 /// The page's web view. A pinch, or ⌘/⌃ with the wheel, goes to the canvas. A plain scroll does too,
 /// unless the page is being used, in which case the page scrolls.
 final class LivePageWebView: WKWebView {
-    /// Point is in the superview, which fills the board. Return true when the canvas took the event.
+    /// Point is in the board (the container), not the scale box. Return true when the canvas took the event.
     var onWheel: ((NSEvent, CGPoint) -> Bool)?
     /// True while the screen is being used. A double-click before that plays instead of selecting text.
     var playing = false
@@ -356,8 +357,12 @@ final class LivePageWebView: WKWebView {
         super.magnify(with: event)
     }
 
+    /// In the container, which fills the board. The direct superview is the scale box, whose
+    /// bounds are the page's CSS size, so a point there is not a board point.
     private func boardPoint(_ event: NSEvent) -> CGPoint {
-        superview?.convert(event.locationInWindow, from: nil) ?? convert(event.locationInWindow, from: nil)
+        var view = superview
+        while let current = view, !(current is LiveScreenContainer) { view = current.superview }
+        return (view ?? superview)?.convert(event.locationInWindow, from: nil) ?? convert(event.locationInWindow, from: nil)
     }
 }
 

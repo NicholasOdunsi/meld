@@ -22,9 +22,7 @@ extension BoardInteraction {
             // A double-click plays a screen or flow card. Edit is the only way into the tweak panel.
             if clickCount >= 2, element.kind == .embeddable {
                 store.select([hit])
-                if CanvasCardClick.route(doubleClick: true, editButton: false) == .play {
-                    onOpenScreen?(hit)
-                }
+                onOpenScreen?(hit)
                 return
             }
             let group = groupOf(hit)

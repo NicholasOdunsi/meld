@@ -22,24 +22,24 @@ struct FrameBarLayoutTests {
         #expect(selected.density == .full)
     }
 
-    @Test func aSelectedMediumCardKeepsIconControlsAndAnUnselectedOneDoesNot() {
+    @Test func aHeldMediumCardKeepsIconControlsAndARestingOneDoesNot() {
         let selected = FrameBarLayout.decide(screenWidth: 200, zoom: 1, hovered: false, selected: true, clearance: room)
         let hovered = FrameBarLayout.decide(screenWidth: 200, zoom: 1, hovered: true, selected: false, clearance: room)
         let resting = FrameBarLayout.decide(screenWidth: 200, zoom: 0.5, hovered: false, selected: false, clearance: room)
         #expect(selected.density == .nameWithControls)
         #expect(selected.showsControls)
-        #expect(hovered.density == .compact)
-        #expect(hovered.showsControls == false)
+        #expect(hovered.density == .nameWithControls)
+        #expect(hovered.showsControls)
         #expect(resting.density == .compact)
         #expect(resting.showsControls == false)
     }
 
     @Test func aNarrowCardDropsToTheNameEvenWhenHeld() {
-        let bar = FrameBarLayout.decide(screenWidth: 100, zoom: 1, hovered: true, selected: true, clearance: room)
+        let bar = FrameBarLayout.decide(screenWidth: 95, zoom: 1, hovered: true, selected: true, clearance: room)
         #expect(bar.hidden == false)
         #expect(bar.density == .compact)
         #expect(bar.showsControls == false)
-        let edge = FrameBarLayout.decide(screenWidth: 160, zoom: 1, hovered: false, selected: true, clearance: room)
+        let edge = FrameBarLayout.decide(screenWidth: 96, zoom: 1, hovered: false, selected: true, clearance: room)
         #expect(edge.density == .nameWithControls)
         #expect(edge.showsControls)
     }

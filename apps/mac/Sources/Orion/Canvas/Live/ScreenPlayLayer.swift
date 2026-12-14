@@ -51,11 +51,10 @@ enum ScreenPlayPlacement {
     /// The screen's name, on the play button's row: from the frame's left edge to just short of
     /// the buttons (play, and ‹ while there's a screen to go back to). In view points; nil when the
     /// frame is too small on screen for a readable name.
-    static func nameFrame(forScreen box: CGRect, buttons: Int = 1, zoom: Double = 1, selected: Bool = false) -> CGRect? {
-        guard bar(forScreen: box, in: CGSize(width: 100_000, height: 100_000), zoom: zoom, selected: selected) != nil else { return nil }
+    static func nameFrame(forScreen box: CGRect, buttons: Int = 1) -> CGRect? {
         let count = CGFloat(max(1, buttons))
         let width = box.width - count * side - gap - (count - 1) * OrionSpacing.xxs
-        guard box.width.isFinite, width > 0 else { return nil }
+        guard box.width.isFinite, width >= minimumFrameWidth else { return nil }
         return CGRect(x: box.minX, y: box.minY - gap - side, width: width, height: side)
     }
 
@@ -115,7 +114,7 @@ struct ScreenPlayLayer: View {
                         layout: bar.layout,
                         onPlay: { live.togglePlay(element.id) },
                         onBack: { live.back(element.id) },
-                        onEdit: { edit(element.id) }
+                        onEdit: { live.edit(element.id) }
                     )
                     .frame(width: bar.rect.width, height: bar.rect.height)
                     .position(x: bar.rect.midX, y: bar.rect.midY)
@@ -123,11 +122,6 @@ struct ScreenPlayLayer: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func edit(_ elementID: String) {
-        guard CanvasCardClick.route(doubleClick: false, editButton: true) == .tweak else { return }
-        live.edit(elementID)
     }
 
     private var screenElements: [BoardElement] {

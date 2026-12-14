@@ -331,7 +331,6 @@ struct FlowCardLayer: View {
 
     /// Edit on the card. An open map edits the selected screen. A folded card edits the screen it shows.
     private func edit(_ card: Card) {
-        guard CanvasCardClick.route(doubleClick: false, editButton: true) == .tweak else { return }
         if card.state.expanded {
             let key = card.state.shown ?? card.flow.start?.key
             if let key {
