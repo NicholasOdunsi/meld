@@ -5,6 +5,47 @@ import OrionAppCore
 struct LiveWarmTarget: Equatable, Sendable {
     var boardScreenID: String
     var versionID: String?
+    var cached: CachedScreenDocument?
+
+    var arguments: [String: any Sendable] {
+        var row: [String: any Sendable] = ["boardScreenId": boardScreenID]
+        if let versionID, UUID(uuidString: versionID) != nil {
+            row["versionId"] = versionID.lowercased()
+            if let cached {
+                let source: [String: any Sendable] = ["kind": cached.kind, "files": cached.files, "entry": cached.entry]
+                row["cached"] = ["runtimeHash": cached.runtimeHash, "document": cached.document, "source": source] as [String: any Sendable]
+            }
+        }
+        return row
+    }
+}
+
+struct LiveFlowReply: Decodable {
+    struct Member: Decodable {
+        let boardScreenId: String
+        let session: String
+        let versionId: UUID
+        let runtimeHash: String
+        let document: String?
+        let kind: String
+        var files: [String: String]
+        let entry: String
+        let editable: Bool
+    }
+
+    let host: String
+    let screens: [Member]
+    private let status: String
+
+    static func parse(_ json: String) -> Self? {
+        guard let reply = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
+              reply.status == "ok", !reply.host.isEmpty, (1...12).contains(reply.screens.count),
+              Set(reply.screens.map(\.boardScreenId)).count == reply.screens.count,
+              Set(reply.screens.map(\.session)).count == reply.screens.count,
+              Set(reply.screens.map(\.runtimeHash)).count == 1,
+              reply.screens.allSatisfy({ !$0.session.isEmpty && ($0.kind == "html" || $0.kind == "react") }) else { return nil }
+        return reply
+    }
 }
 
 /// The page's live engine, called the same way `readBoard` is: one string of JSON back.
@@ -15,6 +56,7 @@ protocol LiveEngine: AnyObject {
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?, versionID: String?, urgent: Bool,
                   external: Bool, documentless: Bool) async -> LiveOpenResult
     func liveRuntime() async -> LiveRuntime?
+    func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply?
     /// Pulls a screen that is still queued behind warm-ups out to the front.
     func liveBoost(boardScreenID: String) async
     /// Reads and compiles these screens in the background. Does not open a page.
@@ -39,6 +81,7 @@ extension LiveEngine {
     }
 
     func liveRuntime() async -> LiveRuntime? { nil }
+    func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? { nil }
 
     func liveBoost(boardScreenID: String) async {}
 
@@ -91,6 +134,14 @@ extension FrameModel: LiveEngine {
         return result
     }
 
+    func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? {
+        guard visibleStream?.roomID == roomID else { return nil }
+        let reply = await liveReply(
+            "return await window.__orionStream?.live?.openFlow?.({roomId, screens, runtime:'external'}) ?? null;",
+            arguments: ["roomId": roomID, "screens": targets.map(\.arguments)])
+        return reply.flatMap(LiveFlowReply.parse)
+    }
+
     func liveRuntime() async -> LiveRuntime? {
         let reply = await liveReply("return await window.__orionStream?.live?.runtime?.() ?? null;", arguments: [:])
         return reply.flatMap(LiveRuntime.parse)
@@ -104,13 +155,7 @@ extension FrameModel: LiveEngine {
 
     func liveWarm(roomID: String, targets: [LiveWarmTarget]) async {
         guard visibleStream?.roomID == roomID, !targets.isEmpty else { return }
-        let screens: [[String: String]] = targets.map { target in
-            var row = ["boardScreenId": target.boardScreenID]
-            if let versionID = target.versionID, UUID(uuidString: versionID) != nil {
-                row["versionId"] = versionID.lowercased()
-            }
-            return row
-        }
+        let screens = targets.map(\.arguments)
         _ = await liveReply(
             "return await window.__orionStream?.live?.warm?.({roomId, screens}) ?? null;",
             arguments: ["roomId": roomID, "screens": screens])

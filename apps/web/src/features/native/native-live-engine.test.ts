@@ -55,11 +55,12 @@ function setup(overrides: Partial<LiveEngineDeps> & { source?: ScreenSource; leg
   const create = vi.fn(async () => ({ status: "created" as const, screenId: SCREEN, versionId: VERSION }));
   const deps: LiveEngineDeps = {
     readLive,
+    readFlow: ids => Promise.all(ids.map(id => readLive(id))),
+    screenKey: id => id === SCREEN ? "welcome" : "signup",
     saveScreenVersion: save,
     paste: { create },
     compiler: fakeCompiler,
     runtimeBundle: async () => "/* runtime */",
-    now: () => 1,
     ...rest,
   };
   return { engine: createLiveEngine(ROOM, deps), deps, readLive, save, create };
@@ -521,5 +522,59 @@ describe("createLiveEngine: paste", () => {
     expect(create).not.toHaveBeenCalled();
     create.mockResolvedValueOnce({ status: "error" } as never);
     expect((await parse(engine.paste({ roomId: ROOM, name: "x", code: "<p>hi</p>", formFactor: "desktop" }))).status).toBe("error");
+  });
+});
+
+describe("live.openFlow", () => {
+  it("assembles real legacy and React screens, and only reads missing versions", async () => {
+    const records = [
+      { status: "ok", screenId: SCREEN, versionId: VERSION, legacy: true, name: "Name your picnic",
+        formFactor: "mobile", layout: null, preview: {
+          markup: '<main><input placeholder="Name"><button data-meld-action="continue">Continue</button></main>',
+          styles: "main{display:block}", script: null,
+          actions: [{ id: "continue", label: "Continue", targetScreenKey: "signup", targetScreenId: OTHER }],
+        } },
+      { ...material(), screenId: OTHER, versionId: NEWER, source: { ...REACT,
+        files: { "App.tsx": 'export default () => <button data-goto="finish">Next</button>' } } },
+      { ...material(), screenId: ROOM, versionId: SCREEN },
+    ].map(row => toLiveRead(LiveScreenRecordSchema.parse(row), ""));
+    const screens = [SCREEN, OTHER, ROOM].map((id, i) => ({ boardScreenId: `ds-${id}`, versionId: [VERSION, NEWER, SCREEN][i] }));
+    const readFlow = vi.fn(async (ids: string[]) => ids.map(id => records[screens.findIndex(row => row.boardScreenId === id)]));
+    const { engine, readLive } = setup({
+      compiler: real, runtimeBundle: async () => readFileSync("public/screen-runtime/runtime.js", "utf8"),
+      readFlow, screenKey: id => id === SCREEN ? "welcome" : id === OTHER ? "signup" : "finish",
+    });
+    const input = { roomId: ROOM, screens, runtime: "external" as const };
+    const raw = await engine.openFlow(input);
+    const flow = JSON.parse(raw);
+    expect(flow.status).toBe("ok");
+    expect(flow.host).toContain("frame.srcdoc");
+    expect(flow.screens).toMatchObject(screens);
+    expect(readFlow).toHaveBeenCalledWith(screens.map(row => row.boardScreenId));
+    const again = JSON.parse(await engine.openFlow(input));
+    expect(again.host).toBe(flow.host);
+    expect(again.screens[0].session).not.toBe(flow.screens[0].session);
+    expect(readFlow).toHaveBeenCalledTimes(1);
+    expect(readLive).not.toHaveBeenCalled();
+
+    const disk = flow.screens[2];
+    const cold = setup({ readFlow, compiler: real, runtimeBundle: async () => readFileSync("public/screen-runtime/runtime.js", "utf8") });
+    const cached = { source: REACT, runtimeHash: disk.runtimeHash, document: disk.document };
+    const warm = JSON.parse(await cold.engine.openFlow({ ...input, screens: [screens[0], { ...screens[2], cached }] }));
+    expect(readFlow).toHaveBeenLastCalledWith([BOARD_ID]);
+    expect(warm.screens[1].document).toBeUndefined();
+    expect(warm.host).toContain("Welcome");
+  });
+
+  it("keeps all twelve sessions editable and rejects a thirteenth member", async () => {
+    const screens = Array.from({ length: 12 }, (_, i) => ({ boardScreenId: `ds-${SCREEN.slice(0, -2)}${String(i).padStart(2, "0")}` }));
+    const { engine } = setup({ readFlow: async ids => ids.map(id => ({
+      status: "ok", legacy: false, screenId: id.slice(3), versionId: id.slice(3), source: REACT,
+    })) });
+    const input = { roomId: ROOM, screens, runtime: "external" as const };
+    const flow = JSON.parse(await engine.openFlow(input));
+    expect(flow.screens).toHaveLength(12);
+    expect(await parse(engine.inspect({ session: flow.screens[0].session, src: HEADING }))).toMatchObject({ status: "ok" });
+    expect(await parse(engine.openFlow({ ...input, screens: [...screens, { boardScreenId: BOARD_ID }] }))).toMatchObject({ status: "error" });
   });
 });

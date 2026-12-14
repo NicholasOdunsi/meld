@@ -93,15 +93,7 @@ struct LiveCacheTests {
         await warm.close()
     }
 
-    @Test func webKitRunsTheCapturedScreenAndRejectsAnUnknownHash() async throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try prepare()
-        let runtime = try #require(engine.runtime)
-        try #require(await store.ensure(runtime.hash) { runtime })
-        guard case .ok(_, let html?, _, _, _, _, _, _) = engine.externalReply else {
-            Issue.record("Missing external document")
-            return
-        }
+    private func load(_ html: String, store: RuntimeStore) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(RuntimeSchemeHandler(store: store), forURLScheme: RuntimeSchemeHandler.scheme)
@@ -110,11 +102,144 @@ struct LiveCacheTests {
         web.navigationDelegate = waiter
         web.loadHTMLString(html, baseURL: nil)
         try #require(await waiter.finished(timeout: .seconds(8)))
-        let title = try await web.callAsyncJavaScript("""
-        for (let i = 0; i < 50 && !document.querySelector('h1'); i++) {
+        return web
+    }
+
+    private func flowReply() throws -> LiveFlowReply {
+        let json = try String(contentsOf: tests.appending(path: "Fixtures/live-flow.json"), encoding: .utf8)
+        return try #require(LiveFlowReply.parse(json))
+    }
+
+    @Test(arguments: [false, true]) func flowMovesEditAndStopOrLeave(outside: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = try prepare()
+        let reply = try flowReply()
+        engine.flow = reply
+        let source = FakeBoardSource()
+        defer { withExtendedLifetime(source) {} }
+        let store = BoardStore(roomID: "room", source: source, ids: .counting(now: 1), clock: { 0 })
+        await store.open()
+        let ids = reply.screens.map(\.boardScreenId)
+        let frame = BoardFactory.screenFrame(screenID: ids[0], rect: CGRect(x: 0, y: 0, width: 390, height: 844), ids: store.ids)
+        store.edit { $0.append(frame) }
+        let host = LiveScreenHost(store: store, engine: engine, documents: ScreenDocumentStore(directory: directory.appending(path: "pages")),
+                                  runtimes: runtime)
+        let keys = ["welcome", "signup", "finish"]
+        let screens = zip(reply.screens, keys).map { member, key in
+            StreamScreen(id: String(member.boardScreenId.dropFirst(3)), name: key, state: .built,
+                         versionID: member.versionId.uuidString, formFactor: "mobile", createdAt: .distantPast, updating: false, screenKey: key)
+        }
+        host.screens = { screens + [StreamScreen(id: "4", name: "Other", state: .built, versionID: nil, formFactor: "mobile",
+                                                createdAt: .distantPast, updating: false, screenKey: "outside")] }
+        host.flows = { [StreamFlow(id: "flow", name: "Picnic", kind: .design, status: .ready, starID: nil,
+                                   plan: FlowPlan(screens: keys.map {
+                                       FlowPlan.Screen(key: $0, name: $0, role: .main, from: nil, purpose: nil, samplePath: nil)
+                                   }, links: []))] }
+        host.togglePlay(frame.id)
+        let page = try #require(host.session)
+        await page.open()
+        try #require(page.inFlow)
+        page.receive(.ready)
+        page.markPainted()
+        let load = page.loadID
+        page.receive(.flowMoved(ids[1]))
+        host.use(frame.id, on: ids[2])
+        #expect(page.hostCommands.last?.action == .flowGo(ids[2]))
+        page.receive(.flowMoved(ids[2]))
+        #expect(host.route?.backStack == [ids[0], ids[1]])
+        host.back(frame.id)
+        #expect(page.hostCommands.last?.action == .flowBack(ids[1]))
+        #expect(host.route?.current == ids[2])
+        page.receive(.flowMoved(ids[1]))
+        #expect(host.route?.backStack == [ids[0]])
+        #expect(host.route?.current == ids[1])
+        #expect(host.mountedPages.count == 1 && host.session === page)
+        #expect(page.session == reply.screens[1].session && page.files == reply.screens[1].files)
+        #expect(host.playState(of: frame.id) == .stop && host.canGoBack(frame.id))
+        host.edit(frame.id)
+        page.receive(.picked(src: "App.tsx:4:9", label: "Next", epoch: 1))
+        await page.settled()
+        await page.tweak(field: "text", value: "Done", index: nil)
+        #expect(engine.editedSessions == [page.session, page.session])
+        #expect(page.hostCommands.last?.action == .flowUpdate(ids[1], "<html>Hello</html>"))
+        #expect(page.loadID == load && page.document == reply.host)
+        host.use(frame.id)
+        #expect(engine.flowRequests.count == 1 && engine.openedScreens.isEmpty)
+        if outside {
+            page.receive(.goto("outside"))
+            let incoming = try #require(host.incoming)
+            await incoming.open()
+            incoming.markPainted()
+            #expect(host.route?.current == "ds-4" && host.session === incoming)
+            #expect(engine.openedScreens == ["ds-4"])
+        } else {
+            host.togglePlay(frame.id)
+            #expect(host.session !== page && host.route == nil)
+            #expect(host.playState(of: frame.id) == .play)
+            for _ in 0..<100 where engine.closes.count < 3 { await Task.yield() }
+            #expect(Set(engine.closes) == Set(reply.screens.map(\.session)))
+            host.togglePlay(frame.id)
+            await host.session?.open()
+            #expect(engine.flowRequests.last?.allSatisfy { $0.cached != nil } == true)
+        }
+        host.sleep()
+    }
+
+    @Test func webKitKeepsTheNameAcrossTwoMovesAndTwoBacks() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try prepare()
+        let runtime = try #require(engine.runtime)
+        try #require(await store.ensure(runtime.hash) { runtime })
+        let flow = try flowReply()
+        let web = try await load(flow.host, store: store)
+        let result = try await web.callAsyncJavaScript("""
+        const frames = Array.from(document.querySelectorAll('iframe'));
+        const doc = i => frames[i].contentDocument;
+        for (let i = 0; i < 100 && !doc(2).querySelector('h1'); i++) {
           await new Promise(resolve => setTimeout(resolve, 20));
         }
-        return document.querySelector('h1')?.textContent ?? document.body.innerText;
+        const messages = [];
+        window.addEventListener('message', event => {
+          if (event.source === window && event.data.type === 'flow-moved') messages.push(event.data);
+        });
+        const move = async (action, target) => {
+          const count = messages.length;
+          action();
+          for (let i = 0; i < 100 && messages.length === count; i++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+          if (frames[target].hidden) throw new Error('Expected frame ' + target);
+        };
+        doc(0).querySelector('input').value = 'Sunday picnic';
+        await move(() => doc(0).querySelector('button').click(), 1);
+        await move(() => doc(1).querySelector('button').click(), 2);
+        const back = () => window.postMessage({source:'orion-host', type:'flow-back'}, '*');
+        await move(back, 1);
+        await move(back, 0);
+        return {name:doc(0).querySelector('input').value, messages};
+        """, contentWorld: .page) as? [String: Any]
+        #expect(result?["name"] as? String == "Sunday picnic")
+        let messages = try #require(result?["messages"] as? [[String: String]])
+        #expect(messages.compactMap { LiveFrameMessage(body: $0) } == [1, 2, 1, 0].map { .flowMoved(flow.screens[$0].boardScreenId) })
+    }
+
+    @Test(arguments: [false, true]) func webKitRunsTheCapturedScreenAndRejectsAnUnknownHash(inFrame: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try prepare()
+        let runtime = try #require(engine.runtime)
+        try #require(await store.ensure(runtime.hash) { runtime })
+        guard case .ok(_, let html?, _, _, _, _, _, _) = engine.externalReply else {
+            Issue.record("Missing external document")
+            return
+        }
+        let escaped = html.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        let web = try await load(inFrame ? "<iframe srcdoc=\"\(escaped)\"></iframe>" : html, store: store)
+        let title = try await web.callAsyncJavaScript("""
+        const doc = document.querySelector('iframe')?.contentDocument ?? document;
+        for (let i = 0; i < 50 && !doc.querySelector('h1'); i++) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        return doc.querySelector('h1')?.textContent ?? doc.body.innerText;
         """, contentWorld: .page) as? String
         #expect(title == "Welcome")
         let failed = try await web.callAsyncJavaScript("""

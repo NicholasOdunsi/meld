@@ -10,6 +10,9 @@ struct LiveHostCommand: Equatable {
         case pickMode(enabled: Bool, epoch: Int)
         case selectElement(src: String, epoch: Int)
         case clearSelection
+        case flowBack(String)
+        case flowGo(String)
+        case flowUpdate(String, String)
     }
 
     let id: Int
@@ -84,7 +87,23 @@ final class LiveScreenSession {
 
     @ObservationIgnored private let roomID: String
     /// The screen this session shows ("ds-<id>" for a design screen). Not always the element's own screen.
-    @ObservationIgnored let boardScreenID: String
+    private(set) var boardScreenID: String
+    @ObservationIgnored var flowTargets: [LiveWarmTarget] = []
+    @ObservationIgnored var onFlowMoved: (@MainActor (String) -> Void)?
+    @ObservationIgnored private var members: [String: LiveFlowReply.Member] = [:]
+    @ObservationIgnored private var undoFlags: [String: (Bool, Bool)] = [:]
+    var inFlow: Bool { !members.isEmpty }
+
+    func containsScreen(_ id: String) -> Bool { id == boardScreenID || members[id] != nil }
+
+    func flowBack(to id: String) { enqueue(.flowBack(id)) }
+    func flowGo(to id: String) { enqueue(.flowGo(id)) }
+
+    var versionPages: [DesignVersionRefresh.Page] {
+        if !inFlow { return [.init(boardScreenID: boardScreenID, loadedVersionID: loadedVersionID)] }
+        return members.values.map { .init(boardScreenID: $0.boardScreenId, loadedVersionID: $0.versionId.uuidString) }
+    }
+
     /// The design version this page loaded. Nil until `open` finishes, and cleared while it reloads.
     @ObservationIgnored private(set) var loadedVersionID: String?
     /// False while this page is being replaced, so its old copy cannot become the new version's picture.
@@ -145,8 +164,64 @@ final class LiveScreenSession {
         await task.value
     }
 
+    private func openFlow(_ targets: [LiveWarmTarget]) async -> Bool {
+        var request = targets
+        for index in request.indices {
+            if let version = request[index].versionID.flatMap(UUID.init(uuidString:)) {
+                request[index].cached = await documents.read(versionID: version)
+            }
+        }
+        guard !Task.isCancelled, !isClosed,
+              let reply = await engine.liveOpenFlow(roomID: roomID, targets: request),
+              let first = reply.screens.first else { return false }
+        guard usingIt, reply.screens.map(\.boardScreenId) == request.map(\.boardScreenID),
+              zip(reply.screens, request).allSatisfy({ member, target in
+                  member.document != nil || (target.cached?.runtimeHash == member.runtimeHash
+                      && target.versionID.flatMap(UUID.init(uuidString:)) == member.versionId)
+              }),
+              await runtimes.ensure(first.runtimeHash, fetch: { [engine] in await engine.liveRuntime() }),
+              !Task.isCancelled, !isClosed else {
+            for member in reply.screens { _ = await engine.liveClose(session: member.session) }
+            return false
+        }
+        for member in reply.screens { members[member.boardScreenId] = member }
+        activate(first)
+        show(reply.host, hash: first.runtimeHash)
+        for member in reply.screens {
+            guard let html = member.document else { continue }
+            let page = CachedScreenDocument(runtimeHash: member.runtimeHash, document: html, kind: member.kind,
+                                            files: member.files, entry: member.entry, editable: member.editable)
+            await documents.save(page, versionID: member.versionId)
+        }
+        return true
+    }
+
+    private func activate(_ member: LiveFlowReply.Member) {
+        if !session.isEmpty {
+            members[boardScreenID]?.files = files
+            undoFlags[boardScreenID] = (canUndo, canRedo)
+        }
+        inspectID += 1
+        receive(.deselected)
+        boardScreenID = member.boardScreenId
+        loadedVersionID = member.versionId.uuidString.lowercased()
+        versionHint = loadedVersionID
+        session = member.session
+        kind = member.kind
+        files = member.files
+        entry = member.entry
+        editable = member.editable
+        (canUndo, canRedo) = undoFlags[boardScreenID] ?? (false, false)
+    }
+
     private func performOpen() async {
         state = .opening
+        if usingIt, !flowTargets.isEmpty {
+            let opened = await openFlow(flowTargets)
+            flowTargets = []
+            if opened { return }
+        }
+
         if let version = versionHint.flatMap(UUID.init(uuidString:)),
            let page = await documents.read(versionID: version), await runtimes.contains(page.runtimeHash) {
             guard !isClosed, !Task.isCancelled else { return }
@@ -230,15 +305,14 @@ final class LiveScreenSession {
         externalHash = nil
         paintTimeout?.cancel()
         attachment?.cancel()
-        let old = session
-        session = ""
+        let old = detachSessions()
         document = ""
         loadID += 1
         hasPainted = false
         state = .opening
         openTask = Task {
             if rejectRuntime { await runtimes.reject(hash) }
-            if !old.isEmpty { _ = await engine.liveClose(session: old) }
+            for id in old { _ = await engine.liveClose(session: id) }
             await requestOpen(external: false)
         }
     }
@@ -267,8 +341,9 @@ final class LiveScreenSession {
 
     func captureStill() async {
         guard acceptsStill, hasPainted, state == .live, let provider = stillProvider, let onStill else { return }
+        let screen = boardScreenID
         let html = await Self.first(within: Self.stillTimeout, provider)
-        guard acceptsStill, let html, !html.isEmpty else { return }
+        guard acceptsStill, screen == boardScreenID, let html, !html.isEmpty else { return }
         onStill(html)
     }
 
@@ -337,12 +412,22 @@ final class LiveScreenSession {
             }
         case .error(let message):
             guard !isClosed, state != .opening else { return }
+            if inFlow {
+                retryInline(rejectRuntime: false)
+                return
+            }
             if externalHash != nil, !ready {
                 retryInline(rejectRuntime: true)
                 return
             }
             state = .failed(message)
             onFailed?()
+        case .flowMoved(let id):
+            guard !isClosed, usingIt, id != boardScreenID, let member = members[id] else { return }
+            onFlowMoved?(id)
+            activate(member)
+            sendPick(enabled: false)
+            markPainted()
         case .goto(let key):
             guard !isClosed, usingIt else { return }
             onGoto?(key)
@@ -355,8 +440,9 @@ final class LiveScreenSession {
     func tweak(field: String, value: String, index: Int?) async -> TweakApply {
         if session.isEmpty { await attachment?.value }
         guard let src = picked?.src, !session.isEmpty, !isClosed, editable else { return .skipped }
+        let editing = session
         let result = await engine.liveTweak(session: session, src: src, field: field, value: value, index: index)
-        guard !isClosed, picked?.src == src else { return .skipped }
+        guard !isClosed, editing == session, picked?.src == src else { return .skipped }
         switch result {
         case .ok(let document, let next, let canUndo, let canRedo):
             apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
@@ -383,8 +469,9 @@ final class LiveScreenSession {
     func setCode(_ files: [String: String]) async -> LiveCodeResult {
         if session.isEmpty { await attachment?.value }
         guard !session.isEmpty, !isClosed, editable else { return .error("") }
+        let editing = session
         let result = await engine.liveSetCode(session: session, files: files)
-        guard !isClosed else { return result }
+        guard !isClosed, editing == session else { return result }
         if case .ok(let document) = result {
             self.files = files
             picked = nil
@@ -393,19 +480,34 @@ final class LiveScreenSession {
             tag = nil
             selectOnReady = nil
             solicitedSrc = nil
-            self.document = document
-            loadID += 1
+            updateDocument(document)
         }
         return result
+    }
+
+    private func updateDocument(_ html: String) {
+        if inFlow {
+            hostCommands.removeAll()
+            enqueue(.flowUpdate(boardScreenID, html))
+        } else {
+            document = html
+            loadID += 1
+        }
+    }
+
+    private func detachSessions() -> [String] {
+        let ids = inFlow ? members.values.map(\.session) : [session].filter { !$0.isEmpty }
+        session = ""
+        members = [:]
+        undoFlags = [:]
+        return ids
     }
 
     func close() async {
         isClosed = true
         stillTask?.cancel()
-        let id = session
-        session = ""
         cancelOpen()
-        if !id.isEmpty { _ = await engine.liveClose(session: id) }
+        for id in detachSessions() { _ = await engine.liveClose(session: id) }
     }
 
     /// Puts the screen back up after it stopped responding. The old engine session is closed first.
@@ -415,8 +517,7 @@ final class LiveScreenSession {
         cancelOpen()
         reloading = true
         defer { reloading = false }
-        let old = session
-        session = ""
+        let old = detachSessions()
         picked = nil
         fields = nil
         computed = nil
@@ -428,7 +529,7 @@ final class LiveScreenSession {
         loadID += 1
         state = .opening
         versionHint = versionID
-        if !old.isEmpty { _ = await engine.liveClose(session: old) }
+        for id in old { _ = await engine.liveClose(session: id) }
         guard !isClosed else { return }
         openTask = nil
         await open(urgent: true)
@@ -440,8 +541,9 @@ final class LiveScreenSession {
     private func history(undo: Bool) async {
         guard !session.isEmpty, !isClosed else { return }
         let src = picked?.src
+        let editing = session
         let result = await engine.liveHistory(session: session, undo: undo, src: src)
-        guard !isClosed, picked?.src == src else { return }
+        guard !isClosed, editing == session, picked?.src == src else { return }
         guard case .ok(let document, let next, let canUndo, let canRedo) = result else { return }
         apply(document: document, src: next, canUndo: canUndo, canRedo: canRedo, label: picked?.label ?? "")
     }
@@ -463,8 +565,7 @@ final class LiveScreenSession {
     private func apply(document: String, src: String?, canUndo: Bool, canRedo: Bool, label: String) {
         self.canUndo = canUndo
         self.canRedo = canRedo
-        self.document = document
-        loadID += 1
+        updateDocument(document)
         if let src {
             picked = (src, label)
             fields = nil
@@ -570,6 +671,8 @@ final class LiveScreenHost {
         return pages
     }
     @ObservationIgnored private let store: BoardStore
+    @ObservationIgnored private let documents: ScreenDocumentStore
+    @ObservationIgnored private let runtimes: RuntimeStore
     @ObservationIgnored private let engine: any LiveEngine
     /// A live screen's page, as the sleeping picture for the board screen with this id.
     @ObservationIgnored var onStill: (@MainActor (_ boardScreenID: String, _ html: String, _ loadedVersionID: String?) -> Void)?
@@ -585,13 +688,16 @@ final class LiveScreenHost {
     @ObservationIgnored private var reopening: Set<String> = []
     /// The flow screens last handed to the page to read ahead. Cleared when play stops.
     @ObservationIgnored private var warmedFlow: String?
+    @ObservationIgnored private var backTarget: String?
 
     private struct Arrival {
         var route: ScreenPlayRoute?
         var pageSize: CGSize?
     }
 
-    init(store: BoardStore, engine: any LiveEngine) {
+    init(store: BoardStore, engine: any LiveEngine, documents: ScreenDocumentStore = .shared, runtimes: RuntimeStore = .shared) {
+        self.documents = documents
+        self.runtimes = runtimes
         self.store = store
         self.engine = engine
     }
@@ -605,10 +711,7 @@ final class LiveScreenHost {
     /// Double-click: uses the screen, the same as ▶ on a sleeping screen. Stays in use if it already is.
     func use(_ elementID: String) {
         if let session, session.elementID == elementID, !session.isFailed {
-            if !session.usingIt {
-                session.usingIt = true
-                refreshPrepared()
-            }
+            if !session.usingIt { resumePlay(session) }
             return
         }
         store.tool = .select
@@ -620,15 +723,22 @@ final class LiveScreenHost {
     func use(_ elementID: String, on boardScreenID: String) {
         store.tool = .select
         store.select([elementID])
-        if let session, session.elementID == elementID, session.boardScreenID == boardScreenID, !session.isFailed {
-            if !session.usingIt {
-                session.usingIt = true
-                refreshPrepared()
-            }
+        if let session, session.elementID == elementID, session.containsScreen(boardScreenID), !session.isFailed {
+            if !session.usingIt { resumePlay(session) }
+            if session.boardScreenID != boardScreenID { session.flowGo(to: boardScreenID) }
             return
         }
         let painted = session?.elementID == elementID && session?.hasPainted == true && session?.isFailed != true
         show(boardScreenID, on: elementID, usingIt: true, route: nil, buffer: painted)
+    }
+
+    private func resumePlay(_ page: LiveScreenSession) {
+        if !page.inFlow, !flowMembers(startingAt: page.boardScreenID).isEmpty {
+            show(page.boardScreenID, on: page.elementID, usingIt: true, route: nil, buffer: false)
+        } else {
+            page.usingIt = true
+            refreshPrepared()
+        }
     }
 
     /// Edit: opens the tweak panel and element picking. A screen already open stays on its page.
@@ -665,21 +775,26 @@ final class LiveScreenHost {
     /// tweak mode. The screen is selected so its tweak panel follows, and Select becomes the tool.
     func togglePlay(_ elementID: String) {
         if let session, session.elementID == elementID, !session.isFailed {
-            if session.usingIt, let route, route.current != route.home {
+            guard session.usingIt else {
+                resumePlay(session)
+                return
+            }
+            if session.inFlow || !session.flowTargets.isEmpty {
+                show(route?.home ?? session.boardScreenID, on: elementID, usingIt: false, route: nil, buffer: false)
+                return
+            }
+            if let route, route.current != route.home {
                 let home = route.home
                 let painted = session.hasPainted
                 show(home, on: elementID, usingIt: false, route: nil, buffer: painted)
                 return
             }
-            if session.usingIt {
-                dropIncoming()
-                navigationError = nil
-                navigating = false
-                route = nil
-                releasePrepared()
-            }
-            session.usingIt.toggle()
-            if session.usingIt { refreshPrepared() }
+            dropIncoming()
+            navigationError = nil
+            navigating = false
+            route = nil
+            releasePrepared()
+            session.usingIt = false
             return
         }
         store.tool = .select
@@ -690,6 +805,12 @@ final class LiveScreenHost {
     /// ‹: the screen before, in the same box. The page that's up stays until the previous one has painted.
     func back(_ elementID: String) {
         guard let session, session.elementID == elementID, var route, let previous = route.goBack() else { return }
+        if session.inFlow, session.containsScreen(previous) {
+            guard backTarget == nil else { return }
+            backTarget = previous
+            session.flowBack(to: previous)
+            return
+        }
         show(previous, on: elementID, usingIt: true, route: route, buffer: true)
     }
 
@@ -783,7 +904,11 @@ final class LiveScreenHost {
     private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool, route nextRoute: ScreenPlayRoute?, buffer: Bool) {
         guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
         let size = Self.pageSize(of: boardScreenID, in: element, screens: screens())
-        let next = claimPrepared(boardScreenID) ?? makeSession(elementID: elementID, boardScreenID: boardScreenID)
+        let targets = usingIt && nextRoute == nil ? flowMembers(startingAt: boardScreenID) : []
+        let next = (targets.isEmpty ? claimPrepared(boardScreenID) : nil)
+            ?? makeSession(elementID: elementID, boardScreenID: boardScreenID)
+        next.flowTargets = targets
+        backTarget = nil
         // Set before opening, so the page's first "ready" already asks for the right mode.
         next.usingIt = usingIt
         connect(next, element: element)
@@ -904,11 +1029,19 @@ final class LiveScreenHost {
         LiveScreenSession(
             elementID: elementID, roomID: store.roomID, boardScreenID: boardScreenID,
             boardHTML: store.document.screens.first { $0.id == boardScreenID }?.html,
-            versionID: versionID(for: boardScreenID), engine: engine)
+            versionID: versionID(for: boardScreenID), engine: engine, documents: documents, runtimes: runtimes)
     }
 
     private func connect(_ next: LiveScreenSession, element: BoardElement) {
-        let boardScreenID = next.boardScreenID
+        next.onFlowMoved = { [weak self, weak next] id in
+            guard let self, let next, self.session === next else { return }
+            var path = self.route ?? ScreenPlayRoute(home: next.boardScreenID)
+            if self.backTarget == id { path.goBack() } else { path.go(to: id) }
+            self.backTarget = nil
+            self.route = path
+            self.navigationError = nil
+            self.pageSize = Self.pageSize(of: id, in: element, screens: self.screens())
+        }
         next.onSleep = { [weak self, weak next] in
             guard let self, let next else { return }
             if self.session === next {
@@ -948,9 +1081,10 @@ final class LiveScreenHost {
         // The element's own screen, and any design screen a flow card is showing. A page opened on an
         // older version does not get to write that copy over the version Canvas has now.
         let linked = BoardFactory.screenID(fromLink: element.link)
-        if boardScreenID == linked || boardScreenID.hasPrefix("ds-") {
+        if next.boardScreenID == linked || next.boardScreenID.hasPrefix("ds-") {
             next.onStill = { [weak self, weak next] html in
-                self?.onStill?(boardScreenID, html, next?.loadedVersionID)
+                guard let next else { return }
+                self?.onStill?(next.boardScreenID, html, next.loadedVersionID)
             }
         }
     }
@@ -969,12 +1103,12 @@ final class LiveScreenHost {
                 Task { await page.close() }
             }
         }
-        if let incoming, wanted.contains(incoming.boardScreenID.lowercased()) {
+        if let incoming, wanted.contains(where: incoming.containsScreen) {
             incoming.suppressStill()
             incoming.noteLoadedVersion(nil)
             dropIncoming()
         }
-        guard let session, wanted.contains(session.boardScreenID.lowercased()) else {
+        guard let session, wanted.contains(where: session.containsScreen) else {
             if !dropping.isEmpty { refreshPrepared() }
             return
         }
@@ -985,6 +1119,10 @@ final class LiveScreenHost {
         let page = session
         Task { [weak self, weak page] in
             guard let self, let page else { return }
+            if page.inFlow, page.usingIt {
+                self.backTarget = nil
+                page.flowTargets = self.flowMembers(startingAt: page.boardScreenID)
+            }
             await page.reload(versionID: self.versionID(for: page.boardScreenID))
             guard self.session === page, !page.isClosed, !page.isFailed else {
                 self.reopening.remove(key)
@@ -1014,7 +1152,7 @@ final class LiveScreenHost {
     }
 
     private func opened(_ page: LiveScreenSession) {
-        page.noteLoadedVersion(versionID(for: page.boardScreenID))
+        if !page.inFlow { page.noteLoadedVersion(versionID(for: page.boardScreenID)) }
     }
 
     private func versionID(for boardScreenID: String) -> String? {
@@ -1024,7 +1162,7 @@ final class LiveScreenHost {
 
     /// Opens the screens one tap away from the page on screen, and closes any that no longer are.
     private func refreshPrepared() {
-        guard let front = session, front.usingIt, !front.isFailed, !front.isClosed, front.state == .live else {
+        guard let front = session, !front.inFlow, front.usingIt, !front.isFailed, !front.isClosed, front.state == .live else {
             releasePrepared()
             return
         }
@@ -1072,7 +1210,7 @@ final class LiveScreenHost {
     }
 
     private func shouldKeepWarm(_ page: LiveScreenSession) -> Bool {
-        guard let front = session, front.usingIt, page !== front, page.boardScreenID != front.boardScreenID else { return false }
+        guard let front = session, !front.inFlow, !page.inFlow, front.usingIt, page !== front, page.boardScreenID != front.boardScreenID else { return false }
         guard !page.isFailed, !page.isClosed, page.state == .live else { return false }
         guard warmIDs(around: front).contains(page.boardScreenID) else { return false }
         guard !prepared.contains(where: { $0.boardScreenID == page.boardScreenID }) else { return false }
@@ -1101,18 +1239,21 @@ final class LiveScreenHost {
         return ids
     }
 
-    /// Every other screen in the flow this page belongs to. The page reads and compiles
-    /// them in the background. Only `preparedLimit` web views are opened.
-    private func prefetchFlow(around front: LiveScreenSession) {
+    private func flowMembers(startingAt start: String) -> [LiveWarmTarget] {
         let list = screens()
-        guard let flow = FlowHandoff.owningFlow(boardScreenID: front.boardScreenID, flows: flows(), screens: list) else { return }
-        var targets: [LiveWarmTarget] = []
+        guard let flow = FlowHandoff.owningFlow(boardScreenID: start, flows: flows(), screens: list) else { return [] }
+        var targets = [LiveWarmTarget(boardScreenID: start, versionID: versionID(for: start))]
         for item in flow.plan.screens {
-            guard let screen = list.first(where: { $0.screenKey == item.key }) else { continue }
+            guard let screen = ScreenPlayRoute.target(forKey: item.key, among: list) else { continue }
             let id = ScreenPlayRoute.boardScreenID(for: screen)
-            guard id != front.boardScreenID, !targets.contains(where: { $0.boardScreenID == id }) else { continue }
+            guard !targets.contains(where: { $0.boardScreenID == id }) else { continue }
             targets.append(LiveWarmTarget(boardScreenID: id, versionID: screen.versionID))
         }
+        return (2...12).contains(targets.count) ? targets : []
+    }
+
+    private func prefetchFlow(around front: LiveScreenSession) {
+        let targets = Array(flowMembers(startingAt: front.boardScreenID).dropFirst())
         guard !targets.isEmpty else { return }
         let key = targets.map(\.boardScreenID).joined(separator: "\n")
         guard key != warmedFlow else { return }

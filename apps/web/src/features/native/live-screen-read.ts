@@ -56,53 +56,85 @@ export async function readLiveScreen(
       if (!parsed.data) return { status: "absent" };
       screenId = parsed.data;
     }
-    const screenQuery = await client.from("design_screens")
-      .select("id, name, state, current_version_id, form_factor, layout_id")
-      .eq("id", screenId).eq("room_id", roomId).is("deleted_at", null).maybeSingle();
-    const screen = ScreenRow.safeParse(screenQuery.data);
-    if (screenQuery.error || !screen.success || screen.data.state !== "built" || !screen.data.current_version_id) {
-      return { status: "error" };
-    }
-    const versionQuery = await client.from("design_screen_versions")
+    const [record] = await readDesignScreens(client, roomId, [screenId], false);
+    return record;
+  } catch {
+    return { status: "error" };
+  }
+}
+
+export const FlowIds = z.array(BoardId).min(1).max(12);
+
+// Flow members are design screens. Board-only ids still use the single open's conversion path.
+export async function readLiveFlow(roomId: string, ids: string[], headers: Headers): Promise<LiveScreenRecord[]> {
+  if (!Id.safeParse(roomId).success || !FlowIds.safeParse(ids).success) return ids.map(() => ({ status: "error" }));
+  try {
+    return await readDesignScreens(await createClient(headers), roomId, ids.map(designScreenIdFromBoardId), true);
+  } catch {
+    return ids.map(() => ({ status: "error" }));
+  }
+}
+
+async function readDesignScreens(
+  client: Awaited<ReturnType<typeof createClient>>, roomId: string, ids: (string | null)[], flow: boolean,
+): Promise<LiveScreenRecord[]> {
+  const wanted = ids.filter((id): id is string => id !== null);
+  if (!wanted.length) return ids.map(() => ({ status: "absent" }));
+  const rows = await client.from("design_screens")
+    .select("id, name, state, current_version_id, form_factor, layout_id, screen_key")
+    .eq("room_id", roomId).is("deleted_at", null).in("id", wanted);
+  if (rows.error) throw rows.error;
+  const screens = z.array(ScreenRow.extend({ screen_key: z.string().nullable() })).parse(rows.data);
+  const byId = new Map(screens.map(row => [row.id, row]));
+  const versionIds = screens.flatMap(row => row.current_version_id ? [row.current_version_id] : []);
+  const versions = new Map<string, z.infer<typeof VersionRow>>();
+  if (versionIds.length) {
+    const result = await client.from("design_screen_versions")
       .select("id, screen_id, source_kind, files, entry, markup, styles, script, actions_json")
-      .eq("id", screen.data.current_version_id).eq("room_id", roomId).eq("screen_id", screenId).maybeSingle();
-    const version = VersionRow.safeParse(versionQuery.data);
-    if (versionQuery.error || !version.success || version.data.screen_id !== screen.data.id) return { status: "error" };
-    const base = { versionId: version.data.id, screenId: screen.data.id };
-    if (version.data.source_kind !== "legacy") {
+      .eq("room_id", roomId).in("id", versionIds);
+    if (result.error) throw result.error;
+    for (const row of z.array(VersionRow).parse(result.data)) versions.set(row.id, row);
+  }
+  const legacy = screens.filter(row => row.current_version_id && versions.get(row.current_version_id)?.source_kind === "legacy");
+  // The flow resolves its own keys. Other keys stay on the action for the Mac to follow.
+  let keys: z.infer<typeof KeyRow>[] = screens;
+  if (!flow && legacy.length) {
+    const result = await client.from("design_screens").select("id, screen_key").eq("room_id", roomId).is("deleted_at", null);
+    if (result.error) throw result.error;
+    keys = z.array(KeyRow).parse(result.data);
+  }
+  const keyToScreenId = new Map(keys.flatMap(row => row.screen_key ? [[row.screen_key, row.id] as const] : []));
+  const result = await fetchCanvasLayoutsById(client, roomId, legacy.flatMap(row => row.layout_id ? [row.layout_id] : []), keyToScreenId);
+  if (!result.ok) return ids.map(() => ({ status: "error" }));
+  const layouts = result.data;
+  return ids.map((id): LiveScreenRecord => {
+    const screen = id && byId.get(id);
+    if (!screen) return { status: flow ? "absent" : "error" };
+    const version = screen.current_version_id && versions.get(screen.current_version_id);
+    if (screen.state !== "built" || !version || version.screen_id !== screen.id) return { status: "error" };
+    const base = { versionId: version.id, screenId: screen.id };
+    if (version.source_kind !== "legacy") {
       const source = ScreenSourceSchema.safeParse({
-        kind: version.data.source_kind, files: version.data.files, entry: version.data.entry,
+        kind: version.source_kind, files: version.files, entry: version.entry,
       });
       if (!source.success) return { status: "error" };
       return { status: "ok", ...base, legacy: false, source: source.data };
     }
-    if (version.data.markup === null || version.data.styles === null) return { status: "error" };
-    const keysQuery = await client.from("design_screens")
-      .select("id, screen_key").eq("room_id", roomId).is("deleted_at", null);
-    if (keysQuery.error) return { status: "error" };
-    const keys = z.array(KeyRow).safeParse(keysQuery.data);
-    if (!keys.success) return { status: "error" };
-    const keyToScreenId = new Map(keys.data.flatMap((row) => row.screen_key ? [[row.screen_key, row.id] as const] : []));
-    // The same layout read the canvas list uses, so a shell resolves here exactly as it does there.
-    const layouts = await fetchCanvasLayoutsById(
-      client, roomId, screen.data.layout_id ? [screen.data.layout_id] : [], keyToScreenId);
-    if (!layouts.ok) return { status: "error" };
-    const layout = screen.data.layout_id ? layouts.data.get(screen.data.layout_id)?.layout ?? null : null;
+    if (version.markup === null || version.styles === null) return { status: "error" };
+    const layout = screen.layout_id ? layouts.get(screen.layout_id)?.layout ?? null : null;
     return {
       status: "ok",
       ...base,
       legacy: true,
-      name: screen.data.name,
-      formFactor: screen.data.form_factor,
+      name: screen.name,
+      formFactor: screen.form_factor,
       preview: {
-        markup: version.data.markup,
-        styles: version.data.styles,
-        script: version.data.script,
-        actions: resolveActionTargets(version.data.actions_json ?? [], { keyToScreenId }),
+        markup: version.markup,
+        styles: version.styles,
+        script: version.script,
+        actions: resolveActionTargets(version.actions_json ?? [], { keyToScreenId }),
       },
       layout,
     };
-  } catch {
-    return { status: "error" };
-  }
+  });
 }

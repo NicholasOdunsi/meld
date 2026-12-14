@@ -313,7 +313,7 @@ struct NativeCanvasView: View {
         var pages: [DesignVersionRefresh.Page] = []
         func add(_ page: LiveScreenSession?) {
             guard let page else { return }
-            pages.append(.init(boardScreenID: page.boardScreenID, loadedVersionID: page.loadedVersionID))
+            pages.append(contentsOf: page.versionPages)
         }
         add(live.session)
         add(live.incoming)
