@@ -5,6 +5,7 @@ import { z } from "zod";
 import { resolveAgentReadiness } from "@/features/ai/agent-readiness";
 import { cancelAITask } from "@/features/ai/task-service";
 import { createClient } from "@/lib/supabase/server";
+import { walyStepInstruction } from "./waly-step-instruction";
 
 const HistoryItem = z.object({
   tool: z.string().max(40),
@@ -22,37 +23,8 @@ const Input = z.object({
 // Keep in step with the connector's waly_step timeout and the Mac's bridge race.
 const DEADLINE_MS = 30_000;
 const POLL_MS = 400;
-const MAX_INSTRUCTION = 20_000;
 
-type StepInput = z.infer<typeof Input>;
 
-/** The task instruction, trimmed until it fits the 20_000 character column. */
-export function walyStepInstruction(input: StepInput): string | null {
-  let snapshot = input.snapshot;
-  let history = input.history.map((item) => ({ ...item }));
-  const build = () => JSON.stringify({ request: input.request, snapshot, history });
-  let text = build();
-  while (text.length > MAX_INSTRUCTION && snapshot.length > 4_000) {
-    snapshot = snapshot.slice(0, Math.max(4_000, snapshot.length - 500));
-    text = build();
-  }
-  while (text.length > MAX_INSTRUCTION && history.some((item) => item.detail.length > 200)) {
-    const longest = history.reduce((best, item, index) => (
-      item.detail.length > history[best].detail.length ? index : best
-    ), 0);
-    history[longest] = {
-      ...history[longest],
-      detail: history[longest].detail.slice(0, Math.max(200, history[longest].detail.length - 500)),
-    };
-    text = build();
-  }
-  while (text.length > MAX_INSTRUCTION && history.length > 0) {
-    history = history.slice(1);
-    text = build();
-  }
-  if (text.length > MAX_INSTRUCTION) return null;
-  return text;
-}
 
 export async function routeWalyStep(input: unknown): Promise<WalyStepResult | null> {
   const parsed = Input.safeParse(input);

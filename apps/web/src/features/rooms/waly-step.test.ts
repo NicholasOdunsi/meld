@@ -9,7 +9,8 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
 vi.mock("@/features/ai/agent-readiness", () => ({ resolveAgentReadiness: mocks.resolveAgentReadiness }));
 vi.mock("@/features/ai/task-service", () => ({ cancelAITask: mocks.cancelAITask }));
 
-import { routeWalyStep, walyStepInstruction } from "./waly-step";
+import { routeWalyStep } from "./waly-step";
+import { walyStepInstruction } from "./waly-step-instruction";
 
 const input = {
   roomId: "40000000-0000-4000-8000-000000000001",
