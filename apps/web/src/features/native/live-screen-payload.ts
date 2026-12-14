@@ -19,7 +19,9 @@ const LayoutSchema = z.object({
   actions: z.array(DesignScreenActionSchema),
 }).strict();
 
-export const LiveScreenRecordSchema = z.discriminatedUnion("status", [
+// A plain union: two of these share status "ok" (told apart by `legacy`), which a
+// discriminated union on "status" refuses to build.
+export const LiveScreenRecordSchema = z.union([
   z.object({
     status: z.literal("ok"),
     versionId: Id,
