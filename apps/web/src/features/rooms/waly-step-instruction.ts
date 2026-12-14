@@ -6,13 +6,19 @@ type StepInput = {
   request: string;
   snapshot: string;
   history: { tool: string; ok: boolean; detail: string }[];
+  check?: string | null;
 };
 
 /** The task instruction, trimmed until it fits the 20_000 character column. */
 export function walyStepInstruction(input: StepInput): string | null {
   let snapshot = input.snapshot;
   let history = input.history.map((item) => ({ ...item }));
-  const build = () => JSON.stringify({ request: input.request, snapshot, history });
+  const build = () => JSON.stringify({
+    request: input.request,
+    snapshot,
+    history,
+    ...(input.check ? { check: input.check } : {}),
+  });
   let text = build();
   while (text.length > MAX_INSTRUCTION && snapshot.length > 4_000) {
     snapshot = snapshot.slice(0, Math.max(4_000, snapshot.length - 500));

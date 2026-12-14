@@ -256,8 +256,24 @@ struct WalyControllerTests {
         waly.tap(); await waly.settle() // ask for something else
         #expect(waly.cancels == cancels)
         #expect(!waly.isCurrent(session)) // the bubble is the new request's now
-        waly.cancel() // esc
+        waly.cancel() // esc while listening: the background job is not the focused one
         #expect(waly.cancels == cancels + 1)
+        #expect(!waly.isStopped(session))
+    }
+
+    @Test func escCancelsTheFocusedJobAndLeavesTheOtherRunning() {
+        let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap); waly.apply(.working)
+        let session = waly.session
+        #expect(waly.beginJob(session: session, title: "Plan A Picnic", tool: "design_flow",
+                              targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Planning…"))
+        #expect(waly.beginJob(session: session + 9, title: "Fonts", tool: "make_board",
+                              targets: [], progress: "Making…"))
+        waly.cancel()
+        #expect(waly.isStopped(session))
+        #expect(waly.jobs.running.map(\.title) == ["Fonts"])
+        waly.cancelAll()
+        #expect(waly.jobs.running.isEmpty)
     }
 
     @Test func progressUpdatesAreNotReadAloud() {

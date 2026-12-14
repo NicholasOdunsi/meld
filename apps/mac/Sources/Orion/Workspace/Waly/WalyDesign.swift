@@ -194,10 +194,11 @@ enum WalyDesign {
         guard !screens.isEmpty else { return }
         let progress = screens.count > 1 ? "Updating \(screens.count) screens…" : nil
         for screen in screens {
-            guard waly.isCurrent(session), !Task.isCancelled else { return }
+            guard !waly.isStopped(session), !Task.isCancelled else { return }
             await generate(instruction, title: nil, screen: screen, roomID: roomID, frame: frame,
                            model: model, waly: waly, session: session, banner: progress, poll: poll)
-            if waly.state == .needsYou || !waly.isCurrent(session) { return }
+            if waly.isStopped(session) { return }
+            if waly.isCurrent(session), waly.state == .needsYou { return }
         }
     }
 
@@ -205,25 +206,26 @@ enum WalyDesign {
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
                          frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                         banner: String? = nil, poll: Duration = .seconds(2)) async {
+                         banner: String? = nil, poll: Duration = .seconds(2), reports: Bool = true) async {
         guard let screen else {
             await designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
-                             waly: waly, session: session, poll: poll)
+                             waly: waly, session: session, poll: poll, reports: reports)
             return
         }
-        let cancels = waly.cancels
         /// Still wanted: no esc, same project. Summoning Waly for something else doesn't stop it.
-        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         /// Waly's bubble still belongs to this job.
-        func owns() -> Bool { waly.isCurrent(session) }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
         func fail(_ text: String) {
-            guard current() else { return }
+            waly.noteJobFailure(session: session, text)
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
 
-        guard current() else { return }
+        guard wanted() else { return }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Canvas.")
@@ -233,14 +235,19 @@ enum WalyDesign {
             fail("That screen is already updating. Try again when it finishes.")
             return
         }
-        waly.apply(.working)
         let action = banner ?? "Updating \(screen.name)…"
         let started = ContinuousClock.now
         func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
-        waly.say(.init(text: progress(), style: .bubble))
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            let name = screen.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            waly.beginJob(session: session, title: name.isEmpty ? "that screen" : name, tool: "edit_screen",
+                          targets: [WalyJobTarget(kind: .screen, id: screen.id)], progress: progress())
+        }
+        if owns() { waly.apply(.working) }
+        waly.noteJobProgress(session: session, progress(), speak: true)
         let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                name: nil, screenID: screen.id)
-        guard current() else { return }
+        guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }
             else { fail("The design couldn’t be started. Try again.") }
@@ -268,7 +275,9 @@ enum WalyDesign {
                 }
                 guard owns() else {
                     // You moved on to something else: the screen is on Canvas; don't pull you away.
-                    if waly.state == .resting { waly.say(.pill("Updated \(screen.name) on Canvas")) }
+                    if reports, !waly.state.isListening, waly.state != .working {
+                        waly.say(.pill("Updated \(screen.name) on Canvas"))
+                    }
                     return
                 }
                 model.request(.canvas)
@@ -281,15 +290,17 @@ enum WalyDesign {
                 } else {
                     frame.focusWorkspaceScreen(screenID, roomID: roomID)
                 }
-                waly.say(.pill("Updated \(screen.name) on Canvas"))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill("Updated \(screen.name) on Canvas"))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)
                 return
             case .queued, .pending:
                 try? await Task.sleep(for: poll)
-                if current() { waly.updateProgress(progress()) }
+                waly.noteJobProgress(session: session, progress(), speak: false)
             }
         }
         fail("The design is taking longer than expected. Check Canvas for the result.")
@@ -298,29 +309,35 @@ enum WalyDesign {
     /// Plan the flow (reading the project's plan doc), then build it: "Planning <name>…" →
     /// "Designing N screens… (k of N ready)" → "Added <name> to Canvas", then focus the flow card.
     static func designFlow(_ instruction: String, title: String?, roomID: String, frame: FrameModel,
-                           model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration) async {
-        let cancels = waly.cancels
-        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
-        func owns() -> Bool { waly.isCurrent(session) }
+                           model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration,
+                           reports: Bool = true) async {
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
         func fail(_ text: String) {
-            guard current() else { return }
+            waly.noteJobFailure(session: session, text)
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
 
-        guard current() else { return }
+        guard wanted() else { return }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Canvas.")
             return
         }
-        waly.apply(.working)
         var action = planningText(title)
         var typical = "1–2 minutes"
         let started = ContinuousClock.now
         func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: typical) }
-        waly.say(.init(text: progress(), style: .bubble))
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            let name = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "your flow"
+            waly.beginJob(session: session, title: name, tool: "design_flow", targets: [], progress: progress())
+        }
+        if owns() { waly.apply(.working) }
+        waly.noteJobProgress(session: session, progress(), speak: true)
         let open = model.docs.current?.doc
         let projectDocs = model.docs.documents.entries.map { entry in
             ProjectDoc(title: entry.doc.title, text: entry.doc.body,
@@ -331,7 +348,7 @@ enum WalyDesign {
                           projectDocs: projectDocs)
         let start = await frame.startWalyDesignFlow(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                     docTitle: doc?.title, docText: doc?.text)
-        guard current() else { return }
+        guard wanted() else { return }
         guard case .queued(let flowID, _) = start else {
             if case .failed(let message) = start { fail(message) }
             else { fail("The flow couldn’t be started. Try again.") }
@@ -355,7 +372,7 @@ enum WalyDesign {
                 }
                 guard owns() else {
                     // You moved on to something else: the flow is on Canvas; don't pull you away.
-                    if waly.state == .resting { waly.say(.pill(pill)) }
+                    if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
                     return
                 }
                 model.request(.canvas)
@@ -371,8 +388,10 @@ enum WalyDesign {
                         frame.focusWorkspaceScreen(first, roomID: roomID)
                     }
                 }
-                waly.say(.pill(pill))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill(pill))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)
@@ -386,7 +405,7 @@ enum WalyDesign {
             case .queued, .planning:
                 break
             }
-            if current() { waly.updateProgress(progress()) }
+            waly.noteJobProgress(session: session, progress(), speak: false)
             try? await Task.sleep(for: poll)
         }
         fail("The flow is taking longer than expected. Check Canvas for the result.")
@@ -396,34 +415,39 @@ enum WalyDesign {
     /// and the open doc. Not a flow, and not app screens.
     static func board(_ request: String, title: String?, brief: String, roomID: String,
                       frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                      poll: Duration = .seconds(2)) async {
-        let cancels = waly.cancels
-        func wanted() -> Bool { !Task.isCancelled && waly.cancels == cancels && frame.visibleStream?.roomID == roomID }
-        func owns() -> Bool { waly.isCurrent(session) }
+                      poll: Duration = .seconds(2), reports: Bool = true) async {
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
         func fail(_ text: String) {
-            guard current() else { return }
+            waly.noteJobFailure(session: session, text)
+            guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
             waly.apply(.needsYou)
         }
 
-        guard current() else { return }
+        guard wanted() else { return }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Canvas.")
             return
         }
-        waly.apply(.working)
         let action = boardMakingText(title)
         let started = ContinuousClock.now
         func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
-        waly.say(.init(text: progress(), style: .bubble))
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            let name = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "your board"
+            waly.beginJob(session: session, title: name, tool: "make_board", targets: [], progress: progress())
+        }
+        if owns() { waly.apply(.working) }
+        waly.noteJobProgress(session: session, progress(), speak: true)
         let open = model.docs.current?.doc
         let instruction = boardInstruction(request, brief: brief, docTitle: open?.title, docText: open?.body,
                                           docsFocused: model.focused == .docs && model.droppedFile == nil)
         let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                name: boardLabel(title), screenID: nil)
-        guard current() else { return }
+        guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }
             else { fail("The design couldn’t be started. Try again.") }
@@ -451,7 +475,7 @@ enum WalyDesign {
                 }
                 let pill = boardAddedText(title)
                 guard owns() else {
-                    if waly.state == .resting { waly.say(.pill(pill)) }
+                    if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
                     return
                 }
                 model.request(.canvas)
@@ -464,15 +488,17 @@ enum WalyDesign {
                 } else {
                     frame.focusWorkspaceScreen(screenID, roomID: roomID)
                 }
-                waly.say(.pill(pill))
-                waly.apply(.done)
+                if reports {
+                    waly.say(.pill(pill))
+                    waly.apply(.done)
+                }
                 return
             case .failed(let message):
                 fail(message)
                 return
             case .queued, .pending:
                 try? await Task.sleep(for: poll)
-                if current() { waly.updateProgress(progress()) }
+                waly.noteJobProgress(session: session, progress(), speak: false)
             }
         }
         fail("The board is taking longer than expected. Check Canvas for the result.")

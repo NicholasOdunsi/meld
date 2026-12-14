@@ -8,6 +8,11 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("Follow the project's plan doc.");
     expect(prompt).toContain("Reuse existing screens.");
     expect(prompt).toContain("Boards are not app screens.");
+    expect(prompt).toContain("Every part the owner asked for becomes at least one step.");
+    expect(prompt).toContain("Never replace a requested action with focus or open.");
+    expect(prompt).toContain("Running jobs listed in the snapshot are already happening.");
+    expect(prompt).toContain("When check is present, answer only that question.");
+    expect(prompt).toContain("When check is present, return only the steps that are still missing");
     expect(prompt).toContain("Prefer acting over asking.");
     expect(prompt).toContain("Ask only for deletions or true ambiguity.");
     expect(prompt).toContain("Keep say to one short sentence in the owner's language");

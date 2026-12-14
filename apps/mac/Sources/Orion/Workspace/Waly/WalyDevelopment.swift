@@ -79,7 +79,8 @@ enum WalyDevelopment {
     }
 
     static func showSiteOnCanvas(frame: FrameModel, model: WorkspaceModel, waly: WalyController,
-                                 session: Int, checkLoadedSite: ((URL) async -> Bool)? = nil) async {
+                                 session: Int, checkLoadedSite: ((URL) async -> Bool)? = nil,
+                                 reports: Bool = true) async {
         model.dismissWalyActions()
         guard let stream = frame.visibleStream else {
             waly.say(.init(text: "Wait for this project to load, then try again.", style: .bubble))
@@ -109,8 +110,10 @@ enum WalyDevelopment {
         guard waly.isCurrent(session), !Task.isCancelled, frame.visibleStream?.roomID == stream.roomID else { return }
         if let preview,
            frame.showBuildInCanvas(preview.starID, roomID: preview.roomID, liveURL: preview.url) {
-            waly.say(.pill("Site open on Canvas"))
-            waly.apply(.done)
+            if reports {
+                waly.say(.pill("Site open on Canvas"))
+                waly.apply(.done)
+            }
         } else {
             model.setupPurpose = .canvas
             model.developmentSetup = .siteNotRunning

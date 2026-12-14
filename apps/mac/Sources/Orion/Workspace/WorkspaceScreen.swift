@@ -119,7 +119,7 @@ struct WorkspaceScreen: View {
         .onChange(of: projectID, initial: true) { _, _ in
             isToolStripExpanded = true
             toolDrag = nil
-            waly.cancel()
+            waly.cancelAll()
             model.clearFocus()
             rootFocused = true
         }
@@ -141,6 +141,10 @@ struct WorkspaceScreen: View {
             }
             frame.siteFlowMapper.onFailure = { [weak controller] in
                 controller?.say(.init(text: "I couldn't map this site's pages", style: .bubble))
+            }
+            controller.onOpenResult = { focus in
+                guard let project = frame.currentProject else { return }
+                Self.openWalyResult(focus, frame: frame, model: frame.workspace(for: project.id))
             }
             controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller, let project = frame.currentProject else { return }
@@ -352,7 +356,7 @@ struct WorkspaceScreen: View {
         }
         // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
         .onDisappear {
-            waly.cancel()
+            waly.cancelAll()
             waly.onSend = nil
             waly.onRunSiteOnCanvas = nil
             waly.takePendingQuestion = nil
@@ -382,6 +386,41 @@ struct WorkspaceScreen: View {
             else { return .ignored }
             model.request(tool)
             return .handled
+        }
+    }
+
+    /// A click on Waly's result opens the screen, doc, or canvas it named.
+    @MainActor
+    private static func openWalyResult(_ focus: WalyResultFocus, frame: FrameModel, model: WorkspaceModel) {
+        guard let roomID = frame.visibleStream?.roomID else { return }
+        switch focus {
+        case .none:
+            break
+        case .canvas:
+            model.request(.canvas)
+        case .docs:
+            model.request(.docs)
+            model.focused = .docs
+        case .screen(let id):
+            model.request(.canvas)
+            frame.focusWorkspaceScreen(id, roomID: roomID)
+        case .doc(let id):
+            let needle = id.lowercased()
+            if let entry = model.docs.documents.entries.first(where: { $0.id.uuidString.lowercased() == needle }) {
+                _ = model.docs.selectNow(entry.id)
+            }
+            model.request(.docs)
+            model.focused = .docs
+        case .flow(let id):
+            model.request(.canvas)
+            let needle = id.lowercased()
+            let flow = frame.visibleStream?.flows.first {
+                $0.id.lowercased() == needle || $0.name.lowercased() == needle
+            }
+            if let key = flow?.plan.screens.first?.key,
+               let screen = frame.visibleStream?.screens.first(where: { $0.screenKey == key }) {
+                frame.focusWorkspaceScreen(screen.id, roomID: roomID)
+            }
         }
     }
 

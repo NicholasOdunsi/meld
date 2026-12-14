@@ -58,6 +58,16 @@ it("returns null without a task when the request is empty", async () => {
   expect(rpc).not.toHaveBeenCalled();
 });
 
+it("puts the completeness question in the instruction and leaves it out otherwise", () => {
+  const question = "Has every part of the request been done? If not, return only the missing steps; if yes, return no steps and done=true.";
+  const withCheck = walyStepInstruction({ ...input, check: question });
+  expect(withCheck).toContain(question);
+  expect(JSON.parse(withCheck ?? "{}").check).toBe(question);
+  const plain = walyStepInstruction(input);
+  expect(plain).not.toContain("Has every part");
+  expect(JSON.parse(plain ?? "{}").check).toBeUndefined();
+});
+
 it("shrinks the snapshot and history until the instruction fits", () => {
   const instruction = walyStepInstruction({
     ...input,

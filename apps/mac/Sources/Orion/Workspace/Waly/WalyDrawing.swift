@@ -5,39 +5,45 @@ import OrionAppCore
 enum WalyDrawing {
     /// `native` is the Settings switch, read once when the drawing starts.
     static func draw(_ instruction: String, roomID: String, frame: FrameModel, model: WorkspaceModel,
-                     waly: WalyController, session: Int, native: Bool = NativeCanvas.isOn) async {
-        func current() -> Bool {
-            !Task.isCancelled && waly.isCurrent(session) && frame.workspaceCanvasRoomID == roomID
+                     waly: WalyController, session: Int, native: Bool = NativeCanvas.isOn, reports: Bool = true) async {
+        func wanted() -> Bool {
+            !Task.isCancelled && !waly.isStopped(session) && frame.workspaceCanvasRoomID == roomID
         }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
+        defer { waly.endJob(session: session) }
         func fail(_ message: String) {
-            guard current() else { return }
+            waly.noteJobFailure(session: session, message)
+            guard reports, owns() else { return }
             waly.say(.init(text: message, style: .bubble))
             waly.apply(.needsYou)
         }
 
-        guard current() else { return }
+        guard wanted() else { return }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Canvas.")
             return
         }
 
-        waly.apply(.working)
-        waly.say(.init(text: "Drawing on Canvas…", style: .bubble))
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            waly.beginJob(session: session, title: "your drawing", tool: "draw", targets: [], progress: "Drawing on Canvas…")
+        }
+        if owns() { waly.apply(.working) }
+        model.request(.canvas)
+        waly.noteJobProgress(session: session, "Drawing on Canvas…", speak: true)
         let started = await frame.startWalyDrawing(roomID: roomID, instruction: instruction)
-        guard current() else { return }
+        guard wanted() else { return }
         guard case .queued(let taskID) = started else {
             if case .failed(let message) = started { fail(message) }
             else { fail("I couldn’t start the drawing. Try again.") }
             return
         }
-        model.request(.canvas)
         let deadline = ContinuousClock.now + .seconds(150)
         var placedOnBoard = false
-        poll: while current(), ContinuousClock.now < deadline, model.panes.tools.contains(.canvas) {
+        poll: while wanted(), ContinuousClock.now < deadline, model.panes.tools.contains(.canvas) {
             if native {
                 let fetched = await frame.walyDrawingResult(roomID: roomID, taskID: taskID)
-                guard current() else { return }
+                guard wanted() else { return }
                 switch fetched {
                 case .ready(let drawing):
                     if place(drawing, taskID: taskID, on: frame.boardStore(for: roomID)) {
@@ -54,7 +60,7 @@ enum WalyDrawing {
                 }
             } else {
                 let status = await frame.applyWalyDrawing(roomID: roomID, taskID: taskID)
-                guard current() else { return }
+                guard wanted() else { return }
                 switch status {
                 case .saved:
                     placedOnBoard = true
@@ -68,8 +74,12 @@ enum WalyDrawing {
             }
         }
         if placedOnBoard {
-            waly.say(.pill("Added your drawing to Canvas"))
-            waly.apply(.done)
+            if reports, owns() {
+                waly.say(.pill("Added your drawing to Canvas"))
+                waly.apply(.done)
+            } else if reports, !waly.state.isListening, waly.state != .working {
+                waly.say(.pill("Added your drawing to Canvas"))
+            }
             return
         }
         if !model.panes.tools.contains(.canvas) {

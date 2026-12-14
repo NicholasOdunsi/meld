@@ -105,6 +105,7 @@ describe("Waly step contract", () => {
       "colours-and-fonts",
       "onboarding-flow",
       "write-then-design",
+      "colours-doc-then-board",
       "show-site",
       "make-this-red",
     ]);

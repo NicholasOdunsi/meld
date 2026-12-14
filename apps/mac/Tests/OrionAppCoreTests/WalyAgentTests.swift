@@ -99,6 +99,22 @@ struct WalyProjectSnapshotTests {
         ))
         #expect(text.contains("Recent: \"make it blue\" → edit_element"))
     }
+
+    @Test func listsRunningJobsAheadOfOlderNotes() {
+        let text = WalyProjectSnapshot.render(WalySnapshotInput(
+            projectName: "Pocket Picnic",
+            recent: [WalyRecentRequest(request: "make it blue", did: "edit_element")],
+            jobs: [
+                WalySnapshotJob(title: "Plan A Picnic", tool: "design_flow"),
+                WalySnapshotJob(title: "Fonts", tool: "make_board"),
+            ]
+        ))
+        #expect(text.contains("Running: Plan A Picnic (design_flow), Fonts (make_board)."))
+        let running = text.range(of: "Running:")
+        let recent = text.range(of: "Recent:")
+        #expect(running != nil && recent != nil)
+        if let running, let recent { #expect(running.lowerBound < recent.lowerBound) }
+    }
 }
 
 struct WalyStepPlanTests {
@@ -107,6 +123,7 @@ struct WalyStepPlanTests {
             (#"{"say":"I'll put your colours and fonts on the canvas.","steps":[{"tool":"make_board","brief":"Show the project's colours and fonts as one visual board.","title":"Colours and fonts"}],"done":true}"#, ["make_board"]),
             (#"{"say":"I'll plan onboarding.","steps":[{"tool":"design_flow","brief":"A proper onboarding flow.","title":"Onboarding","docIds":["doc-picnic"],"reuseKeys":["choose-your-vibe"],"endOn":"home"}],"done":true}"#, ["design_flow"]),
             (#"{"say":"I'll write the plan, then design the flow.","steps":[{"tool":"write_doc","brief":"A plan.","title":"Picnic plan"},{"tool":"design_flow","brief":"The flow.","title":"Picnic","docIds":[],"reuseKeys":[],"endOn":null}],"done":true}"#, ["write_doc", "design_flow"]),
+            (#"{"say":"I'll write a short doc about the colours, then put the design system on the canvas.","steps":[{"tool":"write_doc","brief":"A short doc about the colours.","title":"Colours"},{"tool":"make_board","brief":"Show the design system as one visual board.","title":"Design system"}],"done":true}"#, ["write_doc", "make_board"]),
             (#"{"say":"I'll open the site.","steps":[{"tool":"show_site"}],"done":true}"#, ["show_site"]),
             (##"{"say":"I'll make that red.","steps":[{"tool":"edit_element","edit":{"kind":"color","value":"#ef4444","snippet":null,"position":null}}],"done":true}"##, ["edit_element"]),
         ]
@@ -144,7 +161,7 @@ struct WalyAgentLoopTests {
             let stop = await WalyAgentLoop.run(
                 request: "request",
                 snapshot: { "Project: Pocket Picnic" },
-                plan: { _, _, _ in plan },
+                plan: { _, _, _, _ in plan },
                 perform: { step in
                     dispatched.append(step.tool)
                     return .ok("ok")
@@ -163,7 +180,7 @@ struct WalyAgentLoopTests {
         let stop = await WalyAgentLoop.run(
             request: "onboarding",
             snapshot: { "Project: Pocket Picnic" },
-            plan: { _, _, history in
+            plan: { _, _, history, _ in
                 round += 1
                 if round == 1 {
                     return WalyStepPlan(say: "Reading the plan.", steps: [.readDoc(id: "doc"), .showSite], done: true)
@@ -191,7 +208,7 @@ struct WalyAgentLoopTests {
         let stop = await WalyAgentLoop.run(
             request: "fix it",
             snapshot: { "" },
-            plan: { _, _, history in
+            plan: { _, _, history, _ in
                 round += 1
                 if round == 1 {
                     return WalyStepPlan(say: nil, steps: [.editScreen(id: "missing", brief: "Bigger"), .showSite], done: true)
@@ -217,7 +234,7 @@ struct WalyAgentLoopTests {
         _ = await WalyAgentLoop.run(
             request: "both",
             snapshot: { "" },
-            plan: { _, _, _ in
+            plan: { _, _, _, _ in
                 round += 1
                 if round == 1 { return WalyStepPlan(say: nil, steps: [.open(.docs)], done: false) }
                 return WalyStepPlan(say: nil, steps: [.showSite], done: true)
@@ -237,7 +254,7 @@ struct WalyAgentLoopTests {
         let stop = await WalyAgentLoop.run(
             request: "which",
             snapshot: { "" },
-            plan: { _, _, _ in
+            plan: { _, _, _, _ in
                 WalyStepPlan(say: nil, steps: [.ask(question: "Which picnic?", answers: ["Park", "Beach"]), .showSite], done: false)
             },
             perform: { step in
@@ -256,7 +273,7 @@ struct WalyAgentLoopTests {
 
     @Test func theFirstPlanFailureIsATaskErrorAndLaterOnesStop() async {
         let failed = await WalyAgentLoop.run(
-            request: "x", snapshot: { "" }, plan: { _, _, _ in nil },
+            request: "x", snapshot: { "" }, plan: { _, _, _, _ in nil },
             perform: { _ in .ok("ok") }, say: { _ in }, stillWanted: { true }
         )
         #expect(failed.kind == .taskFailed)
@@ -264,7 +281,7 @@ struct WalyAgentLoopTests {
         var round = 0
         let later = await WalyAgentLoop.run(
             request: "x", snapshot: { "" },
-            plan: { _, _, _ in
+            plan: { _, _, _, _ in
                 round += 1
                 if round == 1 { return WalyStepPlan(say: nil, steps: [.showSite], done: false) }
                 return nil
@@ -280,7 +297,7 @@ struct WalyAgentLoopTests {
         var dispatched: [String] = []
         let stop = await WalyAgentLoop.run(
             request: "x", snapshot: { "" },
-            plan: { _, _, _ in WalyStepPlan(say: nil, steps: [.open(.canvas), .showSite], done: true) },
+            plan: { _, _, _, _ in WalyStepPlan(say: nil, steps: [.open(.canvas), .showSite], done: true) },
             perform: { step in
                 dispatched.append(step.tool)
                 wanted = false
@@ -298,7 +315,7 @@ struct WalyAgentLoopTests {
         var runs = 0
         let capped = await WalyAgentLoop.run(
             request: "x", snapshot: { "" },
-            plan: { _, _, _ in
+            plan: { _, _, _, _ in
                 runs += 1
                 return many
             },
@@ -310,13 +327,128 @@ struct WalyAgentLoopTests {
         var rounds = 0
         _ = await WalyAgentLoop.run(
             request: "x", snapshot: { "" },
-            plan: { _, _, _ in
+            plan: { _, _, _, _ in
                 rounds += 1
                 return WalyStepPlan(say: nil, steps: [], done: false)
             },
             perform: { _ in .ok("ok") }, say: { _ in }, stillWanted: { true }
         )
         #expect(rounds == WalyAgentLoop.maxRounds)
+    }
+
+    @Test func aSinglePartWithAContentStepSkipsTheCheck() async {
+        var calls = 0
+        _ = await WalyAgentLoop.run(
+            request: "show our colours and fonts on the canvas",
+            snapshot: { "" },
+            plan: { _, _, _, check in
+                calls += 1
+                #expect(check == nil)
+                return WalyStepPlan(say: nil, steps: [.makeBoard(brief: "Colours and fonts.", title: "Colours")], done: true)
+            },
+            perform: { _ in .ok("ok") },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(calls == 1)
+    }
+
+    @Test func aDroppedPartIsAddedByTheCheckRound() async {
+        let request = "write a short doc about our colours, then show the design system on the canvas"
+        var calls = 0
+        var dispatched: [String] = []
+        let stop = await WalyAgentLoop.run(
+            request: request,
+            snapshot: { "Project: Pocket Picnic" },
+            plan: { _, _, history, check in
+                calls += 1
+                if calls == 1 {
+                    #expect(check == nil)
+                    return WalyStepPlan(say: nil, steps: [
+                        .writeDoc(brief: "A short doc about the colours.", title: "Colours"),
+                        .focus(target: "screen", id: "home"),
+                    ], done: true)
+                }
+                #expect(check == WalyAgentLoop.completenessQuestion)
+                #expect(history.map(\.tool) == ["write_doc", "focus"])
+                return WalyStepPlan(say: nil, steps: [
+                    .makeBoard(brief: "The design system.", title: "Design system"),
+                ], done: true)
+            },
+            perform: { step in
+                dispatched.append(step.tool)
+                return .ok("ok")
+            },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(dispatched == ["write_doc", "focus", "make_board"])
+        #expect(calls == 2)
+        #expect(stop.kind == .finished)
+        #expect(stop.budget.rounds == 2)
+    }
+}
+
+struct WalyJobsTests {
+    @Test func aDifferentTargetStartsWhileAnotherJobRuns() {
+        var jobs = WalyJobs()
+        _ = jobs.start(session: 1, title: "Plan A Picnic", tool: "design_flow",
+                       targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Planning…")
+        #expect(jobs.admission(targets: [WalyJobTarget(kind: .doc, id: "Plan")]) == .wait(title: "Plan A Picnic"))
+        #expect(jobs.admission(targets: [WalyJobTarget(kind: .screen, id: "home")]) == .start)
+        #expect(jobs.blockingTitle(for: [WalyJobTarget(kind: .doc, id: "plan")]) == "Plan A Picnic")
+    }
+
+    @Test func anOverlappingRequestWaitsAndStartsWhenThatJobFinishes() {
+        var jobs = WalyJobs()
+        _ = jobs.start(session: 1, title: "Plan A Picnic", tool: "design_flow",
+                       targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Planning…")
+        let queued = jobs.enqueue(session: 2, title: "Revise the plan", tool: "edit_doc",
+                                  targets: [WalyJobTarget(kind: .doc, id: "plan")])
+        #expect(jobs.waiting.map(\.title) == ["Revise the plan"])
+        #expect(jobs.nextToStart() == nil)
+        _ = jobs.finish(session: 1)
+        #expect(jobs.nextToStart()?.id == queued.id)
+        #expect(jobs.takeNextToStart()?.title == "Revise the plan")
+        #expect(jobs.waiting.isEmpty)
+        #expect(jobs.running.isEmpty)
+    }
+
+    @Test func theFourthJobWaitsUntilASlotOpens() {
+        var jobs = WalyJobs()
+        _ = jobs.start(session: 1, title: "Plan A Picnic", tool: "design_flow", targets: [WalyJobTarget(kind: .doc, id: "a")], progress: "Planning…")
+        _ = jobs.start(session: 2, title: "Fonts", tool: "make_board", targets: [], progress: "Making…")
+        _ = jobs.start(session: 3, title: "A sketch", tool: "draw", targets: [], progress: "Drawing…")
+        #expect(jobs.start(session: 4, title: "Home", tool: "edit_screen",
+                           targets: [WalyJobTarget(kind: .screen, id: "home")], progress: "Updating…") == nil)
+        #expect(jobs.admission(targets: [WalyJobTarget(kind: .screen, id: "home")]) == .wait(title: "Plan A Picnic"))
+        let queued = jobs.enqueue(session: 4, title: "Home", tool: "edit_screen",
+                                  targets: [WalyJobTarget(kind: .screen, id: "home")])
+        #expect(jobs.nextToStart() == nil)
+        _ = jobs.finish(session: 1)
+        #expect(jobs.nextToStart()?.id == queued.id)
+    }
+
+    @Test func escCancelsOnlyTheFocusedJob() {
+        var jobs = WalyJobs()
+        _ = jobs.start(session: 1, title: "Plan A Picnic", tool: "design_flow",
+                       targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Planning…")
+        _ = jobs.start(session: 2, title: "Fonts", tool: "make_board", targets: [], progress: "Making…")
+        _ = jobs.enqueue(session: 1, title: "Revise the plan", tool: "edit_doc",
+                         targets: [WalyJobTarget(kind: .doc, id: "plan")])
+        let cancelled = jobs.cancel(session: 1)
+        #expect(cancelled?.title == "Plan A Picnic")
+        #expect(jobs.running.map(\.title) == ["Fonts"])
+        #expect(jobs.waiting.isEmpty)
+    }
+
+    @Test func theSnapshotListsRunningJobs() {
+        var jobs = WalyJobs()
+        _ = jobs.start(session: 1, title: "Plan A Picnic", tool: "design_flow",
+                       targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Planning…")
+        _ = jobs.start(session: 2, title: "Fonts", tool: "make_board", targets: [], progress: "Making…")
+        #expect(jobs.snapshotLine() == "Running: Plan A Picnic (design_flow), Fonts (make_board).")
+        #expect(WalyJobs().snapshotLine() == "")
     }
 }
 
@@ -329,6 +461,11 @@ struct WalyStepInstructionTests {
         )
         #expect(text.utf16.count <= WalyStepInstruction.maxCharacters)
         #expect(text.contains("show the site"))
+        let question = "Has every part of the request been done? If not, return only the missing steps; if yes, return no steps and done=true."
+        let checked = WalyStepInstruction.encode(request: "write a doc, then show the board", snapshot: "Project: Picnic",
+                                                 history: [], check: question)
+        #expect(checked.contains(question))
+        #expect(!text.contains("Has every part"))
     }
 }
 
@@ -344,6 +481,125 @@ struct WalyRecentMemoryTests {
         memory.record(projectID: "p", request: "four", did: "show_site, say")
         #expect(memory.recent(projectID: "p").map(\.did) == ["draw", "say", "show_site, say"])
         #expect(memory.recent(projectID: "other").isEmpty)
+    }
+}
+
+struct WalyResultSummaryTests {
+    @Test func anEditNamesTheScreenAndTheChange() {
+        let record = WalyResultSummary.record(
+            step: .editScreen(id: "choose-your-vibe", brief: "Add a new button 'Pick my vibe' and a new heading"),
+            ok: true,
+            note: WalyStepNote("saved", name: "Choose Your Vibe", focus: .screen("screen-1"))
+        )
+        #expect(record.gist == "new button 'Pick my vibe' and a new heading")
+        let message = WalyResultSummary.message(for: [record])
+        #expect(message?.text == "Updated Choose Your Vibe: new button 'Pick my vibe' and a new heading")
+        #expect(message?.focus == .screen("screen-1"))
+    }
+
+    @Test func aBoardSaysItWasAddedToCanvas() {
+        let record = WalyResultSummary.record(
+            step: .makeBoard(brief: "Show the design system as one visual board.", title: "Design system"),
+            ok: true,
+            note: "saved"
+        )
+        #expect(WalyResultSummary.message(for: [record]) == WalyResultMessage(
+            text: "Added Design system to Canvas", focus: .canvas
+        ))
+    }
+
+    @Test func aFailureNamesTheReason() {
+        let record = WalyStepRecord(tool: "edit_screen", ok: false, detail: "Another update took priority.",
+                                   name: "Choose Your Vibe", gist: "a new button", focus: .screen("screen-1"))
+        #expect(WalyResultSummary.message(for: [record])?.text
+                == "Couldn't update Choose Your Vibe: Another update took priority")
+        #expect(WalyResultSummary.message(for: [record])?.focus == .screen("screen-1"))
+    }
+
+    @Test func aFailureIsKeptBesideALaterSuccess() {
+        let failed = WalyStepRecord(tool: "edit_screen", ok: false, detail: "Another update took priority.",
+                                    name: "Choose Your Vibe", focus: .screen("screen-1"))
+        let added = WalyStepRecord(tool: "make_board", ok: true, detail: "ok", name: "Design system", focus: .canvas)
+        let message = WalyResultSummary.message(for: [failed, added])
+        #expect(message?.text == "Couldn't update Choose Your Vibe: Another update took priority. Added Design system to Canvas")
+        #expect(message?.focus == .canvas)
+    }
+
+    @Test func openingAPaneIsLeftOutWhenSomethingChanged() {
+        let opened = WalyResultSummary.record(step: .open(.canvas), ok: true, note: "Opened Canvas")
+        let edited = WalyResultSummary.record(
+            step: .editScreen(id: "home", brief: "Add a new heading"),
+            ok: true,
+            note: WalyStepNote("saved", name: "Home", focus: .screen("home"))
+        )
+        #expect(WalyResultSummary.message(for: [opened, edited])?.text == "Updated Home: new heading")
+        #expect(WalyResultSummary.message(for: [opened]) == WalyResultMessage(text: "Opened Canvas", focus: .canvas))
+    }
+
+    @Test func aLookOnItsOwnSaysNothing() {
+        #expect(WalyResultSummary.message(for: []) == nil)
+        let read = WalyStepRecord(tool: "read_doc", ok: true, detail: "The plan.")
+        #expect(WalyResultSummary.message(for: [read]) == nil)
+        #expect(WalyResultSummary.lifetime == .seconds(6))
+    }
+
+    @Test func twoChangesAreBothNamed() {
+        let doc = WalyResultSummary.record(
+            step: .writeDoc(brief: "A short doc about the colours.", title: "Colours"),
+            ok: true,
+            note: "wrote"
+        )
+        let board = WalyResultSummary.record(
+            step: .makeBoard(brief: "Show the design system.", title: "Design system"),
+            ok: true,
+            note: "made"
+        )
+        #expect(WalyResultSummary.message(for: [doc, board])?.text == "Added Colours to Docs. Added Design system to Canvas")
+        #expect(WalyResultSummary.message(for: [doc, board])?.focus == .canvas)
+    }
+}
+
+@MainActor
+struct WalyResultHistoryTests {
+    @Test func aSilentPlanStillKeepsTheBriefForTheResult() async {
+        let stop = await WalyAgentLoop.run(
+            request: "update choose your vibe",
+            snapshot: { "" },
+            plan: { _, _, _, _ in
+                WalyStepPlan(say: nil, steps: [
+                    .editScreen(id: "choose-your-vibe", brief: "Add a new button 'Pick my vibe' and a new heading"),
+                ], done: true)
+            },
+            perform: { _ in .ok("saved") },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(WalyResultSummary.message(for: stop.history)?.text
+                == "Updated choose-your-vibe: new button 'Pick my vibe' and a new heading")
+        #expect(WalyResultSummary.message(for: stop.history)?.focus == .screen("choose-your-vibe"))
+    }
+
+    @Test func aFailedStepIsSaidEvenWhenThePlanSaidNothing() async {
+        var calls = 0
+        let stop = await WalyAgentLoop.run(
+            request: "update choose your vibe",
+            snapshot: { "" },
+            plan: { _, _, _, _ in
+                calls += 1
+                if calls == 1 {
+                    return WalyStepPlan(say: nil, steps: [
+                        .editScreen(id: "choose-your-vibe", brief: "Add a new heading"),
+                    ], done: true)
+                }
+                return WalyStepPlan(say: nil, steps: [], done: true)
+            },
+            perform: { _ in .failed("Another update took priority.") },
+            say: { _ in },
+            stillWanted: { true }
+        )
+        #expect(WalyResultSummary.containsFailure(stop.history))
+        #expect(WalyResultSummary.message(for: stop.history)?.text
+                == "Couldn't update choose-your-vibe: Another update took priority")
     }
 }
 

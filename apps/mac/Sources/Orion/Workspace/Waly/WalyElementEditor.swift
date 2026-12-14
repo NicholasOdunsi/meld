@@ -45,16 +45,18 @@ enum WalyElementEditor {
     }
 
     static func perform(_ edit: WalyElementEdit, marks: [Mark], session: Int, frame: FrameModel, model: WorkspaceModel,
-                        waly: WalyController, describe: @escaping @MainActor (Int) async -> Void) async {
+                        waly: WalyController, reports: Bool = true,
+                        describe: @escaping @MainActor (Int) async -> Void) async {
         let outcome = await apply(edit, marks: marks, runner: runner(frame: frame, marks: marks))
-        await finish(outcome, session: session, model: model, waly: waly, describe: describe)
+        await finish(outcome, session: session, model: model, waly: waly, reports: reports, describe: describe)
     }
 
     static func finish(_ outcome: Outcome, session: Int, model: WorkspaceModel, waly: WalyController,
-                       describe: @escaping @MainActor (Int) async -> Void) async {
+                       reports: Bool = true, describe: @escaping @MainActor (Int) async -> Void) async {
         guard waly.isCurrent(session) else { return }
         switch outcome {
         case .done:
+            guard reports else { return }
             model.walyQuestion = nil
             waly.say(.pill("Done"))
             waly.apply(.done)

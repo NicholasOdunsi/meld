@@ -35,6 +35,35 @@ public enum WalyAgentStep: Equatable, Sendable {
         case .say: "say"
         }
     }
+
+    /// A long build. It keeps running when Waly is summoned again. Nil for a step that only navigates or talks.
+    public var backgroundJob: (tool: String, title: String, targets: [WalyJobTarget])? {
+        switch self {
+        case .writeDoc(_, let title):
+            return (tool: "write_doc", title: Self.jobTitle(title, fallback: "your doc"), targets: [])
+        case .editDoc(let id, _):
+            return (tool: "edit_doc", title: "that doc", targets: [WalyJobTarget(kind: .doc, id: id)])
+        case .designFlow(_, let title, let docIds, let reuseKeys, let endOn):
+            var targets = docIds.map { WalyJobTarget(kind: .doc, id: $0) }
+            targets += reuseKeys.map { WalyJobTarget(kind: .screen, id: $0) }
+            if let endOn { targets.append(WalyJobTarget(kind: .screen, id: endOn)) }
+            return (tool: "design_flow", title: Self.jobTitle(title, fallback: "your flow"), targets: targets.filter { !$0.id.isEmpty })
+        case .editScreen(let id, _):
+            return (tool: "edit_screen", title: "that screen", targets: [WalyJobTarget(kind: .screen, id: id)])
+        case .makeBoard(_, let title):
+            return (tool: "make_board", title: Self.jobTitle(title, fallback: "your board"), targets: [])
+        case .draw:
+            return (tool: "draw", title: "your drawing", targets: [])
+        default:
+            return nil
+        }
+    }
+
+    private static func jobTitle(_ title: String?, fallback: String) -> String {
+        guard let title else { return fallback }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
 }
 
 public struct WalyStepPlan: Equatable, Sendable {
@@ -200,11 +229,45 @@ public struct WalyStepRecord: Equatable, Sendable, Codable {
     public var tool: String
     public var ok: Bool
     public var detail: String
+    /// Display name of the screen, doc, flow, or board this step touched.
+    public var name: String
+    /// Short form of the brief, used when Waly says what changed.
+    public var gist: String
+    /// Where a click on the result message should go.
+    public var focus: WalyResultFocus
 
-    public init(tool: String, ok: Bool, detail: String) {
+    public init(tool: String, ok: Bool, detail: String, name: String = "", gist: String = "",
+                focus: WalyResultFocus = .none) {
         self.tool = tool
         self.ok = ok
         self.detail = detail
+        self.name = name
+        self.gist = gist
+        self.focus = focus
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tool, ok, detail, name, gist, focus
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tool = try values.decode(String.self, forKey: .tool)
+        ok = try values.decode(Bool.self, forKey: .ok)
+        detail = try values.decode(String.self, forKey: .detail)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+        gist = try values.decodeIfPresent(String.self, forKey: .gist) ?? ""
+        focus = try values.decodeIfPresent(WalyResultFocus.self, forKey: .focus) ?? .none
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(tool, forKey: .tool)
+        try values.encode(ok, forKey: .ok)
+        try values.encode(detail, forKey: .detail)
+        try values.encode(name, forKey: .name)
+        try values.encode(gist, forKey: .gist)
+        try values.encode(focus, forKey: .focus)
     }
 }
 
@@ -212,15 +275,16 @@ public struct WalyStepRecord: Equatable, Sendable, Codable {
 public enum WalyStepInstruction {
     public static let maxCharacters = 20_000
 
-    public static func encode(request: String, snapshot: String, history: [WalyStepRecord]) -> String {
+    public static func encode(request: String, snapshot: String, history: [WalyStepRecord], check: String? = nil) -> String {
         var snapshot = snapshot
         var history = history
         func payload() -> String {
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "request": request,
                 "snapshot": snapshot,
                 "history": history.map { ["tool": $0.tool, "ok": $0.ok, "detail": $0.detail] },
             ]
+            if let check, !check.isEmpty { body["check"] = check }
             guard let data = try? JSONSerialization.data(withJSONObject: body),
                   let text = String(data: data, encoding: .utf8) else { return request }
             return text

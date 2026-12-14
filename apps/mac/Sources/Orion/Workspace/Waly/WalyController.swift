@@ -7,7 +7,18 @@ import OrionAppCore
 @MainActor @Observable
 final class WalyController {
     private(set) var state: WalyState = .resting
-    private(set) var reply: WalyReply?
+    private(set) var reply: WalyReply? {
+        didSet {
+            if reply == nil {
+                resultIsShowing = false
+                resultFocus = .none
+                resultHovering = false
+            }
+        }
+    }
+    /// The reply is the end-of-request result. It stays up longer, and a click opens what changed.
+    private(set) var resultIsShowing = false
+    private(set) var resultFocus: WalyResultFocus = .none
     var anchor: CGPoint = .zero
     var pointer: CGPoint = .zero
     /// Hands over (and clears) the current project's question about a dropped file, shown on summon.
@@ -20,6 +31,8 @@ final class WalyController {
     /// Called with what was heard and the circles drawn while listening (workspace coordinates).
     @ObservationIgnored var onRunSiteOnCanvas: (@MainActor (Int) async -> Void)?
     @ObservationIgnored var onSend: (@MainActor (String, [[CGPoint]]) async -> Void)?
+    /// A click on the result message. The workspace opens the screen, doc, or canvas it names.
+    @ObservationIgnored var onOpenResult: (@MainActor (WalyResultFocus) -> Void)?
     /// Reads each reply aloud when set (the workspace wires it to `WalyVoice`).
     /// Never called while Waly is listening, so the microphone doesn't hear it.
     @ObservationIgnored var speaker: (@MainActor (String) -> Void)?
@@ -32,13 +45,23 @@ final class WalyController {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var stateTimer: Task<Void, Never>?
     @ObservationIgnored private var replyTimer: Task<Void, Never>?
+    @ObservationIgnored private var resultHovering = false
     @ObservationIgnored private var fadeTimer: Task<Void, Never>?
     /// Bumped by every summon and cancel; a start or stop from an older summon
     /// checks it and does nothing.
     @ObservationIgnored private(set) var session = 0
-    /// Bumped only by `cancel()` (esc, leaving the workspace). A running doc or design job stops on
-    /// esc but keeps going when you summon Waly for something else.
+    /// Bumped by `cancel()` and `cancelAll()`. Long jobs do not watch this; each one stops only
+    /// when its own session is marked stopped.
     @ObservationIgnored private(set) var cancels = 0
+    /// Long builds. A new summon leaves them running; Esc stops only the focused one.
+    var jobs = WalyJobs()
+    /// Sessions whose job Esc, or leaving the project, has stopped.
+    @ObservationIgnored private var stoppedSessions: Set<Int> = []
+    /// Agent tasks that were summoned away from. Esc does not cancel these.
+    @ObservationIgnored private var background: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var liveSessions: Set<Int> = []
+    /// A long job that failed without owning the bubble. The agent reads it when the step returns.
+    @ObservationIgnored private var jobFailures: [Int: String] = [:]
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
     /// Follows Orion's answer to the last request Waly sent.
@@ -96,6 +119,46 @@ final class WalyController {
     /// True while nothing has summoned or cancelled Waly since `session` was read.
     func isCurrent(_ session: Int) -> Bool { self.session == session }
 
+    /// Esc or leaving the project stopped this request. A newer summon does not.
+    func isStopped(_ session: Int) -> Bool { stoppedSessions.contains(session) }
+
+    func noteRun(_ session: Int) { liveSessions.insert(session) }
+
+    func endRun(_ session: Int) {
+        liveSessions.remove(session)
+        background[session] = nil
+    }
+
+    /// Starts a long job unless this session already has one. False when three are already running.
+    @discardableResult
+    func beginJob(session: Int, title: String, tool: String, targets: [WalyJobTarget], progress: String) -> Bool {
+        jobs.start(session: session, title: title, tool: tool, targets: targets, progress: progress) != nil
+    }
+
+    func endJob(session: Int) {
+        _ = jobs.finish(session: session)
+    }
+
+    /// Remembered even when the bubble belongs to a newer request, so the step is not reported as a success.
+    func noteJobFailure(session: Int, _ text: String) {
+        jobFailures[session] = text
+    }
+
+    func takeJobFailure(session: Int) -> String? {
+        jobFailures.removeValue(forKey: session)
+    }
+
+    /// The chip always updates. The bubble updates only while this request still owns it.
+    func noteJobProgress(session: Int, _ text: String, speak: Bool) {
+        jobs.setProgress(session: session, text)
+        guard isCurrent(session), !isStopped(session) else { return }
+        if speak {
+            say(.init(text: text, style: .bubble))
+        } else if state == .working {
+            updateProgress(text)
+        }
+    }
+
     /// Waly sent a request and is following Orion's answer.
     var isAwaitingReply: Bool { tracker != nil }
 
@@ -133,12 +196,14 @@ final class WalyController {
     /// esc: stop listening, or dismiss what Waly is showing.
     /// Also used when the workspace goes away, so it tears down the microphone
     /// and the wand cursor even when the state machine has nothing to cancel.
+    /// Esc while a job has the bubble cancels that job. A job already moved to the chip keeps going.
     func cancel() {
         stopTracking()
         stopSpeaking?()
         clearStrokes()
         let cancellable = state.next(.cancel) != nil
         guard cancellable || cursorShown || micOpen || reply != nil else { return }
+        stopSession(session)
         session += 1
         cancels += 1
         work?.cancel()
@@ -151,6 +216,26 @@ final class WalyController {
         replyTimer?.cancel()
         reply = nil
         if cancellable { apply(.cancel) }
+    }
+
+    /// Leaving the project or the workspace stops every job, including ones on the chip.
+    func cancelAll() {
+        for id in liveSessions { stoppedSessions.insert(id) }
+        for id in background.keys { stoppedSessions.insert(id) }
+        stoppedSessions.insert(session)
+        let tasks = Array(background.values)
+        background.removeAll()
+        jobs.cancelAll()
+        for task in tasks { task.cancel() }
+        work?.cancel()
+        cancel()
+    }
+
+    private func stopSession(_ session: Int) {
+        stoppedSessions.insert(session)
+        _ = jobs.cancel(session: session)
+        background[session]?.cancel()
+        background[session] = nil
     }
 
     func beginStroke(at point: CGPoint) {
@@ -216,13 +301,51 @@ final class WalyController {
     }
 
     func say(_ reply: WalyReply) {
+        say(reply, result: false)
+    }
+
+    /// The request's result. It stays for about six seconds, and longer while the pointer is on it.
+    func showResult(_ message: WalyResultMessage) {
+        resultFocus = message.focus
+        resultHovering = false
+        say(.pill(message.text), result: true)
+    }
+
+    /// The pointer entered or left the result. While it rests there, the message does not fade.
+    func setResultHover(_ hovering: Bool) {
+        guard resultIsShowing, let reply else { return }
+        resultHovering = hovering
+        replyTimer?.cancel()
+        guard !hovering else { return }
+        armReplyTimer(reply, after: WalyResultSummary.lifetime)
+    }
+
+    func openResult() {
+        guard resultIsShowing else { return }
+        onOpenResult?(resultFocus)
+    }
+
+    private func say(_ reply: WalyReply, result: Bool) {
+        if !result {
+            resultIsShowing = false
+            resultFocus = .none
+            resultHovering = false
+        } else {
+            resultIsShowing = true
+        }
         self.reply = reply
         if !state.isListening { speaker?(reply.text) }
         replyTimer?.cancel()
-        guard reply.style == .pill else { return }
+        let lifetime = result ? WalyResultSummary.lifetime : (reply.style == .pill ? Self.pillLifetime : nil)
+        guard let lifetime else { return }
+        armReplyTimer(reply, after: lifetime)
+    }
+
+    private func armReplyTimer(_ reply: WalyReply, after: Duration) {
+        replyTimer?.cancel()
         replyTimer = Task { [weak self] in
-            try? await Task.sleep(for: Self.pillLifetime)
-            guard !Task.isCancelled, let self, self.reply == reply else { return }
+            try? await Task.sleep(for: after)
+            guard !Task.isCancelled, let self, self.reply == reply, !self.resultHovering else { return }
             self.reply = nil
         }
     }
@@ -231,9 +354,14 @@ final class WalyController {
     func settle() async { await work?.value }
 
     private func summon() {
-        stopTracking() // A new request replaces the old one.
+        // A long job keeps its task. The new request gets the bubble.
+        if let work, state == .working || state == .thinking || state == .needsYou {
+            background[session] = work
+        }
+        stopTracking() // A new request replaces what the bubble was showing.
         stopSpeaking?() // The microphone must not hear Waly.
         session += 1
+        jobs = jobs // The chip shows jobs whose session is no longer current.
         let session = session
         clearStrokes()
         apply(.tap)
@@ -287,6 +415,7 @@ final class WalyController {
         work = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            defer { self.background[session] = nil }
             guard self.session == session else { return }
             let text = await self.listener.stop()
             guard self.session == session else { return }

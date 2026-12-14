@@ -770,7 +770,8 @@ final class FrameModel {
 
     /// One plan from the step task. Nil when the page, the task, or the plan can't be read,
     /// which sends the request down the older chooser.
-    func routeWalyStep(request: String, snapshot: String, historyJSON: String, roomID: String) async -> WalyStepPlan? {
+    func routeWalyStep(request: String, snapshot: String, historyJSON: String, roomID: String,
+                       check: String? = nil) async -> WalyStepPlan? {
         guard visibleStream?.roomID == roomID, let commander else { return nil }
         return await commander.callWalyStep(
             """
@@ -782,14 +783,15 @@ final class FrameModel {
             let timer;
             try {
               return await Promise.race([
-                stream.walyStep({roomId, request, snapshot, history}),
+                stream.walyStep({roomId, request, snapshot, history, check}),
                 new Promise(resolve => { timer = setTimeout(() => resolve(null), 31000); }),
               ]);
             } finally {
               clearTimeout(timer);
             }
             """,
-            arguments: ["roomId": roomID, "request": request, "snapshot": snapshot, "historyJson": historyJSON]
+            arguments: ["roomId": roomID, "request": request, "snapshot": snapshot,
+                        "historyJson": historyJSON, "check": check ?? NSNull()]
         )
     }
 
