@@ -14,6 +14,11 @@ enum InspectorDockContent: Equatable {
         if shapeControls { return .shape }
         return nil
     }
+
+    /// The tweak panel is for Edit. Playing (`usingIt`) keeps it closed.
+    static func wantsTweak(awake: Bool, usingIt: Bool) -> Bool {
+        awake && !usingIt
+    }
 }
 
 /// The inspector column on the right of the Canvas, full height, like a design tool's right sidebar.
@@ -21,7 +26,8 @@ enum InspectorDockContent: Equatable {
 struct InspectorDock: View {
     let store: BoardStore
     let interaction: BoardInteraction
-    /// Set while a screen is awake. The tweak panel replaces the shape panel for that time.
+    /// Set while a screen is awake. The tweak panel shows only when that screen is being edited,
+    /// not while it is being used.
     var liveSession: LiveScreenSession?
     var frame: FrameModel?
     @Environment(\.colorScheme) private var scheme
@@ -44,7 +50,7 @@ struct InspectorDock: View {
     private var content: InspectorDockContent? {
         InspectorDockContent.choose(
             previewEditing: frame?.previewEditor.selection != nil,
-            liveScreen: liveSession != nil,
+            liveScreen: InspectorDockContent.wantsTweak(awake: liveSession != nil, usingIt: liveSession?.usingIt == true),
             shapeControls: ShapePanelModel(selected: store.selectedElements).controls.panel)
     }
 

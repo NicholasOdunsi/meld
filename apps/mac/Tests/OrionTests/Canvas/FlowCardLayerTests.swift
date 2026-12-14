@@ -56,9 +56,15 @@ struct FlowCardLayerTests {
     }
 
     @Test func aPhoneCardKeepsItsHeaderAtAQuarterZoom() throws {
-        // 390 points wide at 25%: a single screen shows its ▶ here, so the flow card does too.
+        // 390 points wide at 25%: still wider than the bar's floor, and 0.25 is above the zoom floor.
         let box = CGRect(x: 100, y: 200, width: 97.5, height: 211)
-        #expect(FlowCardPlacement.header(forCard: box, in: CGSize(width: 2000, height: 2000)) != nil)
+        let view = CGSize(width: 2000, height: 2000)
+        #expect(FlowCardPlacement.header(forCard: box, in: view, zoom: 0.25) != nil)
+        // Farther out, the bar hides unless the card is selected, even when the card is still wide.
+        let wide = CGRect(x: 100, y: 200, width: 200, height: 400)
+        #expect(FlowCardPlacement.header(forCard: wide, in: view, zoom: 0.1) == nil)
+        #expect(FlowCardPlacement.header(forCard: wide, in: view, zoom: 0.1, selected: true) != nil)
+        #expect(FlowCardPlacement.header(forCard: box, in: view, clearance: 10) == nil)
     }
 
     @Test func anOpenMapsHeaderStaysOnScreenAboveTheNames() throws {

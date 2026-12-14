@@ -132,6 +132,9 @@ struct InspectorColourTests {
         #expect(InspectorDockContent.choose(previewEditing: false, liveScreen: true, shapeControls: true) == .tweak)
         #expect(InspectorDockContent.choose(previewEditing: false, liveScreen: false, shapeControls: true) == .shape)
         #expect(InspectorDockContent.choose(previewEditing: false, liveScreen: false, shapeControls: false) == nil)
+        #expect(InspectorDockContent.wantsTweak(awake: true, usingIt: false))
+        #expect(InspectorDockContent.wantsTweak(awake: true, usingIt: true) == false)
+        #expect(InspectorDockContent.wantsTweak(awake: false, usingIt: false) == false)
     }
 
     // MARK: Board colours as drawn

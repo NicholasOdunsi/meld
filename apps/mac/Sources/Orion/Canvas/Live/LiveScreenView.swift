@@ -4,6 +4,31 @@ import OrionDesignSystem
 import SwiftUI
 import WebKit
 
+/// One scale for a live page: the web view lays out at its CSS size, and its container's frame is
+/// the on-screen box while its bounds stay the CSS size. AppKit's frame/bounds ratio is the only
+/// scale. Page zoom, magnification, and a bounds change on the web view itself are a second scale,
+/// which draws the page at zoom² in the corner of the card.
+@MainActor
+enum LivePageScale {
+    static func place(container: NSView, webView: WKWebView, box: CGRect, zoom: Double) {
+        let css = LiveZoomPresentation.layoutSize(visual: box.size, zoom: zoom)
+        let safe = CGSize(
+            width: css.width.isFinite ? max(css.width, 1) : 1,
+            height: css.height.isFinite ? max(css.height, 1) : 1)
+        container.wantsLayer = true
+        container.layer?.masksToBounds = true
+        container.frame = box
+        container.bounds = CGRect(origin: .zero, size: safe)
+        if webView.pageZoom != 1 { webView.pageZoom = 1 }
+        if webView.magnification != 1 { webView.magnification = 1 }
+        webView.frame = CGRect(origin: .zero, size: safe)
+        // A bounds size that differs from the frame is a second scale. Keep them equal.
+        if webView.bounds.size != safe {
+            webView.bounds = CGRect(origin: .zero, size: safe)
+        }
+    }
+}
+
 /// The live screen's page, placed over its frame. The root view covers the board and only accepts
 /// clicks inside the frame, so the rest of the board still receives them.
 struct LiveScreenView: NSViewRepresentable {
@@ -25,6 +50,8 @@ struct LiveScreenView: NSViewRepresentable {
     var notice = ""
     /// A wheel or pinch over the page. Return true when the canvas took it, so the page doesn't.
     var forwardWheel: ((NSEvent, CGPoint) -> Bool)?
+    /// A double-click that reached the page while it isn't being used. Plays, the same as ▶.
+    var onDoubleClick: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -59,6 +86,9 @@ struct LiveScreenView: NSViewRepresentable {
         coordinator.visualBox = box
         coordinator.showsPage = showsPage && !document.isEmpty
         view.webView.isHidden = document.isEmpty
+        view.webView.playing = session.usingIt
+        view.webView.onDoubleClick = onDoubleClick
+        view.playing = session.usingIt
         let now = Date().timeIntervalSinceReferenceDate
         let wasLive = coordinator.presentation.mode == .live
         let zoomMoved = coordinator.presentation.note(zoom: Double(zoom), at: now)
@@ -158,11 +188,12 @@ struct LiveScreenView: NSViewRepresentable {
             + ";\nwindow.__orionPreviewEdit?.setEnabled(false);\n})();\n"
     }()
 
-    /// Stops WebKit from enlarging text to a minimum size, which would wrap lines the layout didn't.
+    /// Stops WebKit from enlarging text to a minimum size, which would wrap lines the layout didn't,
+    /// and from selecting a word when a double-click was meant to play the screen.
     static let layoutLockSource = """
     (() => {
       const style = document.createElement('style');
-      style.textContent = 'html{-webkit-text-size-adjust:100% !important;text-size-adjust:100% !important;}';
+      style.textContent = 'html{-webkit-text-size-adjust:100% !important;text-size-adjust:100% !important;-webkit-user-select:none;user-select:none;}';
       const add = () => document.documentElement && document.documentElement.appendChild(style);
       if (document.documentElement) add();
       else document.addEventListener('DOMContentLoaded', add);
@@ -189,11 +220,12 @@ struct LiveScreenView: NSViewRepresentable {
         var showsPage = true
         var presentation = LiveZoomPresentation()
         private var settleToken = 0
+        /// Nil until the page has been told whether text may be selected. Reset after each load,
+        /// because the document's own stylesheet turns selection off again.
+        private var textSelectionPlaying: Bool?
 
         /// Puts the page at its CSS size, scaled to `visualBox`, or leaves a still in front while zoom is moving.
         func apply(to view: LiveScreenContainer) {
-            view.webView.pageZoom = 1
-            if view.webView.magnification != 1 { view.webView.magnification = 1 }
             let box = visualBox
             switch presentation.mode {
             case .snapshot:
@@ -201,16 +233,22 @@ struct LiveScreenView: NSViewRepresentable {
                 view.still.isHidden = view.still.image == nil
                 view.webView.alphaValue = 0
             case .live:
-                let scale = presentation.zoom
-                let layout = LiveZoomPresentation.layoutSize(visual: box.size, zoom: scale)
-                view.webView.setFrameOrigin(box.origin)
-                view.webView.setFrameSize(box.size)
-                view.webView.setBoundsSize(layout)
-                let screen = view.window?.backingScaleFactor ?? 2
-                view.webView.layer?.contentsScale = screen * max(scale, 0.01)
+                LivePageScale.place(container: view.scaleBox, webView: view.webView, box: box, zoom: presentation.zoom)
                 view.webView.alphaValue = showsPage ? 1 : 0
                 view.still.isHidden = true
+                syncTextSelection(playing: view.playing, webView: view.webView)
             }
+        }
+
+        /// Playing may select text. Anything else keeps the double-click from highlighting a word
+        /// if it reaches the page before the canvas takes it.
+        private func syncTextSelection(playing: Bool, webView: WKWebView) {
+            guard textSelectionPlaying != playing else { return }
+            textSelectionPlaying = playing
+            let value = playing ? "auto" : "none"
+            webView.evaluateJavaScript(
+                "document.documentElement.style.setProperty('-webkit-user-select','\(value)');document.documentElement.style.setProperty('user-select','\(value)');",
+                completionHandler: nil)
         }
 
         func place(in view: LiveScreenContainer) { apply(to: view) }
@@ -258,6 +296,7 @@ struct LiveScreenView: NSViewRepresentable {
         /// The page has loaded. Two animation frames later it has been painted, and the picture can step aside.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             if webView.pageZoom != 1 { webView.pageZoom = 1 }
+            textSelectionPlaying = nil
             if let container { place(in: container) }
             let load = loadID
             Task { [weak self, weak webView] in
@@ -295,6 +334,17 @@ struct LiveScreenView: NSViewRepresentable {
 final class LivePageWebView: WKWebView {
     /// Point is in the superview, which fills the board. Return true when the canvas took the event.
     var onWheel: ((NSEvent, CGPoint) -> Bool)?
+    /// True while the screen is being used. A double-click before that plays instead of selecting text.
+    var playing = false
+    var onDoubleClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if !CanvasCardClick.pageReceives(playing: playing, mouseDownClickCount: event.clickCount) {
+            onDoubleClick?()
+            return
+        }
+        super.mouseDown(with: event)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if onWheel?(event, boardPoint(event)) == true { return }
@@ -314,12 +364,16 @@ final class LivePageWebView: WKWebView {
 /// Full-canvas view that holds the page. Clicks outside the frame fall through to the board.
 final class LiveScreenContainer: NSView {
     let webView: LivePageWebView
+    /// Frame is the on-screen box. Bounds are the CSS size. That ratio is the page's only scale.
+    let scaleBox = LivePageScaleBox()
     /// The page photographed at the start of a zoom, scaled to the frame until the zoom settles.
     let still = ZoomStillView()
     let outline = ClickThroughView()
     var hotRects: [CGRect] = []
     var passThrough: [CGRect] = []
     var interactive = true
+    /// True while the screen is being used. A double-click before that falls through to the canvas.
+    var playing = false
     var stopped: NSHostingView<LiveStoppedOverlay>?
     var error: NSHostingView<LiveErrorPill>?
 
@@ -332,8 +386,10 @@ final class LiveScreenContainer: NSView {
         outline.wantsLayer = true
         outline.layer?.borderWidth = 2
         outline.layer?.shadowOpacity = 0
+        scaleBox.wantsLayer = true
         still.isHidden = true
-        addSubview(webView)
+        scaleBox.addSubview(webView)
+        addSubview(scaleBox)
         addSubview(still)
         addSubview(outline)
     }
@@ -347,7 +403,17 @@ final class LiveScreenContainer: NSView {
         guard hotRects.contains(where: { $0.contains(local) }) else { return nil }
         // A hop keeps the page where it is but doesn't let the click through to the board.
         guard interactive else { return self }
+        let clickCount = Self.mouseDownClickCount
+        if !CanvasCardClick.pageReceives(playing: playing, mouseDownClickCount: clickCount) {
+            return nil
+        }
         return super.hitTest(point)
+    }
+
+    /// The click count of the mouse-down being hit-tested, or nil when this isn't a mouse-down.
+    private static var mouseDownClickCount: Int? {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown else { return nil }
+        return event.clickCount
     }
 
     func install(session: LiveScreenSession, state: LiveScreenSession.State, notice: String) {
@@ -386,6 +452,12 @@ final class ZoomStillView: NSView {
         NSGraphicsContext.current?.imageInterpolation = .high
         image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
+}
+
+/// Holds the web view at its CSS size and draws it at the on-screen box. Flipped, like the board.
+final class LivePageScaleBox: NSView {
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
 }
 
 final class ClickThroughView: NSView {

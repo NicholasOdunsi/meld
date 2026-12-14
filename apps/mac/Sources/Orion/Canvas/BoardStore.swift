@@ -15,6 +15,8 @@ final class BoardStore {
     var camera = BoardCamera()
     var viewSize: CGSize = .zero
     private(set) var selection: Set<String> = []
+    /// The screen or flow card under the pointer, including the header row above it. Not saved.
+    var hoveredElementID: String?
     var tool: BoardTool = .select
     var style = BoardStyle()
     /// The selection rectangle being dragged, in scene units.
@@ -55,6 +57,7 @@ final class BoardStore {
             sync.reset(revision: revision)
             history.clear()
             selection = []
+            hoveredElementID = nil
             changeStart = nil
             load = .ready
             needsInitialFit = true

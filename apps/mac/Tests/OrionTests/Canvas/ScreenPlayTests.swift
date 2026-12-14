@@ -124,7 +124,7 @@ struct ScreenPlayTests {
         #expect(f.host.playState(of: f.frameID) == .play)
     }
 
-    @Test func escapePutsTheScreenToSleepAndItWakesInTweakModeNextTime() async throws {
+    @Test func escapePutsTheScreenToSleepAndOpeningAgainPlays() async throws {
         let f = await fixture()
         defer { withExtendedLifetime(f.source) {} }
         f.host.togglePlay(f.frameID)
@@ -133,10 +133,12 @@ struct ScreenPlayTests {
         for _ in 0..<200 where f.host.session != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(f.host.session == nil)
         #expect(f.host.playState(of: f.frameID) == .play)
+        // open() is the old double-click path. It plays; Edit is what opens tweak mode.
         f.host.open(f.frameID)
         let again = try #require(await awake(f.host))
         #expect(again !== session)
-        #expect(again.usingIt == false)
+        #expect(again.usingIt)
+        #expect(f.host.playState(of: f.frameID) == .stop)
     }
 
     @Test func theButtonOnlyShowsStopOnItsOwnScreen() async throws {
@@ -232,8 +234,9 @@ struct ScreenPlayTests {
         defer { withExtendedLifetime(f.source) {} }
         let screens = flowScreens
         f.host.screens = { screens }
-        f.host.open(f.frameID)
+        f.host.edit(f.frameID)
         let session = try #require(await awake(f.host))
+        #expect(session.usingIt == false)
         session.receive(.goto("signup"))
         #expect(f.host.session === session)
         #expect(f.engine.openedScreens == ["ds-1"])
@@ -485,12 +488,41 @@ struct ScreenPlayTests {
     @Test func aFrameTooSmallOnScreenHidesTheButton() {
         #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 30, height: 60), in: view) == nil)
         #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 400, height: 10), in: view) == nil)
-        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 60, height: 60), in: view) != nil)
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 60, height: 60), in: view) == nil)
+        #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 100, y: 200, width: 80, height: 60), in: view) != nil)
+        // A selected card keeps its name when the frame is smaller than the bar would be.
+        #expect(ScreenPlayPlacement.bar(forScreen: CGRect(x: 100, y: 200, width: 40, height: 80), in: view, selected: true) != nil)
+        #expect(ScreenPlayPlacement.bar(forScreen: CGRect(x: 100, y: 200, width: 40, height: 80), in: view) == nil)
     }
 
     @Test func aFrameOutOfViewHidesTheButton() {
         #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: 2000, y: 200, width: 300, height: 400), in: view) == nil)
         #expect(ScreenPlayPlacement.frame(forScreen: CGRect(x: -900, y: 200, width: 300, height: 400), in: view) == nil)
+    }
+
+    @Test func doubleClickOnAScreenPlaysAndDoesNotEdit() async throws {
+        let source = FakeBoardSource()
+        let store = BoardStore(roomID: "room", source: source, ids: .counting(now: 1), clock: { 0 })
+        await store.open()
+        let frame = BoardFactory.screenFrame(screenID: "ds-1", rect: CGRect(x: 40, y: 80, width: 390, height: 844), ids: store.ids)
+        store.edit { $0.append(frame) }
+        store.viewSize = CGSize(width: 1200, height: 900)
+        let interaction = BoardInteraction(store: store)
+        var played: [String] = []
+        var edited: [String] = []
+        interaction.onOpenScreen = { played.append($0) }
+        interaction.onEditScreen = { edited.append($0) }
+        interaction.mouseDown(at: CGPoint(x: 80, y: 120), modifiers: [], clickCount: 2)
+        #expect(played == [frame.id])
+        #expect(edited.isEmpty)
+        interaction.noteHover(at: CGPoint(x: 80, y: 120))
+        #expect(store.hoveredElementID == frame.id)
+        // The header sits just above the card. Hovering it still counts as the card.
+        interaction.noteHover(at: CGPoint(x: 80, y: 60))
+        #expect(store.hoveredElementID == frame.id)
+        interaction.noteHover(at: CGPoint(x: 80, y: 20))
+        #expect(store.hoveredElementID == nil)
+        withExtendedLifetime(source) {}
     }
 
     @Test func theTooltipAndLabelNameTheNextAction() {

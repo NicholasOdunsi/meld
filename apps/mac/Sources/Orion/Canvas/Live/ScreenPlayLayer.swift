@@ -3,20 +3,47 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// Where a screen frame's play button sits, in view points. It is the same size at every zoom.
+/// The header row above a screen or flow card, and which of its pieces fit.
+struct PlacedFrameBar: Equatable {
+    var rect: CGRect
+    var layout: FrameBarLayout
+}
+
+/// Where a screen frame's header sits, in view points. The row is a constant size on screen.
 enum ScreenPlayPlacement {
-    /// The button's square.
+    /// The button's square, and the header's height.
     static let side = OrionSpacing.lg
     /// Between the button and the frame's top edge. A frame's name label uses the same gap.
     static let gap = OrionSpacing.xxs + 2
-    /// A frame narrower than this on screen has no room for the button, so it hides.
-    static let minimumFrameWidth = OrionSpacing.xxl
+    /// A frame narrower than this on screen hides its header unless the card is selected.
+    static let minimumFrameWidth = FrameBarLayout.minimumScreenWidth
 
-    /// The button's rectangle above the frame's top-right corner, or nil when the frame is too small
-    /// on screen to fit it, or the button would be off the board's view.
-    static func frame(forScreen box: CGRect, in viewSize: CGSize) -> CGRect? {
-        guard box.width.isFinite, box.height.isFinite, box.width >= minimumFrameWidth, box.height >= side else { return nil }
-        let button = CGRect(x: box.maxX - side, y: box.minY - gap - side, width: side, height: side)
+    /// The header above the frame, or nil when it would be hidden or off the board.
+    static func bar(
+        forScreen box: CGRect, in viewSize: CGSize, zoom: Double = 1,
+        hovered: Bool = false, selected: Bool = false, clearance: CGFloat = .infinity
+    ) -> PlacedFrameBar? {
+        guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height >= side else { return nil }
+        let visible = box.intersection(CGRect(origin: .zero, size: viewSize))
+        let screenWidth = visible.isNull ? 0 : visible.width
+        let layout = FrameBarLayout.decide(
+            screenWidth: screenWidth, zoom: zoom, hovered: hovered, selected: selected, clearance: clearance)
+        guard !layout.hidden else { return nil }
+        let rect = CGRect(x: box.minX, y: box.minY - gap - side, width: box.width, height: side)
+        guard rect.intersects(CGRect(origin: .zero, size: viewSize)) else { return nil }
+        return PlacedFrameBar(rect: rect, layout: layout)
+    }
+
+    /// The button's rectangle above the frame's top-right corner, or nil when the header is hidden
+    /// or the button would be off the board's view.
+    static func frame(
+        forScreen box: CGRect, in viewSize: CGSize, zoom: Double = 1,
+        hovered: Bool = false, selected: Bool = false, clearance: CGFloat = .infinity
+    ) -> CGRect? {
+        guard let bar = bar(forScreen: box, in: viewSize, zoom: zoom, hovered: hovered, selected: selected, clearance: clearance) else {
+            return nil
+        }
+        let button = CGRect(x: bar.rect.maxX - side, y: bar.rect.minY, width: side, height: side)
         guard button.maxX > 0, button.maxY > 0, button.minX < viewSize.width, button.minY < viewSize.height else { return nil }
         return button
     }
@@ -24,10 +51,11 @@ enum ScreenPlayPlacement {
     /// The screen's name, on the play button's row: from the frame's left edge to just short of
     /// the buttons (play, and ‹ while there's a screen to go back to). In view points; nil when the
     /// frame is too small on screen for a readable name.
-    static func nameFrame(forScreen box: CGRect, buttons: Int = 1) -> CGRect? {
+    static func nameFrame(forScreen box: CGRect, buttons: Int = 1, zoom: Double = 1, selected: Bool = false) -> CGRect? {
+        guard bar(forScreen: box, in: CGSize(width: 100_000, height: 100_000), zoom: zoom, selected: selected) != nil else { return nil }
         let count = CGFloat(max(1, buttons))
         let width = box.width - count * side - gap - (count - 1) * OrionSpacing.xxs
-        guard box.width.isFinite, width >= minimumFrameWidth else { return nil }
+        guard box.width.isFinite, width > 0 else { return nil }
         return CGRect(x: box.minX, y: box.minY - gap - side, width: width, height: side)
     }
 
@@ -70,25 +98,36 @@ struct ScreenPlayLayer: View {
     }
 
     var body: some View {
+        let boxes = FrameBars.viewBoxes(in: store)
         ZStack {
             ForEach(screenElements, id: \.id) { element in
                 let box = store.camera.toView(BoardGeometry.box(of: element))
-                if let rect = ScreenPlayPlacement.frame(forScreen: box, in: store.viewSize) {
-                    let header = CGRect(x: box.minX, y: rect.minY, width: box.width, height: rect.height)
+                let clearance = FrameBarLayout.clearanceAbove(box, among: boxes)
+                if let bar = ScreenPlayPlacement.bar(
+                    forScreen: box, in: store.viewSize, zoom: store.camera.zoom,
+                    hovered: store.hoveredElementID == element.id,
+                    selected: store.selection.contains(element.id), clearance: clearance
+                ) {
                     ScreenFrameHeader(
                         name: name(of: element),
                         playState: live.playState(of: element.id),
                         canGoBack: live.canGoBack(element.id),
+                        layout: bar.layout,
                         onPlay: { live.togglePlay(element.id) },
                         onBack: { live.back(element.id) },
-                        onEdit: { live.edit(element.id) }
+                        onEdit: { edit(element.id) }
                     )
-                    .frame(width: header.width, height: header.height)
-                    .position(x: header.midX, y: header.midY)
+                    .frame(width: bar.rect.width, height: bar.rect.height)
+                    .position(x: bar.rect.midX, y: bar.rect.midY)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func edit(_ elementID: String) {
+        guard CanvasCardClick.route(doubleClick: false, editButton: true) == .tweak else { return }
+        live.edit(elementID)
     }
 
     private var screenElements: [BoardElement] {
@@ -104,22 +143,15 @@ struct ScreenFrameHeader: View {
     let name: String?
     let playState: ScreenPlayState
     let canGoBack: Bool
+    let layout: FrameBarLayout
     let onPlay: () -> Void
     let onBack: () -> Void
     let onEdit: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(editLabel: true, showsName: true)
-            row(editLabel: false, showsName: true)
-            row(editLabel: false, showsName: false)
-        }
-    }
-
-    private func row(editLabel: Bool, showsName: Bool) -> some View {
         HStack(spacing: OrionSpacing.xs) {
-            if showsName, let name, !name.isEmpty {
+            if let name, !name.isEmpty {
                 Text(name)
                     .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
                     .foregroundStyle(OrionColorRole.textSecondary.resolve(in: scheme))
@@ -127,12 +159,25 @@ struct ScreenFrameHeader: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
-            HStack(spacing: OrionSpacing.xxs) {
-                if canGoBack { ScreenBackButton(action: onBack) }
-                ScreenEditButton(showsLabel: editLabel, action: onEdit)
-                ScreenPlayButton(state: playState, action: onPlay)
+            if layout.showsControls {
+                HStack(spacing: OrionSpacing.xxs) {
+                    if canGoBack { ScreenBackButton(action: onBack) }
+                    ScreenEditButton(showsLabel: layout.density == .full, action: onEdit)
+                    ScreenPlayButton(state: playState, action: onPlay)
+                }
+                .fixedSize()
             }
-            .fixedSize()
+        }
+    }
+}
+
+/// View boxes of every screen and flow card, for deciding whether a header would cover the one above it.
+@MainActor
+enum FrameBars {
+    static func viewBoxes(in store: BoardStore) -> [CGRect] {
+        store.elements.compactMap { element in
+            guard !element.isDeleted, element.kind == .embeddable else { return nil }
+            return store.camera.toView(BoardGeometry.box(of: element))
         }
     }
 }

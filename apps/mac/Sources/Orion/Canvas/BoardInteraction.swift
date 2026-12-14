@@ -120,6 +120,29 @@ final class BoardInteraction {
         toolUp(at: point, modifiers: modifiers)
     }
 
+    /// The screen or flow card under the pointer, so its header can show controls only while hovered.
+    /// The header sits just above the card, so a point there still counts. Nil clears it.
+    func noteHover(at point: CGPoint?) {
+        let next = hoveredEmbeddable(at: point)
+        if store.hoveredElementID != next { store.hoveredElementID = next }
+    }
+
+    private func hoveredEmbeddable(at point: CGPoint?) -> String? {
+        guard let point else { return nil }
+        let scene = store.camera.toScene(point)
+        if let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: 0),
+           store.document.element(id: hit)?.kind == .embeddable {
+            return hit
+        }
+        let lift = ScreenPlayPlacement.side + ScreenPlayPlacement.gap
+        for element in store.elements.reversed() where !element.isDeleted && element.kind == .embeddable {
+            let box = store.camera.toView(BoardGeometry.box(of: element))
+            let bar = CGRect(x: box.minX, y: box.minY - lift, width: box.width, height: lift)
+            if bar.contains(point) { return element.id }
+        }
+        return nil
+    }
+
     /// Two-finger scroll pans. ⌘ or ⌃ with the wheel zooms around the pointer. A plain mouse
     /// wheel pans vertically (⇧ for horizontal).
     func scroll(dx: CGFloat, dy: CGFloat, precise: Bool, modifiers: NSEvent.ModifierFlags, at point: CGPoint) {

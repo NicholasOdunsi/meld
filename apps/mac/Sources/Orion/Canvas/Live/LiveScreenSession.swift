@@ -480,10 +480,10 @@ final class LiveScreenHost {
         self.engine = engine
     }
 
-    /// Wakes a sleeping screen into tweak mode. Double-click uses `use`; Edit uses `edit`.
+    /// The old double-click path. It plays, the same as ▶. Edit is what opens the tweak panel.
     func open(_ elementID: String) {
         guard store.tool == .select else { return }
-        wake(elementID, usingIt: false)
+        use(elementID)
     }
 
     /// Double-click: uses the screen, the same as ▶ on a sleeping screen. Stays in use if it already is.
