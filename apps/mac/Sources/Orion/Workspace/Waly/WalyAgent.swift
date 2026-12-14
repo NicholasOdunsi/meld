@@ -16,13 +16,13 @@ enum WalyAgent {
             !Task.isCancelled && !waly.isStopped(session)
                 && frame.visibleStream?.roomID == roomID && frame.currentProject?.id == projectID
         }
-        func ownsBubble() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         let stop = await WalyAgentLoop.run(
             request: request,
             snapshot: { snapshot(roomID: roomID, projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, memory: memory) },
             plan: { request, snapshot, history, check in
                 guard stillWanted() else { return nil }
+                waly.beginPlanning(session: session, request: request)
                 let historyJSON = json(history)
                 let planned = await frame.routeWalyStep(request: request, snapshot: snapshot,
                                                         historyJSON: historyJSON, roomID: roomID, check: check)
@@ -37,8 +37,11 @@ enum WalyAgent {
                               frame: frame, model: model, waly: waly, marks: marks, stillWanted: stillWanted)
             },
             say: { text in
-                guard ownsBubble() else { return }
-                waly.say(.init(text: text, style: .bubble))
+                guard !waly.isStopped(session) else { return }
+                waly.noteJobProgress(session: session, text, speak: false)
+                if waly.ownsFigure(session) {
+                    waly.say(.init(text: text, style: .bubble))
+                }
             },
             stillWanted: stillWanted,
             history: history,
@@ -46,24 +49,27 @@ enum WalyAgent {
         )
         switch stop.kind {
         case .taskFailed:
+            waly.endJob(session: session)
             return false
         case .cancelled:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
+            waly.endJob(session: session)
             return true
         case .finished:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
-            report(stop.history, owns: ownsBubble(), model: model, waly: waly)
+            report(stop.history, session: session, model: model, waly: waly)
             return true
         case .waiting(let question, let answers):
-            guard ownsBubble() else { return true }
             remember(stop.history, request: request, projectID: projectID, memory: memory)
+            waly.endJob(session: session)
+            guard !waly.isStopped(session) else { return true }
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
             var message = question
             if answers.count > 2 {
                 message += "\n\nYou can also say: \(answers[2])"
             }
-            model.walyQuestion = .init(
+            let ask = WorkspaceModel.WalyQuestion(
                 message: message, button: primary, decline: secondary,
                 accept: { next in
                     await resume(answer: primary, request: request, session: next, roomID: roomID,
@@ -78,7 +84,7 @@ enum WalyAgent {
                                  history: stop.history, budget: stop.budget)
                 }
             )
-            waly.apply(.needsYou)
+            WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
             return true
         }
     }
@@ -94,30 +100,30 @@ enum WalyAgent {
                       marks: marks, memory: memory, history: history, budget: budget)
     }
 
-    /// Says what the request changed. A failure is said even when the bubble belongs to a newer request.
-    private static func report(_ history: [WalyStepRecord], owns: Bool, model: WorkspaceModel, waly: WalyController) {
+    /// Says what the request changed. The summary stays with this job after the figure has moved on.
+    private static func report(_ history: [WalyStepRecord], session: Int, model: WorkspaceModel, waly: WalyController) {
+        let owns = waly.ownsFigure(session)
         let asking = model.developmentSetup == .siteNotRunning || model.walyQuestion != nil
         let undo = model.walyDocUndo != nil
         guard !asking, let message = WalyResultSummary.message(for: history) else {
-            finishQuietly(owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, waly: waly)
+            finishQuietly(owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, session: session, waly: waly)
             return
         }
-        let failed = WalyResultSummary.containsFailure(history)
-        let free = !waly.state.isListening && waly.state != .working
-        if (owns || failed || free), !(waly.state.isListening && !failed) {
-            waly.showResult(message)
-        }
         // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
-        if owns, !undo, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
-            waly.apply(.done)
-        }
+        waly.finishRequest(session: session, result: message, allowDone: owns && !undo)
     }
 
-    private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, waly: WalyController) {
-        guard owns, succeeded, !hold else { return }
-        if waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
-            waly.apply(.done)
+    private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
+        if !succeeded || hold {
+            if !owns || waly.state.isListening { waly.endJob(session: session) }
+            return
         }
+        if owns, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
+            waly.apply(.done)
+            waly.endJob(session: session)
+            return
+        }
+        waly.finishRequest(session: session, result: WalyResultMessage(text: "Done", focus: .none), allowDone: false)
     }
 
     private static func remember(_ history: [WalyStepRecord], request: String, projectID: String, memory: WalyRecentMemory) {
@@ -278,7 +284,9 @@ enum WalyAgent {
         case .ask(let question, let answers):
             return .asked(question: question, answers: answers)
         case .say(let text):
-            if waly.isCurrent(session), !waly.isStopped(session) {
+            guard !waly.isStopped(session) else { return .cancelled }
+            waly.noteJobProgress(session: session, text, speak: false)
+            if waly.ownsFigure(session) {
                 waly.say(.init(text: text, style: .bubble))
             }
             return .ok(WalyStepNote(text))
@@ -366,6 +374,18 @@ enum WalyAgent {
         return flows.first { $0.id.lowercased() == needle || $0.name.lowercased() == needle }
     }
 
+    /// Another request's job, not this session's planning chip. Nil when this step can start now.
+    private static func blockedBySomeoneElse(session: Int, targets: [WalyJobTarget], jobs: WalyJobs) -> String? {
+        let wanted = Set(targets.filter { !$0.id.isEmpty })
+        if !wanted.isEmpty,
+           let overlap = jobs.running.first(where: { $0.session != session && !Set($0.targets).isDisjoint(with: wanted) }) {
+            return overlap.title
+        }
+        let others = jobs.running.filter { $0.session != session }
+        if others.count >= WalyJobs.maxRunning, let oldest = others.first { return oldest.title }
+        return nil
+    }
+
     /// Waits when this step's screen, flow, or doc is already being built, or when three jobs are running.
     /// Starts the job before returning so the next request can see it.
     private static func reserve(_ step: WalyAgentStep, session: Int, title jobTitle: String? = nil,
@@ -375,10 +395,17 @@ enum WalyAgent {
             let trimmed = jobTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { job.title = trimmed }
         }
-        let owns = { waly.isCurrent(session) && !waly.isStopped(session) }
+        let owns = { waly.ownsFigure(session) }
         var ticket: UUID?
         var told = false
         while stillWanted() {
+            // Planning already holds this session's chip. A build that isn't blocked takes that chip.
+            if waly.jobs.running.contains(where: { $0.session == session }),
+               blockedBySomeoneElse(session: session, targets: job.targets, jobs: waly.jobs) == nil {
+                if let ticket { waly.jobs.drop(id: ticket) }
+                waly.beginJob(session: session, title: job.title, tool: job.tool, targets: job.targets, progress: job.title)
+                return true
+            }
             if let ticket {
                 if waly.jobs.nextToStart()?.id == ticket,
                    waly.beginJob(session: session, title: job.title, tool: job.tool, targets: job.targets, progress: job.title) {
@@ -413,7 +440,7 @@ enum WalyAgent {
         }
         guard stillWanted() else { return .cancelled }
         if let failure = waly.takeJobFailure(session: session) {
-            if waly.state == .needsYou { model.walyQuestion = nil }
+            if waly.isCurrent(session), waly.state == .needsYou { model.walyQuestion = nil }
             return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
@@ -422,7 +449,7 @@ enum WalyAgent {
         if model.walyDocUndo?.applied.id != undoBefore {
             return note(waly.reply?.text ?? "Updated the doc", failed: false)
         }
-        if waly.state == .needsYou {
+        if waly.isCurrent(session), waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
             return note(text, failed: true)

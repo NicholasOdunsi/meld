@@ -9,7 +9,7 @@ public enum WalyState: String, CaseIterable, Sendable {
     /// The next state, or nil when the event doesn't apply (callers ignore it).
     public func next(_ event: Event) -> WalyState? {
         switch (self, event) {
-        case (.resting, .tap), (.working, .tap), (.needsYou, .tap), (.didntCatch, .tap), (.done, .tap): .summoned
+        case (.resting, .tap), (.thinking, .tap), (.working, .tap), (.needsYou, .tap), (.didntCatch, .tap), (.done, .tap): .summoned
         case (.summoned, .ready), (.pointing, .dragEnded): .listening
         case (.summoned, .tap), (.listening, .tap), (.pointing, .tap): .thinking
         // Ink may start while the microphone is still opening, so a quick circle is never lost.

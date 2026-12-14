@@ -450,6 +450,24 @@ struct WalyJobsTests {
         #expect(jobs.snapshotLine() == "Running: Plan A Picnic (design_flow), Fonts (make_board).")
         #expect(WalyJobs().snapshotLine() == "")
     }
+
+    @Test func planningBecomesTheBuildOnTheSameChip() {
+        var jobs = WalyJobs()
+        let id = jobs.start(session: 1, title: WalyJobs.planningTitle(for: "plan the picnic"), tool: "plan",
+                            targets: [], progress: WalyJobs.planningProgress)
+        let again = jobs.start(session: 1, title: "Picnic", tool: "design_flow",
+                               targets: [WalyJobTarget(kind: .doc, id: "plan")], progress: "Designing…")
+        #expect(id == again)
+        #expect(jobs.running.count == 1)
+        #expect(jobs.running.first?.tool == "design_flow")
+        #expect(jobs.running.first?.progress == "Designing…")
+        #expect(jobs.beside(1).isEmpty)
+        #expect(jobs.beside(2).map(\.title) == ["Picnic"])
+        let long = String(repeating: "a", count: 50)
+        #expect(WalyJobs.planningTitle(for: long).count == 42)
+        #expect(WalyJobs.planningTitle(for: long).hasSuffix("…"))
+        #expect(WalyJobs.planningTitle(for: "  ") == WalyJobs.planningProgress)
+    }
 }
 
 struct WalyStepInstructionTests {

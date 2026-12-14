@@ -299,6 +299,63 @@ struct WalyControllerTests {
         #expect(waly.state == .listening)
         #expect(waly.reply == nil)
     }
+
+    /// A tap while Waly is choosing steps starts a new listen. The first request keeps its chip,
+    /// and its result still arrives without taking the figure away from the microphone.
+    @Test func tapDuringThinkingKeepsTheJobAndItsDoneArrives() async throws {
+        let (waly, listener, _) = make()
+        let hold = Hold()
+        waly.onSend = { _, _ in await hold.park() }
+        listener.heard = "plan the picnic"
+        waly.tap(); await waly.settle()
+        waly.tap()
+        await until { waly.jobs.running.count == 1 && hold.count == 1 }
+        let jobA = try #require(waly.jobs.running.first)
+        #expect(jobA.progress == WalyJobs.planningProgress)
+        #expect(waly.state == .thinking)
+        waly.tap(); await waly.settle()
+        #expect(waly.state == .listening)
+        #expect(!waly.isStopped(jobA.session))
+        #expect(waly.jobs.running.contains { $0.session == jobA.session })
+
+        listener.heard = "and the fonts"
+        waly.tap()
+        await until { waly.jobs.running.count == 2 && hold.count == 2 }
+        #expect(waly.state == .thinking)
+        waly.tap(); await waly.settle()
+        #expect(waly.state == .listening)
+        let chips = waly.jobs.beside(waly.session)
+        #expect(chips.count == 2)
+        #expect(Set(chips.map(\.title)).count == 2)
+        #expect(chips.allSatisfy { $0.progress == WalyJobs.planningProgress })
+        #expect(chips.allSatisfy { !waly.isStopped($0.session) })
+
+        waly.finishRequest(session: jobA.session, result: WalyResultMessage(text: "Planned the picnic", focus: .none), allowDone: true)
+        #expect(waly.resultIsShowing)
+        #expect(waly.reply?.text == "Planned the picnic")
+        #expect(waly.state == .listening)
+        #expect(waly.jobs.running.contains { $0.session != jobA.session })
+        #expect(!waly.jobs.running.contains { $0.session == jobA.session })
+
+        hold.release()
+        hold.release()
+        await until { hold.count == 0 }
+    }
+}
+
+/// Parks request tasks so a test can summon again while they are still planning.
+@MainActor private final class Hold {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var count: Int { waiting.count }
+    func park() async { await withCheckedContinuation { waiting.append($0) } }
+    func release() {
+        guard !waiting.isEmpty else { return }
+        waiting.removeFirst().resume()
+    }
+}
+
+@MainActor private func until(_ ready: () -> Bool) async {
+    for _ in 0..<200 where !ready() { await Task.yield() }
 }
 
 extension WalyControllerTests {
@@ -430,11 +487,19 @@ extension WalyControllerTests {
         #expect(!waly.isAwaitingReply)
     }
 
-    @Test func summoningAgainStopsTracking() async {
+    @Test func summoningAgainLeavesTheEarlierReplyOnItsJob() async {
         let (waly, _, _) = make()
+        waly.apply(.tap); waly.apply(.tap)
         waly.track(knownMessageIDs: [])
         waly.tap(); await waly.settle()
-        #expect(!waly.isAwaitingReply)
+        #expect(waly.state == .listening)
+        #expect(waly.isAwaitingReply)
+        let me: Message = ("me", false, "hi")
+        let answer: Message = ("a", true, "Done. I changed the hero.")
+        waly.observe(stream(messages: [me, answer]))
+        #expect(waly.state == .listening)
+        #expect(waly.reply?.text == "Done.")
+        #expect(waly.resultIsShowing)
     }
 
     @Test func cancelStopsTracking() {

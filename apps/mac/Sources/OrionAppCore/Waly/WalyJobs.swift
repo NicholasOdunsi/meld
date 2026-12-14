@@ -70,6 +70,18 @@ public struct WalySnapshotJob: Equatable, Sendable {
 /// Running long jobs and the requests waiting on them. At most three run at once.
 public struct WalyJobs: Equatable, Sendable {
     public static let maxRunning = 3
+    /// What the chip says while a request is still choosing its steps.
+    public static let planningProgress = "Planning…"
+
+    /// A short chip title taken from the request. Empty speech stays "Planning…".
+    public static func planningTitle(for request: String) -> String {
+        let trimmed = request.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !trimmed.isEmpty else { return planningProgress }
+        let limit = 42
+        guard trimmed.count > limit else { return trimmed }
+        let end = trimmed.index(trimmed.startIndex, offsetBy: limit - 1)
+        return String(trimmed[..<end]) + "…"
+    }
 
     public private(set) var running: [WalyRunningJob] = []
     public private(set) var waiting: [WalyQueuedJob] = []
@@ -118,14 +130,26 @@ public struct WalyJobs: Equatable, Sendable {
         waiting.removeAll { $0.id == id }
     }
 
-    /// Nil when three jobs are already running and this session does not have one.
+    /// Nil when three other jobs are already running. The same session refreshes its chip
+    /// (planning becomes the build) instead of taking a second slot.
     @discardableResult
     public mutating func start(session: Int, title: String, tool: String, targets: [WalyJobTarget], progress: String) -> UUID? {
-        if let existing = running.first(where: { $0.session == session }) { return existing.id }
+        if let index = running.firstIndex(where: { $0.session == session }) {
+            running[index].title = title
+            running[index].tool = tool
+            running[index].targets = targets
+            running[index].progress = progress
+            return running[index].id
+        }
         guard running.count < Self.maxRunning else { return nil }
         let id = UUID()
         running.append(WalyRunningJob(id: id, session: session, title: title, tool: tool, targets: targets, progress: progress))
         return id
+    }
+
+    /// Chips for every run except the one the figure is currently speaking for.
+    public func beside(_ session: Int) -> [WalyRunningJob] {
+        running.filter { $0.session != session }
     }
 
     public mutating func setProgress(session: Int, _ text: String) {
