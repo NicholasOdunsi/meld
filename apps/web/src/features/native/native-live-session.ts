@@ -12,7 +12,7 @@ export type HistoryDirection = "undo" | "redo";
 
 export type LiveSession = {
   id: string;
-  openedAt: number;
+  group?: string;
   kind: ScreenKind;
   entry: string;
   // The design screen a save goes to. Null for a read-only screen.
@@ -49,7 +49,7 @@ export function sameFiles(left: Files, right: Files): boolean {
 }
 
 export function createSession(init: {
-  id: string; openedAt: number; kind: ScreenKind; entry: string;
+  id: string; group?: string; kind: ScreenKind; entry: string;
   screenId: string | null; base: string | null; files: Files; document: string;
 }): LiveSession {
   return { ...init, files: { ...init.files }, saved: { ...init.files }, past: [], future: [], timer: undefined, ops: createChain(), persist: createChain() };

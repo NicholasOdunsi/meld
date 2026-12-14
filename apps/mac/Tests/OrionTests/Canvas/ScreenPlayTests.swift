@@ -481,7 +481,7 @@ struct ScreenPlayTests {
         #expect(f.host.session === first)
     }
 
-    @Test func playingWarmsEveryScreenInTheFlowAndKeepsTwoPages() async throws {
+    @Test func missingFlowHandlerWarmsEveryScreenAndKeepsTwoPages() async throws {
         let f = await fixture()
         defer { withExtendedLifetime(f.source) {} }
         let screens = linkedScreens
@@ -500,6 +500,7 @@ struct ScreenPlayTests {
         for _ in 0..<200 where f.engine.warmed.isEmpty {
             try? await Task.sleep(for: .milliseconds(10))
         }
+        #expect(f.engine.flowRequests.first?.map(\.boardScreenID) == ["ds-1", "ds-2", "ds-3", "ds-4"])
         #expect(f.engine.warmed.first == ["ds-2", "ds-3", "ds-4"])
         for _ in 0..<200 where f.host.prepared.count < LiveScreenHost.preparedLimit {
             try? await Task.sleep(for: .milliseconds(10))

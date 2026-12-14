@@ -12,6 +12,7 @@ public enum LiveFrameMessage: Equatable, Sendable {
     case escape
     case error(String)
     case goto(String)
+    case flowMoved(String)
     case history(undo: Bool)
 
     public init?(body: Any) {
@@ -42,6 +43,10 @@ public enum LiveFrameMessage: Equatable, Sendable {
             guard Self.only(fields, ["source", "type", "message"]),
                   let message = Self.text(fields["message"], max: 500) else { return nil }
             self = .error(message)
+        case "flow-moved":
+            guard Self.only(fields, ["source", "type", "boardScreenId"]),
+                  let id = fields["boardScreenId"] as? String, BoardDocument.isValidScreenID(id) else { return nil }
+            self = .flowMoved(id)
         case "goto":
             guard Self.only(fields, ["source", "type", "screenKey"]),
                   let key = fields["screenKey"] as? String, BoardDocument.isValidScreenID(key) else { return nil }

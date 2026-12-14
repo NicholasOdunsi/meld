@@ -125,6 +125,15 @@ final class FakeLiveEngine: LiveEngine {
     var opened = LiveOpenResult.ok(
         session: "abc", document: "<html>Hi</html>", kind: "react",
         files: ["App.tsx": "Hi"], entry: "App.tsx", editable: true)
+    var flow: LiveFlowReply?
+    var flowRequests: [[LiveWarmTarget]] = []
+    var editedSessions: [String] = []
+
+    func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? {
+        flowRequests.append(targets)
+        return flow
+    }
+
     var externalReply: LiveOpenResult?
     var runtime: LiveRuntime?
     var runtimeRequests = 0
@@ -184,11 +193,13 @@ final class FakeLiveEngine: LiveEngine {
     }
 
     func liveInspect(session: String, src: String) async -> LiveInspectResult {
+        editedSessions.append(session)
         inspectedSources.append(src)
         return inspected
     }
 
     func liveTweak(session: String, src: String, field: String, value: String, index: Int?) async -> LiveTweakResult {
+        editedSessions.append(session)
         tweakSources.append(src)
         return tweaked
     }

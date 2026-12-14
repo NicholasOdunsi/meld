@@ -14,6 +14,7 @@ import { createPastedScreen, type PasteDeps } from "@/features/canvas-excalidraw
 import { detectScreenKind } from "@/features/canvas-excalidraw/paste/detect-kind";
 import { buildPastedSource, tooLargeMessage } from "@/features/canvas-excalidraw/paste/paste-source";
 import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { flowHost } from "./live-flow-host";
 import { createOpenQueue, type OpenPriority } from "./live-open-queue";
 import type { LiveReadResult } from "./live-screen-payload";
 import {
@@ -27,6 +28,7 @@ import {
 // already does. Every answer is a JSON string, like the board handlers.
 export type LiveEngineHandlers = {
   runtime(): Promise<string>;
+  openFlow(input: z.infer<typeof Schemas.openFlow>): Promise<string>;
   // boardScreenId is the id in the board link, e.g. "ds-<uuid>" or a board-only id.
   // `versionId` lets a screen already compiled at that version open from the cache. `priority` defaults to "now".
   open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: OpenPriority; runtime?: "external"; documentless?: boolean }): Promise<string>;
@@ -57,6 +59,8 @@ type Field = (typeof FIELDS)[number];
 export type LiveEngineDeps = {
   // One read for everything open needs: the source, or the legacy document, and its version id.
   readLive: (boardScreenId: string) => Promise<LiveReadResult>;
+  readFlow: (ids: string[]) => Promise<LiveReadResult[]>;
+  screenKey: (screenId: string) => string | null;
   saveScreenVersion: typeof saveScreenVersion;
   paste: Pick<PasteDeps, "create">;
   // Best-effort name, as the web paste dialog does. Absent in tests.
@@ -64,10 +68,9 @@ export type LiveEngineDeps = {
   compiler: ScreenCompiler;
   // The vendored runtime shared by live documents.
   runtimeBundle: () => Promise<string>;
-  now: () => number;
 };
 
-const MAX_SESSIONS = 4;
+const MAX_OPEN_GROUPS = 4;
 const SAVE_DELAY_MS = 2000;
 const GONE = "This screen isn't open any more.";
 const LOAD_FAILED = "This screen could not be loaded.";
@@ -81,6 +84,15 @@ const FORM_FACTORS: Record<"phone" | "tablet" | "desktop", FormFactor> = { phone
 const BoardId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const Session = z.string().min(1).max(100);
 const Schemas = {
+  openFlow: z.object({
+    roomId: z.string().uuid(),
+    runtime: z.literal("external"),
+    screens: z.array(z.object({
+      boardScreenId: BoardId,
+      versionId: z.string().uuid().optional(),
+      cached: z.object({ runtimeHash: z.string(), source: ScreenSourceSchema, document: z.string().min(1) }).strict().optional(),
+    }).strict()).min(1).max(12),
+  }).strict(),
   open: z.object({
     roomId: z.string().uuid(),
     boardScreenId: BoardId,
@@ -257,11 +269,10 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
     return result.screen;
   }
 
-  async function opened(prepared: Prepared, documentless: boolean, runtime?: Runtime) {
-    const document = await documentFor(prepared, runtime);
+  function opened(prepared: Prepared, document: string, documentless: boolean, runtime?: Runtime, group?: string) {
     const { source } = prepared;
     const session = createSession({
-      id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
+      id: crypto.randomUUID(), group, kind: source.kind, entry: source.entry,
       screenId: prepared.screenId, base: prepared.versionId, files: source.files, document,
     });
     admit(session);
@@ -274,13 +285,14 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
 
   async function load(
     boardScreenId: string, versionHint: string | undefined, priority: OpenPriority,
+    readScreen = deps.readLive,
   ): Promise<Prepared | { absent: true } | null> {
     const ready = cached(boardScreenId, versionHint);
     if (ready) return ready;
     return queue.request(boardScreenId, priority, async () => {
       const again = cached(boardScreenId, versionHint);
       if (again) return again;
-      const read = await deps.readLive(boardScreenId);
+      const read = await readScreen(boardScreenId);
       if (read.status === "absent") return { absent: true as const };
       if (read.status !== "ok") return null;
       boardToScreen.set(boardScreenId, read.screenId);
@@ -338,23 +350,64 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
     });
   }
 
-  // The oldest session is saved (if it has unsaved changes) and dropped.
   function settle(): Promise<void> {
     return Promise.all([...sessions.values()].map((session) => save(session))).then(() => undefined);
   }
 
+  // A flow occupies one slot. Evicting individual members would break Edit after four screens.
   function admit(session: LiveSession): void {
     sessions.set(session.id, session);
-    if (sessions.size <= MAX_SESSIONS) return;
-    let oldest: LiveSession | undefined;
-    for (const other of sessions.values()) if (other !== session && (!oldest || other.openedAt < oldest.openedAt)) oldest = other;
-    if (!oldest) return;
-    sessions.delete(oldest.id);
-    void save(oldest);
+    const groups = new Set(Array.from(sessions.values(), item => item.group ?? item.id));
+    if (groups.size <= MAX_OPEN_GROUPS) return;
+    const oldest = groups.values().next().value;
+    for (const other of sessions.values()) {
+      if ((other.group ?? other.id) !== oldest) continue;
+      sessions.delete(other.id);
+      void save(other);
+    }
+  }
+
+  async function openFlow(input: z.infer<typeof Schemas.openFlow>) {
+    const { screens } = input;
+    const ids = screens.map(screen => screen.boardScreenId);
+    if (input.roomId !== roomId || new Set(ids).size !== ids.length) return failure(LOAD_FAILED);
+    const runtime = await sharedRuntime();
+    const fromDisk = ({ versionId, cached }: typeof screens[number]) =>
+      versionId && cached?.runtimeHash === runtime.hash && !replaced.has(versionId);
+    const wanted = screens.filter(screen => !fromDisk(screen) && !cached(screen.boardScreenId, screen.versionId))
+      .map(screen => screen.boardScreenId);
+    let batch: Promise<LiveReadResult[]> | undefined;
+    const read = async (id: string): Promise<LiveReadResult> => {
+      batch ??= deps.readFlow(wanted);
+      return (await batch)[wanted.indexOf(id)] ?? { status: "error" };
+    };
+    const pages = await Promise.all(screens.map(async screen => {
+      const { boardScreenId, versionId, cached: page } = screen;
+      const screenId = designScreenIdFromBoardId(boardScreenId);
+      const key = screenId && deps.screenKey(screenId);
+      if (!screenId || !key) throw new LiveFailure(LOAD_FAILED);
+      if (page && versionId && fromDisk(screen)) {
+        const prepared = { screenId, versionId, source: page.source };
+        return { boardScreenId, key, prepared, document: page.document, documentless: true };
+      }
+      const prepared = await load(boardScreenId, versionId, "now", read);
+      if (!prepared || "absent" in prepared || prepared.screenId !== screenId) throw new LiveFailure(LOAD_FAILED);
+      return { boardScreenId, key, prepared, document: await documentFor(prepared, runtime), documentless: false };
+    }));
+    // Admit only after all the screens have compiled.
+    const group = crypto.randomUUID();
+    const host = flowHost(pages.map(({ boardScreenId, key, document }) => ({ boardScreenId, key, document })), EXTERNAL_CSP);
+    return {
+      status: "ok", host,
+      screens: pages.map(({ boardScreenId, prepared, document, documentless }) => ({
+        boardScreenId, ...opened(prepared, document, documentless, runtime, group),
+      })),
+    };
   }
 
   return {
     runtime: handler(z.undefined(), async () => ({ status: "ok", ...await sharedRuntime() })),
+    openFlow: handler(Schemas.openFlow, openFlow),
     open: handler(Schemas.open, async (input) => {
       if (input.roomId !== roomId) return failure(LOAD_FAILED);
       const [loaded, runtime] = await Promise.all([
@@ -368,7 +421,7 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
         const rendered = await render(source, runtime);
         if (!rendered.ok) return failure(rendered.errors[0] ?? LOAD_FAILED);
         const session = createSession({
-          id: crypto.randomUUID(), openedAt: deps.now(), kind: source.kind, entry: source.entry,
+          id: crypto.randomUUID(), kind: source.kind, entry: source.entry,
           screenId: null, base: null, files: source.files, document: rendered.document,
         });
         admit(session);
@@ -377,7 +430,7 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
           files: source.files, entry: source.entry, editable: false, runtimeHash: runtime?.hash,
         };
       }
-      return opened(loaded, !!input.documentless && input.versionId === loaded.versionId, runtime);
+      return opened(loaded, await documentFor(loaded, runtime), !!input.documentless && input.versionId === loaded.versionId, runtime);
     }),
 
     warm: handler(Schemas.warm, async (input) => {

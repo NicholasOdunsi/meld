@@ -60,10 +60,10 @@ struct LiveScreenView: NSViewRepresentable {
         configuration.setURLSchemeHandler(RuntimeSchemeHandler(store: session.runtimes), forURLScheme: RuntimeSchemeHandler.scheme)
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        let script = WKUserScript(source: Self.bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         configuration.userContentController.addUserScript(script)
         configuration.userContentController.addUserScript(
-            WKUserScript(source: Self.layoutLockSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: Self.layoutLockSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         configuration.preferences.minimumFontSize = 0
         if let overlay = Self.overlaySource {
             configuration.userContentController.addUserScript(
@@ -173,6 +173,12 @@ struct LiveScreenView: NSViewRepresentable {
             payload = ["source": "orion-host", "type": "pick-mode", "enabled": enabled, "epoch": epoch]
         case .selectElement(let src, let epoch):
             payload = ["source": "orion-host", "type": "select-element", "src": src, "epoch": epoch]
+        case .flowGo(let target):
+            payload = ["source": "orion-host", "type": "flow-go", "boardScreenId": target]
+        case .flowBack(let target):
+            payload = ["source": "orion-host", "type": "flow-back", "boardScreenId": target]
+        case .flowUpdate(let id, let html):
+            payload = ["source": "orion-host", "type": "flow-update", "boardScreenId": id, "document": html]
         case .clearSelection:
             payload = ["source": "orion-host", "type": "clear-selection"]
         }
@@ -207,12 +213,12 @@ struct LiveScreenView: NSViewRepresentable {
     window.addEventListener('error', (event) => {
       const missing = event.target instanceof HTMLScriptElement && event.target.src.startsWith('orion-runtime:');
       if (missing || (event instanceof ErrorEvent && !window.__orionReport && document.querySelector('script[src^="orion-runtime:"]'))) {
-        window.webkit.messageHandlers.orionLive.postMessage({source:'orion-frame', type:'error', message:'Runtime unavailable'});
+        window.parent.postMessage({source:'orion-frame', type:'error', message:'Runtime unavailable'}, '*');
       }
     }, true);
-    window.addEventListener('message', (event) => {
+    if (window === window.top) window.addEventListener('message', (event) => {
       const data = event.data;
-      if (data && data.source === 'orion-frame') window.webkit.messageHandlers.orionLive.postMessage(data);
+      if (event.source === window && data && data.source === 'orion-frame') window.webkit.messageHandlers.orionLive.postMessage(data);
     });
     """
 
@@ -292,7 +298,7 @@ struct LiveScreenView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard session?.loadID == loadID, let parsed = LiveFrameMessage(body: message.body) else { return }
+            guard message.frameInfo.isMainFrame, session?.loadID == loadID, let parsed = LiveFrameMessage(body: message.body) else { return }
             session?.receive(parsed)
         }
 

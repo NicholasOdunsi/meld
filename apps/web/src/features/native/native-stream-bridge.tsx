@@ -27,7 +27,7 @@ import { createCompilerLease } from "@/features/canvas-excalidraw/live/compiler-
 import { loadRuntimeBundle } from "@/features/canvas-excalidraw/live/runtime-bundle";
 import { createScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import { createCanvasScreen, saveScreenVersion } from "@/features/design/canvas-screen-source";
-import { fetchLiveScreen } from "./fetch-live-screen";
+import { fetchLiveFlow, fetchLiveScreen } from "./fetch-live-screen";
 import { nameCanvasScreen } from "@/features/design/canvas-screen-name";
 import { saveSiteFlows } from "@/features/design/site-flows";
 import { buildFramePreviewDoc } from "@/features/canvas/screen-preview-doc";
@@ -224,7 +224,9 @@ export function NativeStreamBridge({
     [roomId, projectId, currentUser, participants, visibleMessages, taskStatuses, starMetadata, constellations, artifacts, screenRows, flowRows, readiness, failedDesignProposalId, buildState],
   );
 
+  const liveScreens = useRef(snapshot.screens);
   useEffect(() => {
+    liveScreens.current = snapshot.screens;
     postToNative({ v: 1, type: "stream", ...snapshot });
   }, [snapshot]);
 
@@ -255,6 +257,8 @@ export function NativeStreamBridge({
     return {
       lease: createCompilerLease(compiler),
       engine: createLiveEngine(roomId, {
+        readFlow: (ids) => fetchLiveFlow(roomId, ids),
+        screenKey: (id) => liveScreens.current.find(screen => screen.id === id)?.screenKey ?? null,
         readLive: (boardScreenId) => fetchLiveScreen(roomId, boardScreenId),
         saveScreenVersion: async (input) => {
           const result = await saveScreenVersion(input);
@@ -265,7 +269,6 @@ export function NativeStreamBridge({
         nameScreen: nameCanvasScreen,
         compiler,
         runtimeBundle: loadRuntimeBundle,
-        now: Date.now,
       }),
     };
   }, [roomId, refreshScreens]);

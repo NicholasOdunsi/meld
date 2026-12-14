@@ -83,3 +83,5 @@ export function toLiveRead(record: LiveScreenRecord, themeCss: string, component
     source: { kind: "html", files: { "index.html": html }, entry: "index.html" },
   };
 }
+
+export const LiveFlowSchema = z.object({ records: z.array(LiveScreenRecordSchema).max(12) }).strict();
