@@ -256,7 +256,33 @@ struct ScreenBackButton: View {
     }
 }
 
-/// A hairline along the top of the playing card, shown the moment a tap asks for another screen.
+/// "Loading…" on the playing card while the next screen is on its way. Waits a moment first,
+/// so a hop that lands almost at once doesn't flash it.
+struct PlayLoadingPill: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: OrionSpacing.xs) {
+            ProgressView().controlSize(.small)
+            Text("Loading…")
+                .font(OrionFont.ui(size: OrionTextStyle.caption.size, weight: .semibold))
+                .foregroundStyle(OrionColorRole.textPrimary.resolve(in: scheme))
+        }
+        .padding(.horizontal, OrionSpacing.md)
+        .padding(.vertical, OrionSpacing.xs)
+        .background(OrionColorRole.surfaceStrong.resolve(in: scheme), in: .capsule)
+        .opacity(shown ? 1 : 0)
+        .animation(.easeOut(duration: OrionMotion.quick), value: shown)
+        .accessibilityLabel("Loading the next screen")
+        .task {
+            try? await Task.sleep(for: .milliseconds(200))
+            shown = true
+        }
+    }
+}
+
+/// A bar along the top of the playing card, shown the moment a tap asks for another screen.
 struct PlayProgressBar: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

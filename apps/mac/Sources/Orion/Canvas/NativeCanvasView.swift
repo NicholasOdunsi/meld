@@ -171,9 +171,14 @@ struct NativeCanvasView: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: OrionMotion.quick), value: token)
                     .allowsHitTesting(isFront)
                 if isFront, live.navigating {
+                    // Inside the page, clear of the selection outline, which is the same colour.
+                    let inset = OrionSize.focusBorder * 2
                     PlayProgressBar()
-                        .frame(width: max(fit.page.width, 0), height: OrionSize.focusBorder)
-                        .position(x: fit.page.midX, y: fit.page.minY + OrionSize.focusBorder / 2)
+                        .frame(width: max(fit.page.width - inset * 2, 0), height: OrionSize.focusBorder * 1.5)
+                        .position(x: fit.page.midX, y: fit.page.minY + inset)
+                        .allowsHitTesting(false)
+                    PlayLoadingPill()
+                        .position(x: fit.page.midX, y: fit.page.midY)
                         .allowsHitTesting(false)
                 }
             }

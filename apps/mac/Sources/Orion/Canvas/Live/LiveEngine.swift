@@ -60,7 +60,15 @@ extension FrameModel: LiveEngine {
         let reply = await liveReply(
             "return await window.__orionStream?.live?.open({roomId, boardScreenId, priority, ...(typeof boardHtml === \"string\" ? {boardHtml} : {}), ...(typeof versionId === \"string\" ? {versionId} : {})}) ?? null;",
             arguments: arguments)
-        return reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
+        let result = reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
+        guard case .error = result, visibleStream?.roomID == roomID else { return result }
+        // A page deployed before `priority` and `versionId` existed refuses them. Ask the old way once.
+        var plain: [String: any Sendable] = ["roomId": roomID, "boardScreenId": boardScreenID]
+        if let boardHTML { plain["boardHtml"] = boardHTML }
+        let retry = await liveReply(
+            "return await window.__orionStream?.live?.open({roomId, boardScreenId, ...(typeof boardHtml === \"string\" ? {boardHtml} : {})}) ?? null;",
+            arguments: plain)
+        return retry.map(LiveOpenResult.parse) ?? result
     }
 
     func liveBoost(boardScreenID: String) async {

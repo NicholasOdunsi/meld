@@ -202,7 +202,7 @@ describe("createLiveEngine: open", () => {
       readLive: vi.fn(async (boardScreenId: string) => {
         started.push(boardScreenId);
         if (boardScreenId === ids[0]) await gate;
-        return { status: "ok", versionId: VERSION, screenId: first, legacy: false, source: REACT };
+        return { status: "ok" as const, versionId: VERSION, screenId: first, legacy: false, source: REACT };
       }),
     });
     const warming = engine.warm({

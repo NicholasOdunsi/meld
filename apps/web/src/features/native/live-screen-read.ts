@@ -3,6 +3,7 @@ import { DesignScreenActionSchema, FORM_FACTORS, resolveActionTargets } from "@m
 import { SCREEN_KINDS, ScreenSourceSchema } from "@meld/screen-runtime/source";
 import { createClient } from "@/lib/supabase/server";
 import { designScreenIdFromBoardId } from "@/features/canvas-excalidraw/live/live-source";
+import { fetchCanvasLayoutsById } from "@/features/design/canvas-screen-reader";
 import type { LiveScreenRecord } from "./live-screen-payload";
 
 const Id = z.string().uuid();
@@ -31,17 +32,6 @@ const VersionRow = z.object({
 }).strict();
 
 const KeyRow = z.object({ id: Id, screen_key: z.string().nullable() }).strict();
-const LayoutRow = z.object({
-  id: Id,
-  current_version_id: Id.nullable(),
-}).strict();
-const LayoutVersionRow = z.object({
-  id: Id,
-  layout_id: Id,
-  shell_markup: z.string(),
-  shell_styles: z.string(),
-  actions_json: z.array(DesignScreenActionSchema),
-}).strict();
 
 // The screen, its current version, and (for a legacy version) the shell, in one
 // request. Room membership is the Supabase session's RLS, the same check the
@@ -93,8 +83,11 @@ export async function readLiveScreen(
     const keys = z.array(KeyRow).safeParse(keysQuery.data);
     if (!keys.success) return { status: "error" };
     const keyToScreenId = new Map(keys.data.flatMap((row) => row.screen_key ? [[row.screen_key, row.id] as const] : []));
-    const layout = await readLayout(client, roomId, screen.data.layout_id, keyToScreenId);
-    if (layout === "error") return { status: "error" };
+    // The same layout read the canvas list uses, so a shell resolves here exactly as it does there.
+    const layouts = await fetchCanvasLayoutsById(
+      client, roomId, screen.data.layout_id ? [screen.data.layout_id] : [], keyToScreenId);
+    if (!layouts.ok) return { status: "error" };
+    const layout = screen.data.layout_id ? layouts.data.get(screen.data.layout_id)?.layout ?? null : null;
     return {
       status: "ok",
       ...base,
@@ -112,33 +105,4 @@ export async function readLiveScreen(
   } catch {
     return { status: "error" };
   }
-}
-
-type Client = Awaited<ReturnType<typeof createClient>>;
-type Shell = Extract<LiveScreenRecord, { legacy: true }>["layout"];
-
-async function readLayout(
-  client: Client,
-  roomId: string,
-  layoutId: string | null,
-  keyToScreenId: ReadonlyMap<string, string>,
-): Promise<Shell | "error"> {
-  if (!layoutId) return null;
-  const layoutQuery = await client.from("design_layouts")
-    .select("id, current_version_id").eq("id", layoutId).eq("room_id", roomId).is("deleted_at", null).maybeSingle();
-  if (layoutQuery.error) return "error";
-  const layout = LayoutRow.safeParse(layoutQuery.data);
-  if (!layout.success || !layout.data.current_version_id) return null;
-  const versionQuery = await client.from("design_layout_versions")
-    .select("id, layout_id, shell_markup, shell_styles, actions_json")
-    .eq("id", layout.data.current_version_id).eq("room_id", roomId).maybeSingle();
-  if (versionQuery.error) return "error";
-  const version = LayoutVersionRow.safeParse(versionQuery.data);
-  if (!version.success || version.data.layout_id !== layout.data.id) return null;
-  return {
-    id: layout.data.id,
-    shellMarkup: version.data.shell_markup,
-    shellStyles: version.data.shell_styles,
-    actions: resolveActionTargets(version.data.actions_json, { keyToScreenId }),
-  };
 }

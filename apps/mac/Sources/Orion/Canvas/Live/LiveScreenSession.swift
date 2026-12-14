@@ -822,11 +822,11 @@ final class LiveScreenHost {
                 self.incoming = nil
                 self.pending = nil
                 self.retiring = nil
-            self.prepared = []
-            self.navigationError = nil
-            self.navigating = false
-            self.warmedFlow = nil
-            Task { for item in extras where item !== next { await item.close() } }
+                self.prepared = []
+                self.navigationError = nil
+                self.navigating = false
+                self.warmedFlow = nil
+                Task { for item in extras where item !== next { await item.close() } }
                 return
             }
             self.prepared = self.prepared.filter { $0 !== next }

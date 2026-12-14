@@ -26,7 +26,8 @@ import {
 // already does. Every answer is a JSON string, like the board handlers.
 export type LiveEngineHandlers = {
   // boardScreenId is the id in the board link, e.g. "ds-<uuid>" or a board-only id.
-  open(input: { roomId: string; boardScreenId: string; boardHtml?: string }): Promise<string>;
+  // `versionId` lets a screen already compiled at that version open from the cache. `priority` defaults to "now".
+  open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: "now" | "warm" }): Promise<string>;
   //  → { status: "ok", session: string, document: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
   //  | { status: "error", message: string }
   inspect(input: { session: string; src: string }): Promise<string>;
