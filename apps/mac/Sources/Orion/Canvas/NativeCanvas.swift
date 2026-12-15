@@ -7,6 +7,12 @@ import SwiftUI
 enum NativeCanvas {
     static let defaultsKey = "orion.nativeCanvas"
 
+    @MainActor
+    static func boardSource(page: any BoardSource) -> BoardHTTPSource {
+        let baseURL = AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard)
+        return BoardHTTPSource(baseURL: baseURL, page: page)
+    }
+
     /// True when the key was never set. A stored false stays false, and a stored true stays true.
     /// `bool(forKey:)` is false for a missing key, so a missing object is the new default. Tests
     /// never call `register`, and a value saved in Settings still wins over that default.

@@ -512,12 +512,13 @@ final class FrameModel {
     /// Board pictures go to the Inspiration library. The app hands in its uploader at
     /// launch; until then (and in tests) nothing uploads or loads.
     @ObservationIgnored var boardImages = BoardImages(upload: { _, _ in nil }, fetch: { _ in nil })
+    @ObservationIgnored private lazy var boardSource = NativeCanvas.boardSource(page: self)
     @ObservationIgnored private var boardStores: [String: BoardStore] = [:]
 
     /// One native board per chat, kept while the app runs so undo and the camera survive switching away.
     func boardStore(for roomID: String) -> BoardStore {
         if let store = boardStores[roomID] { return store }
-        let store = BoardStore(roomID: roomID, source: self)
+        let store = BoardStore(roomID: roomID, source: boardSource)
         boardStores[roomID] = store
         return store
     }
