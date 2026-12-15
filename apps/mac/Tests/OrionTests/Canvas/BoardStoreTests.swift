@@ -7,10 +7,16 @@ import Testing
 @MainActor
 final class FakeBoardSource: BoardSource {
     var readResult: BoardReadResult = .ok(revision: 1, document: BoardDocument())
+    /// Reads that fail before `readResult` is answered, like a page that is still loading.
+    var failuresFirst = 0
+    var reads = 0
     var saveResults: [BoardSaveResult] = []
     var saves: [(revision: Int, document: BoardDocument)] = []
 
-    func readBoard(roomID: String) async -> BoardReadResult { readResult }
+    func readBoard(roomID: String) async -> BoardReadResult {
+        reads += 1
+        return reads <= failuresFirst ? .failed : readResult
+    }
 
     func saveBoard(roomID: String, expectedRevision: Int, document: Data) async -> BoardSaveResult {
         if let decoded = try? BoardDocument.decode(document) { saves.append((expectedRevision, decoded)) }
@@ -25,7 +31,18 @@ struct BoardStoreTests {
     }
 
     private func store(_ source: FakeBoardSource) -> BoardStore {
-        BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 100 })
+        BoardStore(roomID: "main", source: source, ids: .counting(now: 1), clock: { 100 }, retryDelays: [.zero, .zero])
+    }
+
+    @Test func retriesWhileThePageIsStillLoading() async {
+        let source = FakeBoardSource()
+        source.failuresFirst = 2
+        source.readResult = .ok(revision: 3, document: BoardDocument(elements: [rect("a")]))
+        let store = store(source)
+        await store.open()
+        #expect(store.load == .ready)
+        #expect(store.elements.map(\.id) == ["a"])
+        #expect(source.reads == 3)
     }
 
     @Test func opensAndAsksForAFit() async {
@@ -45,6 +62,7 @@ struct BoardStoreTests {
         let store = store(source)
         await store.open()
         #expect(store.load == .failed)
+        #expect(source.reads == 3)
         store.edit { $0.append(rect("x")) }
         #expect(store.elements.isEmpty)
     }

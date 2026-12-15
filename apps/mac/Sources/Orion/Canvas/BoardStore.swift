@@ -33,13 +33,18 @@ final class BoardStore {
     @ObservationIgnored private let clock: () -> Double
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var changeStart: [BoardElement]?
+    @ObservationIgnored private let retryDelays: [Duration]
 
+    /// `retryDelays` are the waits between reads that fail. Right after the Mac wakes, or after a
+    /// website update, the page that reads the board can still be loading for a few seconds.
     init(roomID: String, source: any BoardSource, ids: BoardIDs = .live,
-         clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+         clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+         retryDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)]) {
         self.roomID = roomID
         self.source = source
         self.ids = ids
         self.clock = clock
+        self.retryDelays = retryDelays
     }
 
     var elements: [BoardElement] { document.elements }
@@ -51,19 +56,24 @@ final class BoardStore {
     func open() async {
         saveTask?.cancel()
         load = .loading
-        switch await source?.readBoard(roomID: roomID) ?? .failed {
-        case .ok(let revision, let loaded):
-            document = loaded
-            sync.reset(revision: revision)
-            history.clear()
-            selection = []
-            hoveredElementID = nil
-            changeStart = nil
-            load = .ready
-            needsInitialFit = true
-        case .failed:
-            load = .failed
+        var waits = retryDelays[...]
+        while true {
+            if case .ok(let revision, let loaded) = await source?.readBoard(roomID: roomID) ?? .failed {
+                document = loaded
+                sync.reset(revision: revision)
+                history.clear()
+                selection = []
+                hoveredElementID = nil
+                changeStart = nil
+                load = .ready
+                needsInitialFit = true
+                return
+            }
+            guard let wait = waits.popFirst() else { break }
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
         }
+        load = .failed
     }
 
     func reload() async { await open() }
