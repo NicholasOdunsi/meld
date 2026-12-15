@@ -91,9 +91,7 @@ final class LiveScreenSession {
     @ObservationIgnored var flowTargets: [LiveWarmTarget] = []
     @ObservationIgnored var onColdFlow: (@MainActor ([LiveWarmTarget]) -> Void)?
     @ObservationIgnored var onFlowMoved: (@MainActor (String) -> Void)?
-    /// The host can paint its first iframe before it confirms the requested move.
-    private enum FlowStart { case loading, painted }
-    @ObservationIgnored private var flowStart: FlowStart?
+    @ObservationIgnored private var waitingForFlowMove = false
     @ObservationIgnored private var members: [String: LiveFlowReply.Member] = [:]
     @ObservationIgnored private var undoFlags: [String: (Bool, Bool)] = [:]
     var inFlow: Bool { !members.isEmpty }
@@ -175,26 +173,30 @@ final class LiveScreenSession {
         return page
     }
 
-    /// Keep the host off the board until a tap takes us away from the single page.
+    /// Load behind the single page, starting on the same screen.
     fileprivate func prepareFlow(_ request: [LiveWarmTarget]) {
         flowTargets = request
         usingIt = true
         openTask = Task {
-            let opened = await openFlow(request, background: true)
+            let opened = await openFlow(request)
             if !opened, !isClosed { onFailed?() }
         }
     }
 
+    /// The first iframe has painted. Only the requested move can finish this hop.
     fileprivate func startFlow(at id: String) -> Bool {
-        guard let member = members[id], !isClosed else { return false }
-        if id != boardScreenID { flowStart = .loading }
+        guard hasPainted, state == .live, !isClosed, let member = members[id] else { return false }
         flowTargets = []
+        guard id != boardScreenID else { return true }
+        waitingForFlowMove = true
+        hasPainted = false
         activate(member)
-        show(document, hash: member.runtimeHash)
+        flowGo(to: id)
+        waitForPaint()
         return true
     }
 
-    private func openFlow(_ request: [LiveWarmTarget], background: Bool) async -> Bool {
+    private func openFlow(_ request: [LiveWarmTarget]) async -> Bool {
         guard !Task.isCancelled, !isClosed,
               let reply = await engine.liveOpenFlow(roomID: roomID, targets: request),
               let first = reply.screens.first else { return false }
@@ -209,8 +211,8 @@ final class LiveScreenSession {
             return false
         }
         for member in reply.screens { members[member.boardScreenId] = member }
-        document = reply.host
-        if !background { _ = startFlow(at: first.boardScreenId) }
+        activate(first)
+        show(reply.host, hash: first.runtimeHash)
         for member in reply.screens {
             guard let html = member.document else { continue }
             let page = CachedScreenDocument(runtimeHash: member.runtimeHash, document: html, kind: member.kind,
@@ -248,12 +250,12 @@ final class LiveScreenSession {
                 request[index].cached = await cachedPage(request[index].versionID)
             }
             guard !isClosed, !Task.isCancelled else { return }
+            flowTargets = []
             if request.allSatisfy({ $0.cached != nil }) {
-                if await openFlow(request, background: false) { return }
+                if await openFlow(request) { return }
             } else if usingIt {
                 onColdFlow?(request)
             }
-            flowTargets = []
         }
 
         if let version = versionHint.flatMap(UUID.init(uuidString:)), let page = cached {
@@ -316,14 +318,18 @@ final class LiveScreenSession {
     }
 
     private func show(_ html: String, hash: String?) {
-        paintTimeout?.cancel()
         document = html
         loadID += 1
         state = .live
         externalHash = hash
         hasPainted = false
         ready = false
-        guard hash != nil else { return }
+        waitForPaint()
+    }
+
+    private func waitForPaint() {
+        paintTimeout?.cancel()
+        guard externalHash != nil else { return }
         paintTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -335,6 +341,11 @@ final class LiveScreenSession {
     /// set aside for the rest of the run; a slow first paint just retries this page.
     private func retryInline(rejectRuntime: Bool) {
         guard let hash = externalHash, !isClosed else { return }
+        // A hidden host can be dropped. The single page is still playing.
+        if inFlow, !flowTargets.isEmpty {
+            onFailed?()
+            return
+        }
         externalHash = nil
         paintTimeout?.cancel()
         attachment?.cancel()
@@ -352,11 +363,7 @@ final class LiveScreenSession {
 
     /// The web view says the page has been drawn. Shortly after, the page is copied as the sleeping picture.
     func markPainted() {
-        guard !isClosed, state != .opening else { return }
-        if flowStart != nil {
-            flowStart = .painted
-            return
-        }
+        guard !isClosed, state != .opening, !waitingForFlowMove else { return }
         if ready { paintTimeout?.cancel() }
         let firstPaint = !hasPainted
         hasPainted = true
@@ -413,7 +420,6 @@ final class LiveScreenSession {
             ready = true
             if hasPainted { paintTimeout?.cancel() }
             sendPick(enabled: !usingIt)
-            if flowStart != nil { flowGo(to: boardScreenID) }
             if let src = selectOnReady {
                 selectOnReady = nil
                 sendSelect(src)
@@ -462,11 +468,11 @@ final class LiveScreenSession {
             onFailed?()
         case .flowMoved(let id):
             guard !isClosed, usingIt, let member = members[id] else { return }
-            if let flowStart {
+            if waitingForFlowMove {
                 guard id == boardScreenID else { return }
-                self.flowStart = nil
+                waitingForFlowMove = false
                 sendPick(enabled: false)
-                if flowStart == .painted { markPainted() }
+                markPainted()
                 return
             }
             guard id != boardScreenID else { return }
@@ -544,7 +550,7 @@ final class LiveScreenSession {
     private func detachSessions() -> [String] {
         let ids = inFlow ? members.values.map(\.session) : [session].filter { !$0.isEmpty }
         session = ""
-        flowStart = nil
+        waitingForFlowMove = false
         members = [:]
         undoFlags = [:]
         return ids
@@ -711,6 +717,7 @@ final class LiveScreenHost {
             guard let page, !page.isClosed, !pages.contains(where: { $0 === page }) else { return }
             pages.append(page)
         }
+        if let preparingFlow, preparingFlow.state == .live { add(preparingFlow) }
         for page in prepared { add(page) }
         add(incoming)
         add(retiring)
@@ -736,7 +743,7 @@ final class LiveScreenHost {
     /// The flow screens last handed to the page to read ahead. Cleared when play stops.
     @ObservationIgnored private var warmedFlow: String?
     /// Survives single-page hops while the other screens compile.
-    @ObservationIgnored private(set) var preparingFlow: LiveScreenSession?
+    private(set) var preparingFlow: LiveScreenSession?
     @ObservationIgnored private var backTarget: String?
 
     private struct Arrival {
@@ -1110,7 +1117,7 @@ final class LiveScreenHost {
             self.preparingFlow = flow
             flow.onFailed = { [weak self, weak flow] in
                 guard let self, self.preparingFlow === flow else { return }
-                self.preparingFlow = nil
+                self.discardFlow()
                 self.refreshPrepared()
             }
             flow.prepareFlow(targets)

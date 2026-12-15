@@ -178,20 +178,20 @@ struct LiveCacheTests {
         let session = single.session
         engine.release("flow")
         await flow.open(urgent: false)
+        try #require(flow.document == reply.host && flow.loadID == 1)
+        #expect(host.mountedPages.first === flow && host.mountedPages.last === single)
+        #expect(flow.boardScreenID == ids[0])
+        flow.receive(.ready)
+        flow.markPainted()
+        let hostLoad = flow.loadID
         #expect(host.session === single && host.incoming == nil && single.loadID == load)
         #expect(!engine.closes.contains(session))
         single.receive(.goto("finish"))
         try #require(host.incoming === flow)
-        #expect(flow.document == reply.host && flow.inFlow)
-        if earlyHop { flow.markPainted() }
-        #expect(host.session === single)
-        flow.receive(.ready)
+        #expect(host.session === single && host.mountedPages.contains { $0 === flow })
         #expect(flow.hostCommands.last?.action == .flowGo(ids[2]))
         flow.receive(.flowMoved(ids[2]))
-        if !earlyHop {
-            #expect(host.session === single)
-            flow.markPainted()
-        }
+        #expect(flow.loadID == hostLoad)
         #expect(host.session === flow && flow.session == reply.screens[2].session)
         #expect(host.route?.current == ids[2])
         #expect(host.route?.backStack == Array(ids.prefix(earlyHop ? 2 : 1)))
@@ -200,6 +200,39 @@ struct LiveCacheTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(engine.closes.filter { $0 == session }.count == 1)
+        host.sleep()
+    }
+
+    @Test func gotoBeforeHostPaintUsesSingleThenNextGotoReusesPaintedHost() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (host, frame, reply) = try await flowHost()
+        let ids = reply.screens.map(\.boardScreenId)
+        host.togglePlay(frame)
+        let first = try #require(host.session)
+        await first.open()
+        first.receive(.ready)
+        first.markPainted()
+        let flow = try #require(host.preparingFlow)
+        await flow.open(urgent: false)
+        flow.receive(.ready)
+        let load = flow.loadID
+        try #require(load == 1 && !flow.hasPainted)
+        engine.externalReply = nil
+        first.receive(.goto("signup"))
+        let second = try #require(host.incoming)
+        try #require(second !== flow && host.preparingFlow === flow)
+        await second.open()
+        second.receive(.ready)
+        second.markPainted()
+        flow.markPainted()
+        #expect(host.session === second && host.route?.current == ids[1])
+        second.receive(.goto("finish"))
+        #expect(host.incoming === flow && host.session === second)
+        #expect(flow.hostCommands.last?.action == .flowGo(ids[2]))
+        flow.receive(.flowMoved(ids[2]))
+        #expect(host.session === flow && flow.loadID == load)
+        #expect(host.route?.backStack == Array(ids.prefix(2)))
+        #expect(engine.flowRequests.count == 1)
         host.sleep()
     }
 
@@ -215,21 +248,26 @@ struct LiveCacheTests {
         #expect(engine.flowRequests.first?.map { $0.cached != nil } == [!missingRuntime, false, false])
         #expect(engine.documentlessRequests.first == !missingRuntime)
         #expect(host.session === single && !single.inFlow && flow.inFlow)
-        #expect(!host.mountedPages.contains { $0 === flow })
+        #expect(host.mountedPages.first === flow && host.mountedPages.last === single)
         host.sleep()
         for _ in 0..<200 where !flow.isClosed { await Task.yield() }
         #expect(host.preparingFlow == nil && flow.isClosed)
         #expect(Set(reply.screens.map(\.session)).isSubset(of: engine.closes))
     }
 
-    @Test func failedFlowKeepsSinglePages() async throws {
+    @Test(arguments: [false, true]) func failedFlowKeepsSinglePages(duringPaint: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (host, frame, reply) = try await flowHost()
-        engine.flow = nil
+        if !duringPaint { engine.flow = nil }
         host.togglePlay(frame)
         let single = try #require(host.session)
         await single.open()
         await host.preparingFlow?.open(urgent: false)
+        if duringPaint {
+            let flow = try #require(host.preparingFlow)
+            flow.receive(.error("Flow screen unavailable"))
+            #expect(!host.mountedPages.contains { $0 === flow })
+        }
         #expect(engine.flowRequests.count == 1 && host.preparingFlow == nil)
         #expect(!single.inFlow && engine.documentlessRequests == [false])
         single.receive(.ready)
