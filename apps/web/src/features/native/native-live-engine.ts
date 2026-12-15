@@ -14,6 +14,7 @@ import { createPastedScreen, type PasteDeps } from "@/features/canvas-excalidraw
 import { detectScreenKind } from "@/features/canvas-excalidraw/paste/detect-kind";
 import { buildPastedSource, tooLargeMessage } from "@/features/canvas-excalidraw/paste/paste-source";
 import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
+import { parseLiveFlow, parseLiveScreen } from "./fetch-live-screen";
 import { flowHost } from "./live-flow-host";
 import { createOpenQueue, type OpenPriority } from "./live-open-queue";
 import type { LiveReadResult } from "./live-screen-payload";
@@ -28,10 +29,11 @@ import {
 // already does. Every answer is a JSON string, like the board handlers.
 export type LiveEngineHandlers = {
   runtime(): Promise<string>;
+  needsRead(boardScreenId: string, versionId?: string): boolean;
   openFlow(input: z.infer<typeof Schemas.openFlow>): Promise<string>;
   // boardScreenId is the id in the board link, e.g. "ds-<uuid>" or a board-only id.
   // `versionId` lets a screen already compiled at that version open from the cache. `priority` defaults to "now".
-  open(input: { roomId: string; boardScreenId: string; boardHtml?: string; versionId?: string; priority?: OpenPriority; runtime?: "external"; documentless?: boolean }): Promise<string>;
+  open(input: z.infer<typeof Schemas.open>): Promise<string>;
   //  → { status: "ok", session: string, document?: string, versionId?: string, runtimeHash?: string, kind: "html" | "react", files: Record<string,string>, entry: string, editable: boolean }
   //  | { status: "error", message: string }
   inspect(input: { session: string; src: string }): Promise<string>;
@@ -86,6 +88,7 @@ const Session = z.string().min(1).max(100);
 const Schemas = {
   openFlow: z.object({
     roomId: z.string().uuid(),
+    preRead: z.unknown().optional(),
     runtime: z.literal("external"),
     screens: z.array(z.object({
       boardScreenId: BoardId,
@@ -98,6 +101,7 @@ const Schemas = {
     boardScreenId: BoardId,
     boardHtml: z.string().max(MAX_SCREEN_HTML_CHARS).optional(),
     versionId: z.string().uuid().optional(),
+    preRead: z.unknown().optional(),
     runtime: z.literal("external").optional(),
     documentless: z.boolean().optional(),
     priority: z.enum(["now", "warm"]).optional(),
@@ -223,6 +227,10 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
     const screenId = designScreenIdFromBoardId(boardScreenId) ?? boardToScreen.get(boardScreenId);
     const current = screenId ? currentByScreen.get(screenId) : undefined;
     return current ? compiled.get(current) : undefined;
+  }
+
+  function needsRead(id: string, version?: string): boolean {
+    return !cached(id, version) && !queue.has(id);
   }
 
   function remember(boardScreenId: string, prepared: Prepared): void {
@@ -374,11 +382,14 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
     const runtime = await sharedRuntime();
     const fromDisk = ({ versionId, cached }: typeof screens[number]) =>
       versionId && cached?.runtimeHash === runtime.hash && !replaced.has(versionId);
-    const wanted = screens.filter(screen => !fromDisk(screen) && !cached(screen.boardScreenId, screen.versionId))
+    const wanted = screens.filter(screen => !fromDisk(screen) && needsRead(screen.boardScreenId, screen.versionId))
       .map(screen => screen.boardScreenId);
     let batch: Promise<LiveReadResult[]> | undefined;
     const read = async (id: string): Promise<LiveReadResult> => {
-      batch ??= deps.readFlow(wanted);
+      if (!batch) {
+        const records = input.preRead === undefined ? undefined : parseLiveFlow(input.preRead, wanted);
+        batch = records ? Promise.resolve(records) : deps.readFlow(wanted);
+      }
       return (await batch)[wanted.indexOf(id)] ?? { status: "error" };
     };
     const pages = await Promise.all(screens.map(async screen => {
@@ -406,12 +417,16 @@ export function createLiveEngine(roomId: string, deps: LiveEngineDeps): LiveEngi
   }
 
   return {
+    needsRead,
     runtime: handler(z.undefined(), async () => ({ status: "ok", ...await sharedRuntime() })),
     openFlow: handler(Schemas.openFlow, openFlow),
     open: handler(Schemas.open, async (input) => {
       if (input.roomId !== roomId) return failure(LOAD_FAILED);
       const [loaded, runtime] = await Promise.all([
-        load(input.boardScreenId, input.versionId, input.priority ?? "now"),
+        load(input.boardScreenId, input.versionId, input.priority ?? "now", async id => {
+          const read = input.preRead === undefined ? undefined : parseLiveScreen(input.preRead, id);
+          return read && read.status !== "error" ? read : deps.readLive(id);
+        }),
         input.runtime === "external" ? sharedRuntime() : undefined,
       ]);
       if (!loaded) return failure(LOAD_FAILED);

@@ -10,7 +10,7 @@ enum NativeCanvas {
     @MainActor
     static func boardSource(page: any BoardSource) -> BoardHTTPSource {
         let baseURL = AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard)
-        return BoardHTTPSource(baseURL: baseURL, page: page)
+        return BoardHTTPSource(http: CanvasHTTP(baseURL: baseURL), page: page)
     }
 
     /// True when the key was never set. A stored false stays false, and a stored true stays true.
