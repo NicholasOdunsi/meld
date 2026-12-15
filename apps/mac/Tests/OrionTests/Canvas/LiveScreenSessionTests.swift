@@ -131,6 +131,7 @@ final class FakeLiveEngine: LiveEngine {
 
     func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? {
         flowRequests.append(targets)
+        await waitIfHeld("flow")
         return flow
     }
 
@@ -168,6 +169,14 @@ final class FakeLiveEngine: LiveEngine {
     var warmed: [[String]] = []
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
 
+    private func waitIfHeld(_ boardScreenID: String) async {
+        if held.contains(boardScreenID) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                waiting[boardScreenID, default: []].append(continuation)
+            }
+        }
+    }
+
     func release(_ boardScreenID: String) {
         let pending = waiting.removeValue(forKey: boardScreenID) ?? []
         for item in pending { item.resume() }
@@ -175,11 +184,7 @@ final class FakeLiveEngine: LiveEngine {
 
     func liveOpen(roomID: String, boardScreenID: String, boardHTML: String?) async -> LiveOpenResult {
         openedScreens.append(boardScreenID)
-        if held.contains(boardScreenID) {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                waiting[boardScreenID, default: []].append(continuation)
-            }
-        }
+        await waitIfHeld(boardScreenID)
         if let message = openErrors[boardScreenID] { return .error(message) }
         return opened
     }
