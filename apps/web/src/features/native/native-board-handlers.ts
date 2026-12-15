@@ -12,11 +12,16 @@ export type BoardHandlerDeps = {
 };
 
 const ReadInput = z.object({ roomId: z.string().uuid() }).strict();
-const SaveInput = z.object({
-  roomId: z.string().uuid(),
+export const BoardSaveBody = z.object({
   expectedRevision: z.number().int().min(0),
-  document: z.string().max(MAX_SAVED_BYTES),
+  document: z.string().max(MAX_SAVED_BYTES).transform((raw, ctx) => {
+    const board = decodeBoard(raw);
+    if (board) return board;
+    ctx.addIssue({ code: "custom", message: "Invalid board" });
+    return z.NEVER;
+  }),
 }).strict();
+const SaveInput = BoardSaveBody.extend(ReadInput.shape);
 const DrawingInput = z.object({
   roomId: z.string().uuid(),
   taskId: z.string().uuid(),
@@ -37,8 +42,7 @@ export function createBoardHandlers(roomId: string, deps: BoardHandlerDeps) {
     async saveBoard(input: unknown): Promise<string> {
       const parsed = SaveInput.safeParse(input);
       if (!parsed.success || parsed.data.roomId !== roomId) return ERROR;
-      const board = decodeBoard(parsed.data.document);
-      if (!board) return ERROR;
+      const board = parsed.data.document;
       try {
         return JSON.stringify(await deps.save(roomId, parsed.data.expectedRevision, board.elements, board.screens));
       } catch {
