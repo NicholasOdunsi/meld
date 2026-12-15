@@ -224,11 +224,14 @@ export function NativeStreamBridge({
     [roomId, projectId, currentUser, participants, visibleMessages, taskStatuses, starMetadata, constellations, artifacts, screenRows, flowRows, readiness, failedDesignProposalId, buildState],
   );
 
-  const liveScreens = useRef(snapshot.screens);
+  // Screen keys for the live engine's flows, kept current with the stream. A map, not a ref, so the
+  // engine made once below can read it later without reading a ref during render.
+  const [screenKeys] = useState(() => new Map<string, string>());
   useEffect(() => {
-    liveScreens.current = snapshot.screens;
+    screenKeys.clear();
+    for (const screen of snapshot.screens) if (screen.screenKey) screenKeys.set(screen.id, screen.screenKey);
     postToNative({ v: 1, type: "stream", ...snapshot });
-  }, [snapshot]);
+  }, [snapshot, screenKeys]);
 
   useEffect(() => {
     for (const screen of snapshot.screens) {
@@ -258,7 +261,7 @@ export function NativeStreamBridge({
       lease: createCompilerLease(compiler),
       engine: createLiveEngine(roomId, {
         readFlow: (ids) => fetchLiveFlow(roomId, ids),
-        screenKey: (id) => liveScreens.current.find(screen => screen.id === id)?.screenKey ?? null,
+        screenKey: (id) => screenKeys.get(id) ?? null,
         readLive: (boardScreenId) => fetchLiveScreen(roomId, boardScreenId),
         saveScreenVersion: async (input) => {
           const result = await saveScreenVersion(input);
@@ -271,7 +274,7 @@ export function NativeStreamBridge({
         runtimeBundle: loadRuntimeBundle,
       }),
     };
-  }, [roomId, refreshScreens]);
+  }, [roomId, refreshScreens, screenKeys]);
   useEffect(() => {
     live.lease.retain();
     return () => live.lease.release(live.engine.settle());
