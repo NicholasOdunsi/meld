@@ -89,7 +89,11 @@ final class LiveScreenSession {
     /// The screen this session shows ("ds-<id>" for a design screen). Not always the element's own screen.
     private(set) var boardScreenID: String
     @ObservationIgnored var flowTargets: [LiveWarmTarget] = []
+    @ObservationIgnored var onColdFlow: (@MainActor ([LiveWarmTarget]) -> Void)?
     @ObservationIgnored var onFlowMoved: (@MainActor (String) -> Void)?
+    /// The host can paint its first iframe before it confirms the requested move.
+    private enum FlowStart { case loading, painted }
+    @ObservationIgnored private var flowStart: FlowStart?
     @ObservationIgnored private var members: [String: LiveFlowReply.Member] = [:]
     @ObservationIgnored private var undoFlags: [String: (Bool, Bool)] = [:]
     var inFlow: Bool { !members.isEmpty }
@@ -152,7 +156,7 @@ final class LiveScreenSession {
     func open(urgent: Bool = true) async {
         if urgent { wantsNow = true }
         if let openTask {
-            if wantsNow { await engine.liveBoost(boardScreenID: boardScreenID) }
+            if wantsNow, !inFlow { await engine.liveBoost(boardScreenID: boardScreenID) }
             await openTask.value
             return
         }
@@ -164,13 +168,33 @@ final class LiveScreenSession {
         await task.value
     }
 
-    private func openFlow(_ targets: [LiveWarmTarget]) async -> Bool {
-        var request = targets
-        for index in request.indices {
-            if let version = request[index].versionID.flatMap(UUID.init(uuidString:)) {
-                request[index].cached = await documents.read(versionID: version)
-            }
+    private func cachedPage(_ versionID: String?) async -> CachedScreenDocument? {
+        guard let version = versionID.flatMap(UUID.init(uuidString:)),
+              let page = await documents.read(versionID: version),
+              await runtimes.contains(page.runtimeHash) else { return nil }
+        return page
+    }
+
+    /// Keep the host off the board until a tap takes us away from the single page.
+    fileprivate func prepareFlow(_ request: [LiveWarmTarget]) {
+        flowTargets = request
+        usingIt = true
+        openTask = Task {
+            let opened = await openFlow(request, background: true)
+            if !opened, !isClosed { onFailed?() }
         }
+    }
+
+    fileprivate func startFlow(at id: String) -> Bool {
+        guard let member = members[id], !isClosed else { return false }
+        if id != boardScreenID { flowStart = .loading }
+        flowTargets = []
+        activate(member)
+        show(document, hash: member.runtimeHash)
+        return true
+    }
+
+    private func openFlow(_ request: [LiveWarmTarget], background: Bool) async -> Bool {
         guard !Task.isCancelled, !isClosed,
               let reply = await engine.liveOpenFlow(roomID: roomID, targets: request),
               let first = reply.screens.first else { return false }
@@ -185,8 +209,8 @@ final class LiveScreenSession {
             return false
         }
         for member in reply.screens { members[member.boardScreenId] = member }
-        activate(first)
-        show(reply.host, hash: first.runtimeHash)
+        document = reply.host
+        if !background { _ = startFlow(at: first.boardScreenId) }
         for member in reply.screens {
             guard let html = member.document else { continue }
             let page = CachedScreenDocument(runtimeHash: member.runtimeHash, document: html, kind: member.kind,
@@ -216,14 +240,23 @@ final class LiveScreenSession {
 
     private func performOpen() async {
         state = .opening
+        let cached = await cachedPage(versionHint)
         if usingIt, !flowTargets.isEmpty {
-            let opened = await openFlow(flowTargets)
+            var request = flowTargets
+            request[0].cached = cached
+            for index in request.indices.dropFirst() {
+                request[index].cached = await cachedPage(request[index].versionID)
+            }
+            guard !isClosed, !Task.isCancelled else { return }
+            if request.allSatisfy({ $0.cached != nil }) {
+                if await openFlow(request, background: false) { return }
+            } else if usingIt {
+                onColdFlow?(request)
+            }
             flowTargets = []
-            if opened { return }
         }
 
-        if let version = versionHint.flatMap(UUID.init(uuidString:)),
-           let page = await documents.read(versionID: version), await runtimes.contains(page.runtimeHash) {
+        if let version = versionHint.flatMap(UUID.init(uuidString:)), let page = cached {
             guard !isClosed, !Task.isCancelled else { return }
             kind = page.kind
             files = page.files
@@ -320,6 +353,10 @@ final class LiveScreenSession {
     /// The web view says the page has been drawn. Shortly after, the page is copied as the sleeping picture.
     func markPainted() {
         guard !isClosed, state != .opening else { return }
+        if flowStart != nil {
+            flowStart = .painted
+            return
+        }
         if ready { paintTimeout?.cancel() }
         let firstPaint = !hasPainted
         hasPainted = true
@@ -376,6 +413,7 @@ final class LiveScreenSession {
             ready = true
             if hasPainted { paintTimeout?.cancel() }
             sendPick(enabled: !usingIt)
+            if flowStart != nil { flowGo(to: boardScreenID) }
             if let src = selectOnReady {
                 selectOnReady = nil
                 sendSelect(src)
@@ -423,7 +461,15 @@ final class LiveScreenSession {
             state = .failed(message)
             onFailed?()
         case .flowMoved(let id):
-            guard !isClosed, usingIt, id != boardScreenID, let member = members[id] else { return }
+            guard !isClosed, usingIt, let member = members[id] else { return }
+            if let flowStart {
+                guard id == boardScreenID else { return }
+                self.flowStart = nil
+                sendPick(enabled: false)
+                if flowStart == .painted { markPainted() }
+                return
+            }
+            guard id != boardScreenID else { return }
             onFlowMoved?(id)
             activate(member)
             sendPick(enabled: false)
@@ -498,6 +544,7 @@ final class LiveScreenSession {
     private func detachSessions() -> [String] {
         let ids = inFlow ? members.values.map(\.session) : [session].filter { !$0.isEmpty }
         session = ""
+        flowStart = nil
         members = [:]
         undoFlags = [:]
         return ids
@@ -688,6 +735,8 @@ final class LiveScreenHost {
     @ObservationIgnored private var reopening: Set<String> = []
     /// The flow screens last handed to the page to read ahead. Cleared when play stops.
     @ObservationIgnored private var warmedFlow: String?
+    /// Survives single-page hops while the other screens compile.
+    @ObservationIgnored private(set) var preparingFlow: LiveScreenSession?
     @ObservationIgnored private var backTarget: String?
 
     private struct Arrival {
@@ -743,6 +792,7 @@ final class LiveScreenHost {
 
     /// Edit: opens the tweak panel and element picking. A screen already open stays on its page.
     func edit(_ elementID: String) {
+        discardFlow()
         store.tool = .select
         store.select([elementID])
         if let session, session.elementID == elementID, !session.isFailed {
@@ -779,7 +829,7 @@ final class LiveScreenHost {
                 resumePlay(session)
                 return
             }
-            if session.inFlow || !session.flowTargets.isEmpty {
+            if session.inFlow || !session.flowTargets.isEmpty || preparingFlow != nil {
                 show(route?.home ?? session.boardScreenID, on: elementID, usingIt: false, route: nil, buffer: false)
                 return
             }
@@ -821,6 +871,7 @@ final class LiveScreenHost {
         store.tool = .select
         store.select([elementID])
         if let session, session.elementID == elementID, session.boardScreenID == boardScreenID, !session.isFailed {
+            discardFlow()
             session.usingIt = false
             return
         }
@@ -850,7 +901,7 @@ final class LiveScreenHost {
         var next = route ?? ScreenPlayRoute(home: source.boardScreenID)
         guard boardID != next.current else { return }
         next.go(to: boardID)
-        show(boardID, on: source.elementID, usingIt: true, route: next, buffer: true)
+        show(boardID, on: source.elementID, usingIt: true, route: next, buffer: true, fromGoto: true)
     }
 
     func closeIfDeselected(_ selection: Set<String>) {
@@ -860,6 +911,7 @@ final class LiveScreenHost {
 
     /// Puts the screen to sleep. Its page is copied first, so the picture it sleeps with is how it was left.
     func sleep() {
+        discardFlow()
         let closing = session
         let extras = hiddenSessions(except: closing)
         incoming = nil
@@ -901,9 +953,21 @@ final class LiveScreenHost {
 
     /// Opens `boardScreenID` in the element's box. A buffered hop keeps the current page up until the
     /// next one has painted, and only then closes it. Waking from sleep replaces the page straight away.
-    private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool, route nextRoute: ScreenPlayRoute?, buffer: Bool) {
+    private func show(_ boardScreenID: String, on elementID: String, usingIt: Bool, route nextRoute: ScreenPlayRoute?,
+                      buffer: Bool, fromGoto: Bool = false) {
         guard let element = store.document.element(id: elementID), !element.isDeleted else { return }
         let size = Self.pageSize(of: boardScreenID, in: element, screens: screens())
+        if let flow = preparingFlow {
+            if !usingIt || nextRoute == nil || !flow.flowTargets.contains(where: { $0.boardScreenID == boardScreenID }) {
+                discardFlow()
+            } else if fromGoto, flow.startFlow(at: boardScreenID) {
+                preparingFlow = nil
+                backTarget = nil
+                connect(flow, element: element)
+                beginHop(flow, route: nextRoute, pageSize: size)
+                return
+            }
+        }
         let targets = usingIt && nextRoute == nil ? flowMembers(startingAt: boardScreenID) : []
         let next = (targets.isEmpty ? claimPrepared(boardScreenID) : nil)
             ?? makeSession(elementID: elementID, boardScreenID: boardScreenID)
@@ -1032,7 +1096,25 @@ final class LiveScreenHost {
             versionID: versionID(for: boardScreenID), engine: engine, documents: documents, runtimes: runtimes)
     }
 
+    private func discardFlow() {
+        guard let flow = preparingFlow else { return }
+        preparingFlow = nil
+        Task { await flow.close() }
+    }
+
     private func connect(_ next: LiveScreenSession, element: BoardElement) {
+        next.onColdFlow = { [weak self, weak next] targets in
+            guard let self, let next, self.session === next || self.incoming === next else { return }
+            self.discardFlow()
+            let flow = self.makeSession(elementID: next.elementID, boardScreenID: next.boardScreenID)
+            self.preparingFlow = flow
+            flow.onFailed = { [weak self, weak flow] in
+                guard let self, self.preparingFlow === flow else { return }
+                self.preparingFlow = nil
+                self.refreshPrepared()
+            }
+            flow.prepareFlow(targets)
+        }
         next.onFlowMoved = { [weak self, weak next] id in
             guard let self, let next, self.session === next else { return }
             var path = self.route ?? ScreenPlayRoute(home: next.boardScreenID)
@@ -1055,6 +1137,7 @@ final class LiveScreenHost {
                 self.prepared = []
                 self.navigationError = nil
                 self.navigating = false
+                self.discardFlow()
                 self.warmedFlow = nil
                 Task { for item in extras where item !== next { await item.close() } }
                 return
@@ -1094,6 +1177,9 @@ final class LiveScreenHost {
     func reopenStalePages(_ boardScreenIDs: [String]) {
         let wanted = Set(boardScreenIDs.map { $0.lowercased() }).subtracting(reopening)
         guard !wanted.isEmpty else { return }
+        if let flow = preparingFlow, flow.flowTargets.contains(where: { wanted.contains($0.boardScreenID.lowercased()) }) {
+            discardFlow()
+        }
         let dropping = prepared.filter { wanted.contains($0.boardScreenID.lowercased()) }
         if !dropping.isEmpty {
             prepared.removeAll { wanted.contains($0.boardScreenID.lowercased()) }
@@ -1166,7 +1252,7 @@ final class LiveScreenHost {
             releasePrepared()
             return
         }
-        prefetchFlow(around: front)
+        if preparingFlow == nil { prefetchFlow(around: front) }
         let targets = warmIDs(around: front)
         var keep: [LiveScreenSession] = []
         var drop: [LiveScreenSession] = []
