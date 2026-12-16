@@ -69,6 +69,18 @@ final class CanvasRedirectPolicy: NSObject, URLSessionTaskDelegate {
 }
 
 extension CanvasHTTP {
+    // A Mac update can arrive before the server can save edits made locally.
+    // Probe once in the background, without cookies or any screen content.
+    func supportsScreenVersions(roomID: String, screenID: String) async -> Bool {
+        guard UUID(uuidString: roomID) != nil, UUID(uuidString: screenID) != nil else { return false }
+        let url = origin.appending(path: "api/rooms/\(roomID)/screens/\(screenID)/version")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.httpShouldHandleCookies = false
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await send(request), let http = response as? HTTPURLResponse else { return false }
+        return http.statusCode == 204 && http.value(forHTTPHeaderField: "X-Orion-Screen-Version") == "1"
+    }
+
     func readLive(roomID: String, ids: [String], flow: Bool) async -> String? {
         guard let first = ids.first, ids.count <= 12,
               ids.allSatisfy({ $0.wholeMatch(of: /[a-z][a-z0-9_-]{0,63}/) != nil }) else { return nil }

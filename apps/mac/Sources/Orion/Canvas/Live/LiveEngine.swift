@@ -109,6 +109,18 @@ extension FrameModel: LiveEngine {
         if let versionID, UUID(uuidString: versionID) != nil { arguments["versionId"] = versionID.lowercased() }
         if external { arguments["runtime"] = "external" }
         if documentless { arguments["documentless"] = true }
+        if let page = localCompiler.page(for: self, roomID: roomID) {
+            if let reply = await page.call("return await window.__orionStream.live.open(input)", arguments: ["input": arguments]),
+               case let result = LiveOpenResult.parse(reply), case .ok(let session, _, _, _, _, _, _, _) = result {
+                localCompiler.remember(session, on: page)
+                guard visibleStream?.roomID == roomID, !Task.isCancelled else {
+                    _ = await liveClose(session: session)
+                    return .error(LiveEngineCopy.loadFailed)
+                }
+                return result
+            }
+            guard visibleStream?.roomID == roomID, !Task.isCancelled else { return .error(LiveEngineCopy.loadFailed) }
+        }
         // A documentless attachment still needs source if the page has reloaded.
         let target = LiveWarmTarget(boardScreenID: boardScreenID, versionID: versionID)
         arguments["preRead"] = await liveRead(roomID: roomID, targets: [target], flow: false)
@@ -144,6 +156,22 @@ extension FrameModel: LiveEngine {
     func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? {
         guard visibleStream?.roomID == roomID else { return nil }
         var input: [String: any Sendable] = ["roomId": roomID, "screens": targets.map(\.arguments), "runtime": "external"]
+        if let page = localCompiler.page(for: self, roomID: roomID) {
+            var keys: [String: String] = [:]
+            for screen in visibleStream?.screens ?? [] { keys[screen.id.lowercased()] = screen.screenKey }
+            let local = await page.call(
+                "window.setScreenKeys(keys); return await window.__orionStream.live.openFlow(input)",
+                arguments: ["input": input, "keys": keys])
+            if let flow = local.flatMap(LiveFlowReply.parse) {
+                for member in flow.screens { localCompiler.remember(member.session, on: page) }
+                guard visibleStream?.roomID == roomID, !Task.isCancelled else {
+                    for member in flow.screens { _ = await liveClose(session: member.session) }
+                    return nil
+                }
+                return flow
+            }
+            guard visibleStream?.roomID == roomID, !Task.isCancelled else { return nil }
+        }
         input["preRead"] = await liveRead(roomID: roomID, targets: targets, flow: true)
         guard visibleStream?.roomID == roomID, !Task.isCancelled else { return nil }
         let reply = await liveReply(
@@ -177,17 +205,23 @@ extension FrameModel: LiveEngine {
     }
 
     func liveBoost(boardScreenID: String) async {
-        _ = await liveReply(
-            "return await window.__orionStream?.live?.boost?.({boardScreenId}) ?? null;",
-            arguments: ["boardScreenId": boardScreenID])
+        let operation = "return await window.__orionStream?.live?.boost?.({boardScreenId}) ?? null;"
+        if let roomID = visibleStream?.roomID, let page = localCompiler.page(for: self, roomID: roomID) {
+            _ = await page.call(operation, arguments: ["boardScreenId": boardScreenID])
+        } else {
+            _ = await liveReply(operation, arguments: ["boardScreenId": boardScreenID])
+        }
     }
 
     func liveWarm(roomID: String, targets: [LiveWarmTarget]) async {
         guard visibleStream?.roomID == roomID, !targets.isEmpty else { return }
-        let screens = targets.map(\.arguments)
-        _ = await liveReply(
-            "return await window.__orionStream?.live?.warm?.({roomId, screens}) ?? null;",
-            arguments: ["roomId": roomID, "screens": screens])
+        let operation = "return await window.__orionStream?.live?.warm?.({roomId, screens}) ?? null;"
+        let arguments: [String: any Sendable] = ["roomId": roomID, "screens": targets.map(\.arguments)]
+        if let page = localCompiler.page(for: self, roomID: roomID) {
+            _ = await page.call(operation, arguments: arguments)
+        } else {
+            _ = await liveReply(operation, arguments: arguments)
+        }
     }
 
     func liveInspect(session: String, src: String) async -> LiveInspectResult {
@@ -226,6 +260,7 @@ extension FrameModel: LiveEngine {
         let reply = await liveReply(
             "return await window.__orionStream?.live?.close({session}) ?? null;",
             arguments: ["session": session])
+        localCompiler.forget(session)
         return reply.map(LiveCloseResult.parse) ?? .error(LiveEngineCopy.failed)
     }
 
@@ -238,6 +273,9 @@ extension FrameModel: LiveEngine {
     }
 
     private func liveReply(_ body: String, arguments: [String: any Sendable]) async -> String? {
+        if let session = arguments["session"] as? String, let page = localCompiler.owner(of: session) {
+            return await page.call(body, arguments: arguments)
+        }
         guard let commander else { return nil }
         return await commander.callString(body, arguments: arguments)
     }

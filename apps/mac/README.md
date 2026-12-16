@@ -26,7 +26,12 @@ outbox is at `~/Library/Application Support/Orion/shelf-outbox`; keep it if
 you intend to reinstall Orion. Disconnect the device in web Settings → Shelf.
 
 ## Develop
-Run `swift build` and `swift test` in `apps/mac`. For a local app build, run
+Use the repository's Node version and run `pnpm install --frozen-lockfile` at
+the repository root first. The CanvasCompiler plugin uses Node and esbuild
+to bundle the Canvas engine, compiler worker, theme and runtime into Orion.
+The installed app does not need Node for prototype playback.
+
+Run `swift build` and `swift test --no-parallel` in `apps/mac`. For a local app build, run
 `apps/mac/scripts/build-app.sh` from the repository root. Read
 `.claude/skills/swiftui-pro` first.
 
