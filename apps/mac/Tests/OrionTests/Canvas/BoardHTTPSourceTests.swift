@@ -24,7 +24,7 @@ struct BoardHTTPSourceTests {
         let page = FakeBoardSource()
         page.readResult = .failed
         var generation = 0
-        let source = BoardHTTPSource(baseURL: try #require(base), page: page, cookies: {
+        let http = CanvasHTTP(baseURL: try #require(base), cookies: {
             generation += 1
             return ["orion.test", "other.test", "anotherorion.test"].compactMap { domain in
                 HTTPCookie(properties: [.domain: domain, .path: "/", .name: "session", .value: "test-\(generation)"])
@@ -48,6 +48,7 @@ struct BoardHTTPSourceTests {
             #expect(BoardReadResult.ok(revision: 1, document: document) == BoardReadResult.parse(board))
             return try response(request, 200, generation == 2 ? saved : conflict)
         })
+        let source = BoardHTTPSource(http: http, page: page)
         let result = await source.readBoard(roomID: room)
         guard case .ok(let revision, let document) = result else {
             Issue.record("Board read failed")
@@ -65,10 +66,11 @@ struct BoardHTTPSourceTests {
     @Test(arguments: [404, nil] as [Int?])
     func fallsBackForMissingRouteOrNetworkError(status: Int?) async throws {
         let page = FakeBoardSource()
-        let source = BoardHTTPSource(baseURL: try #require(base), page: page, cookies: { [] }) { request in
+        let http = CanvasHTTP(baseURL: try #require(base), cookies: { [] }) { request in
             guard let status else { throw URLError(.notConnectedToInternet) }
             return try response(request, status, "<html>Not found</html>")
         }
+        let source = BoardHTTPSource(http: http, page: page)
         #expect(await source.readBoard(roomID: room) == page.readResult)
         let document = BoardDocument(screens: [BoardScreen(id: "welcome", rev: 1, html: "<p>Hello</p>")])
         let data = try document.encoded()
@@ -80,9 +82,10 @@ struct BoardHTTPSourceTests {
     @Test(arguments: [401, 500, 200])
     func doesNotRetryErrorsThroughThePage(status: Int) async throws {
         let page = FakeBoardSource()
-        let source = BoardHTTPSource(baseURL: try #require(base), page: page, cookies: { [] }) { request in
+        let http = CanvasHTTP(baseURL: try #require(base), cookies: { [] }) { request in
             try response(request, status, error)
         }
+        let source = BoardHTTPSource(http: http, page: page)
         #expect(await source.readBoard(roomID: room) == .failed)
         let data = try BoardDocument().encoded()
         #expect(await source.saveBoard(roomID: room, expectedRevision: 0, document: data) == .failed)

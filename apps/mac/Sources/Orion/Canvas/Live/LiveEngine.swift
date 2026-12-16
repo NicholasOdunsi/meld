@@ -109,11 +109,16 @@ extension FrameModel: LiveEngine {
         if let versionID, UUID(uuidString: versionID) != nil { arguments["versionId"] = versionID.lowercased() }
         if external { arguments["runtime"] = "external" }
         if documentless { arguments["documentless"] = true }
+        // A documentless attachment still needs source if the page has reloaded.
+        let target = LiveWarmTarget(boardScreenID: boardScreenID, versionID: versionID)
+        arguments["preRead"] = await liveRead(roomID: roomID, targets: [target], flow: false)
+        guard visibleStream?.roomID == roomID, !Task.isCancelled else { return .error(LiveEngineCopy.loadFailed) }
         func attempt() async -> LiveOpenResult {
             let reply = await liveReply(
                 """
                 const live = window.__orionStream?.live;
                 if (!live || (input.runtime && typeof live.runtime !== "function")) return null;
+                if (!live.needsRead) delete input.preRead;
                 return await live.open(input);
                 """, arguments: ["input": arguments])
             return reply.map(LiveOpenResult.parse) ?? .error(LiveEngineCopy.loadFailed)
@@ -122,11 +127,13 @@ extension FrameModel: LiveEngine {
         var result = await attempt()
         // Older pages strictly reject fields they don't know.
         if external, case .error = result, visibleStream?.roomID == roomID {
+            arguments.removeValue(forKey: "preRead")
             arguments.removeValue(forKey: "runtime")
             arguments.removeValue(forKey: "documentless")
             result = await attempt()
         }
         if case .error = result, visibleStream?.roomID == roomID {
+            arguments.removeValue(forKey: "preRead")
             arguments.removeValue(forKey: "versionId")
             arguments.removeValue(forKey: "priority")
             result = await attempt()
@@ -136,10 +143,32 @@ extension FrameModel: LiveEngine {
 
     func liveOpenFlow(roomID: String, targets: [LiveWarmTarget]) async -> LiveFlowReply? {
         guard visibleStream?.roomID == roomID else { return nil }
+        var input: [String: any Sendable] = ["roomId": roomID, "screens": targets.map(\.arguments), "runtime": "external"]
+        input["preRead"] = await liveRead(roomID: roomID, targets: targets, flow: true)
+        guard visibleStream?.roomID == roomID, !Task.isCancelled else { return nil }
         let reply = await liveReply(
-            "return await window.__orionStream?.live?.openFlow?.({roomId, screens, runtime:'external'}) ?? null;",
-            arguments: ["roomId": roomID, "screens": targets.map(\.arguments)])
+            """
+            const live = window.__orionStream?.live;
+            if (!live?.needsRead) delete input.preRead;
+            return await live?.openFlow?.(input) ?? null;
+            """, arguments: ["input": input])
         return reply.flatMap(LiveFlowReply.parse)
+    }
+
+    private func liveRead(roomID: String, targets: [LiveWarmTarget], flow: Bool) async -> String? {
+        let candidates = targets.filter { $0.cached == nil }
+        guard !candidates.isEmpty, UUID(uuidString: roomID) != nil else { return nil }
+        // The page may already have compiled or queued a version during warm-up.
+        let missing = await liveReply(
+            """
+            const live = window.__orionStream?.live;
+            if (!live?.needsRead) return null;
+            return screens.filter(s => live.needsRead(s.boardScreenId, s.versionId)).map(s => s.boardScreenId).join(",");
+            """, arguments: ["screens": candidates.map(\.arguments)])
+        guard let missing, !missing.isEmpty, visibleStream?.roomID == roomID, !Task.isCancelled else { return nil }
+        let wanted = Set(missing.components(separatedBy: ","))
+        let ids = candidates.map(\.boardScreenID).filter(wanted.contains)
+        return await liveHTTP.readLive(roomID: roomID, ids: ids, flow: flow)
     }
 
     func liveRuntime() async -> LiveRuntime? {

@@ -6,6 +6,7 @@ import { createInlineCompiler } from "@/features/canvas-excalidraw/live/inline-c
 import type { ScreenCompiler } from "@/features/canvas-excalidraw/live/screen-compiler";
 import type { saveScreenVersion } from "@/features/design/canvas-screen-source";
 import { htmlPrototype, reactExample } from "@/features/canvas-excalidraw/paste/paste-fixtures";
+import { fetchLiveFlow, fetchLiveScreen } from "./fetch-live-screen";
 import { LiveScreenRecordSchema, toLiveRead, type LiveReadResult } from "./live-screen-payload";
 import { createLiveEngine, type LiveEngineDeps } from "./native-live-engine";
 
@@ -79,6 +80,83 @@ async function openScreen(engine: ReturnType<typeof createLiveEngine>, boardScre
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("Mac screen reads", () => {
+  const legacy = {
+    status: "ok", versionId: VERSION, screenId: SCREEN, legacy: true, name: "Name your picnic",
+    formFactor: "mobile", layout: null,
+    preview: { markup: "<main>Picnic</main>", styles: "main{}", script: null, actions: [] },
+  };
+  const batch = { records: [legacy, { ...material(), screenId: OTHER, versionId: NEWER }] };
+  const screens = [{ boardScreenId: BOARD_ID, versionId: VERSION }, { boardScreenId: `ds-${OTHER}`, versionId: NEWER }];
+
+  function withFetch(response: unknown) {
+    vi.stubGlobal("document", { body: {} });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "CanvasText" }));
+    const fetch = vi.fn(async () => Response.json(response));
+    vi.stubGlobal("fetch", fetch);
+    const { engine } = setup({
+      readLive: id => fetchLiveScreen(ROOM, id),
+      readFlow: ids => fetchLiveFlow(ROOM, ids),
+    });
+    return { engine, fetch };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [JSON.stringify(legacy), 0],
+    [undefined, 1],
+    ["{", 1],
+    [{ ...legacy, preview: {} }, 1],
+    [{ ...legacy, screenId: OTHER }, 1],
+  ] as const)("opens a legacy record with the page theme, fetching only on a miss (#%#)", async (preRead, requests) => {
+    const { engine, fetch } = withFetch(legacy);
+    expect(engine.needsRead(BOARD_ID, VERSION)).toBe(true);
+    const reply = await parse(engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, preRead }));
+    expect(reply.document).toContain("Picnic");
+    expect(reply.document).toContain("--color-text-primary: CanvasText");
+    expect(fetch).toHaveBeenCalledTimes(requests);
+    expect(engine.needsRead(BOARD_ID, VERSION)).toBe(false);
+    expect(engine.needsRead(BOARD_ID, NEWER)).toBe(true);
+  });
+
+  it.each([
+    [JSON.stringify(batch), 0],
+    [undefined, 1],
+    [{ records: [legacy, {}] }, 1],
+    [{ records: [legacy] }, 1],
+  ] as const)("opens the flow and falls back to one GET for a missing or invalid batch (#%#)", async (preRead, requests) => {
+    const { engine, fetch } = withFetch(batch);
+    const reply = await parse(engine.openFlow({ roomId: ROOM, runtime: "external", screens, preRead }));
+    expect(reply.screens).toMatchObject(screens);
+    expect(reply.host).toContain("Picnic");
+    expect(reply.host).toContain("Welcome");
+    expect(fetch).toHaveBeenCalledTimes(requests);
+  });
+
+  it("combines a cached document and a Mac batch containing just the missing member", async () => {
+    const { engine, fetch } = withFetch(null);
+    const { hash } = JSON.parse(await engine.runtime());
+    const cached = { source: REACT, runtimeHash: hash, document: "<main>Saved</main>" };
+    const reply = await parse(engine.openFlow({
+      roomId: ROOM, runtime: "external", screens: [{ ...screens[0], cached }, screens[1]],
+      preRead: { records: [batch.records[1]] },
+    }));
+    expect(reply.screens).toMatchObject(screens);
+    expect(reply.host).toContain("Saved");
+    expect(reply.host).toContain("Welcome");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses the matching flow record when a warm-up completes during the Mac read", async () => {
+    const { engine, fetch } = withFetch(null);
+    await engine.open({ roomId: ROOM, boardScreenId: BOARD_ID, preRead: legacy });
+    const reply = await parse(engine.openFlow({ roomId: ROOM, runtime: "external", screens, preRead: batch }));
+    expect(reply.screens).toMatchObject(screens);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("createLiveEngine: open", () => {
@@ -258,6 +336,7 @@ describe("createLiveEngine: open", () => {
       screens: ids.map((boardScreenId) => ({ boardScreenId })),
     });
     expect(started).toEqual([ids[0]]);
+    expect(engine.needsRead(ids[2])).toBe(false);
     const opening = engine.open({ roomId: ROOM, boardScreenId: ids[2], priority: "now" });
     expect(started).toEqual([ids[0], ids[2]]);
     release();

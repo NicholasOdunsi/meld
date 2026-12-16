@@ -16,6 +16,7 @@ type Slot = {
 export type OpenQueue = {
   request<T>(key: string, priority: OpenPriority, run: () => Promise<T>): Promise<T>;
   promote(key: string): void;
+  has(key: string): boolean;
 };
 
 export function createOpenQueue(): OpenQueue {
@@ -97,5 +98,6 @@ export function createOpenQueue(): OpenQueue {
       return promise as Promise<T>;
     },
     promote,
+    has: key => slots.has(key),
   };
 }

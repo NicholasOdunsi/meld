@@ -397,6 +397,7 @@ final class FrameModel {
         }
     }
 
+    @ObservationIgnored var liveHTTP = CanvasHTTP(baseURL: AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard))
     @ObservationIgnored weak var commander: (any FrameCommanding)?
     /// Which chat each project was last showing, so switching projects
     /// returns to it instead of always reopening Main.
