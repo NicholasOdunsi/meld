@@ -49,6 +49,12 @@ struct NativeCanvasHost: View {
             )
             // A new room is a new board, with its own pointer state.
             .id(roomID)
+            .task(id: roomID) {
+                // Start WebKit while the board is opening, before the first Play.
+                await frame.localCompiler.probe?.value
+                guard !Task.isCancelled, frame.visibleStream?.roomID == roomID else { return }
+                _ = frame.localCompiler.page(for: frame, roomID: roomID)
+            }
             .onChange(of: focusKey(for: store), initial: true) { focus(store) }
             .onChange(of: frame.promotedScreen?.requestID) { forgetPromotedPicture() }
             .onChange(of: designKey(for: store), initial: true) { placeMissingDesigns(in: store) }

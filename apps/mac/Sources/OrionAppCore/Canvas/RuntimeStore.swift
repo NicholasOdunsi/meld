@@ -6,6 +6,11 @@ public struct LiveRuntime: Decodable, Sendable {
     public let js: String
     private let status: String
 
+    public static func bundled(_ data: Data) -> Self? {
+        guard !data.isEmpty, let js = String(data: data, encoding: .utf8) else { return nil }
+        return Self(hash: RuntimeStore.digest(data), js: js, status: "ok")
+    }
+
     public static func parse(_ json: String) -> Self? {
         let reply = try? JSONDecoder().decode(Self.self, from: Data(json.utf8))
         return reply?.status == "ok" ? reply : nil

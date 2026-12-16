@@ -1,21 +1,17 @@
 "use server";
 
 import { z } from "zod";
-import { SCREEN_KINDS, SCREEN_PATH, ScreenFilesSchema, ScreenSourceSchema, type ScreenKind, type ScreenSource } from "@meld/screen-runtime/source";
+import { SCREEN_KINDS, ScreenSourceSchema, type ScreenKind, type ScreenSource } from "@meld/screen-runtime/source";
 import { isRoomFakeEnabled } from "@/features/rooms/e2e-gate";
 import { createClient } from "@/lib/supabase/server";
+import { Links, SavedRow, ScreenVersionBody, writeScreenVersion, type SaveScreenVersionResult } from "./canvas-screen-version";
+
+export type { SaveScreenVersionResult } from "./canvas-screen-version";
 
 const Id = z.string().uuid();
 const FormFactor = z.enum(["mobile", "tablet", "desktop"]);
-const Links = z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)).max(100);
-const Entry = z.string().regex(SCREEN_PATH).refine((path) => !path.includes(".."));
-const SavedRow = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("saved"), versionId: Id }),
-  z.object({ status: z.literal("conflict"), versionId: Id.nullable() }),
-]);
 
 export type CreateCanvasScreenResult = { status: "created"; screenId: string; versionId: string } | { status: "error" };
-export type SaveScreenVersionResult = { status: "saved"; versionId: string } | { status: "conflict"; versionId: string | null } | { status: "error" };
 export type ScreenVersionSummary = { id: string; createdAt: string; kind: "legacy" | ScreenKind };
 export type LoadedScreenSource =
   | { screenId: string; versionId: string; formFactor: "mobile" | "tablet" | "desktop"; legacy: false; source: ScreenSource; links: string[] }
@@ -52,32 +48,19 @@ export async function createCanvasScreen(input: {
   }
 }
 
-export async function saveScreenVersion(input: {
-  screenId: string; baseVersionId: string | null; files: Record<string, string>;
-  links?: string[]; kind?: ScreenKind; entry?: string;
-}): Promise<SaveScreenVersionResult> {
-  const screenId = Id.safeParse(input.screenId);
-  const base = Id.nullable().safeParse(input.baseVersionId);
-  const files = ScreenFilesSchema.safeParse(input.files);
-  const links = Links.safeParse(input.links ?? []);
-  const kind = z.enum(SCREEN_KINDS).optional().safeParse(input.kind);
-  const entry = Entry.optional().safeParse(input.entry);
-  if (!screenId.success || !base.success || !files.success || !links.success || !kind.success || !entry.success) return { status: "error" };
-  // The RPC re-checks this, but failing here keeps the e2e fake and production identical.
-  if (entry.data !== undefined && !Object.hasOwn(files.data, entry.data)) return { status: "error" };
+export async function saveScreenVersion(
+  input: { screenId: string } & z.input<typeof ScreenVersionBody>,
+): Promise<SaveScreenVersionResult> {
+  const { screenId, ...fields } = input;
+  const body = ScreenVersionBody.safeParse(fields);
+  if (!Id.safeParse(screenId).success || !body.success) return { status: "error" };
   try {
     if (isRoomFakeEnabled()) {
       const { fakeSave } = await import("./canvas-screen-source-fake");
-      return fakeSave(screenId.data, base.data, files.data, links.data, kind.data, entry.data) ?? { status: "error" };
+      const { baseVersionId, files, links, kind, entry } = body.data;
+      return fakeSave(screenId, baseVersionId, files, links, kind, entry) ?? { status: "error" };
     }
-    const client = await createClient(new Headers());
-    const { data, error } = await client.rpc("save_canvas_screen_version", {
-      target_screen_id: screenId.data, base_version: base.data, new_files: files.data,
-      new_links: links.data, new_kind: kind.data ?? null, new_entry: entry.data ?? null,
-    });
-    if (error) { fail("save", error.message); return { status: "error" }; }
-    const parsed = SavedRow.safeParse(data);
-    return parsed.success ? parsed.data : { status: "error" };
+    return await writeScreenVersion(await createClient(new Headers()), screenId, body.data);
   } catch (thrown) {
     fail("save", thrown);
     return { status: "error" };

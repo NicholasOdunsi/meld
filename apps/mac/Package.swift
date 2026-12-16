@@ -15,6 +15,7 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.4"),
     ],
     targets: [
+        .plugin(name: "CanvasCompiler", capability: .buildTool()),
         .target(name: "ShelfCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         .target(name: "OrionAppCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(
@@ -27,7 +28,8 @@ let package = Package(
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             resources: [.copy("Resources/ProviderMarks"), .copy("Resources/PreviewEdit"), .copy("Resources/Workspace")],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [.swiftLanguageMode(.v6)],
+            plugins: [.plugin(name: "CanvasCompiler")]
         ),
         .target(
             name: "ShelfTestSupport",

@@ -6,6 +6,25 @@ on:
     paths:
       - "apps/mac/**"
       - "packages/orion-design-system/**"
+      # Inputs to the compiler and runtime embedded in the Mac app.
+      - "apps/web/scripts/build-mac-compiler.mjs"
+      - "apps/web/src/features/native/mac-compiler.ts"
+      - "apps/web/src/features/design/canvas-screen-version.ts"
+      - "apps/web/src/features/native/native-live-*.ts"
+      - "apps/web/src/features/native/live-*.ts"
+      - "apps/web/src/features/native/fetch-live-screen.ts"
+      - "apps/web/src/features/canvas/screen-preview-doc.ts"
+      - "apps/web/src/features/canvas-next/preview-theme.ts"
+      - "apps/web/src/features/canvas-excalidraw/*.ts"
+      - "apps/web/src/features/canvas-excalidraw/live/*.ts"
+      - "apps/web/src/features/canvas-excalidraw/paste/*.ts"
+      - "apps/web/public/screen-runtime/runtime.js"
+      - "packages/prototype/**"
+      - "packages/screen-runtime/**"
+      - "pnpm-lock.yaml"
+      - "!apps/web/**/*.test.ts"
+      - "!packages/prototype/**/*.test.ts"
+      - "!packages/screen-runtime/**/*.test.ts"
       - ".github/workflows/mac-release.yml"
   workflow_dispatch:
 
@@ -24,6 +43,14 @@ jobs:
       SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.2"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
       - name: Test
         working-directory: apps/mac

@@ -397,6 +397,7 @@ final class FrameModel {
         }
     }
 
+    let localCompiler = LocalCompiler()
     @ObservationIgnored var liveHTTP = CanvasHTTP(baseURL: AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard))
     @ObservationIgnored weak var commander: (any FrameCommanding)?
     /// Which chat each project was last showing, so switching projects
@@ -480,6 +481,7 @@ final class FrameModel {
         let merged = DesignVersionRefresh.apply(versionPins, to: value)
         versionPins = merged.pins
         stream = merged.snapshot
+        localCompiler.prepare(stream: merged.snapshot, http: liveHTTP)
     }
 
     /// Only route the board once the bridge confirms the room for the selected project.
@@ -850,6 +852,7 @@ final class FrameModel {
 
     /// Signed out (or on a page outside Orion's frame): hide the sidebar.
     func pageDidLeaveFrame() {
+        localCompiler.leaveFrame()
         previewEditor.stop()
         buildPreview.stop()
         previewStars.removeAll()
