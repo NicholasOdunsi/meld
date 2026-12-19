@@ -1,3 +1,4 @@
+import { ScreenEdits } from "../tasks/design-screen-edit";
 import {
   DesignFlowPlanResultSchema,
   DesignProfileSchema,
@@ -84,6 +85,7 @@ export interface ProviderAdapterRequest {
   workspace: TaskWorkspace;
   /** The untrusted half of the prompt: Meld's instruction line plus JSON data. */
   prompt: string;
+  images?: string[];
   /** The versioned Product Agent instructions. */
   systemPrompt: string;
   /** The identifiers this reply is allowed to cite. */
@@ -477,6 +479,7 @@ export type TaskResultVerdict =
         | PrdSectionAssistEnvelope
         | FlowDocument
         | DesignProfile
+        | ReturnType<typeof ScreenEdits.parse>
         | DesignScreenBatch
         | WalyActionResult
         | WalyStepResult
@@ -594,6 +597,8 @@ export function validateTaskResult(
   }
 
   if (kind === "design_screen_generate") {
+    const patches = ScreenEdits.safeParse(value);
+    if (patches.success) return { ok: true, result: patches.data };
     const parsed = DesignScreenBatchSchema.safeParse(value);
     if (!parsed.success) {
       return {

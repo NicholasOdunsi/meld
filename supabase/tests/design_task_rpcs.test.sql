@@ -2,7 +2,10 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(33);
+-- Simulate the later routing migration when running this branch alone.
+alter table public.design_screen_generations add column if not exists request_type text;
+
+select plan(46);
 
 select has_table(
   'public'::name,
@@ -450,6 +453,123 @@ select is(
   0,
   'an outsider cannot read the narrow profile result'
 );
+
+select ok(not has_table_privilege('authenticated', 'public.design_screen_edit_contexts', 'select'),
+  'room participants cannot read circle captures through the Data API');
+
+-- Exercise the same hydration and promotion chain with a hand-edited base.
+select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000002', true);
+select public.save_canvas_screen_version(
+  id, current_version_id, '{"App.tsx":"<button>Save</button>","theme.css":"/* keep */"}',
+  array['home'], 'react', 'App.tsx'
+) from public.design_screens where id = '94000000-0000-4000-8000-000000000001';
+
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Change only Save to Send', null,
+    '{"brief":"Change label","circles":[]}'
+  )
+$$, 'an editor queues a scoped edit');
+reset role;
+update public.ai_tasks set status = 'running'
+where id in (select task_id from public.design_screen_generations where base_version_id is not null);
+insert into public.ai_task_attempts(id, task_id, device_id, attempt_no, lease_expires_at)
+select '96000000-0000-4000-8000-000000000003', task_id,
+  '95000000-0000-4000-8000-000000000002', 1, now() + interval '90 seconds'
+from public.design_screen_generations where base_version_id is not null;
+select ok((
+  select public.hydrate_authorized_room_context(task_id, '96000000-0000-4000-8000-000000000003')
+    #> '{context,designScreen}' @> '{
+      "editContext":{"brief":"Change label"},
+      "currentVersion":{"markup":"","sourceKind":"react","entry":"App.tsx",
+        "files":{"App.tsx":"<button>Save</button>","theme.css":"/* keep */"}}
+    }'::jsonb
+  from public.design_screen_generations where base_version_id is not null
+), 'hydration carries the saved code and planner context even when markup is empty');
+
+select is((
+  select public.settle_ai_task(task_id, device_id, id, 'complete', null, null,
+    '{"partial":false,"payload":{"screens":[{"markup":"replacement","actions":[]}]}}', false)
+  from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000003'
+), 'failed'::public.ai_task_status, 'old connector completion settles as failed');
+select ok((
+  select not s.updating and v.files->>'App.tsx' = '<button>Save</button>'
+    and a.outcome = 'failed' and a.settled_at is not null
+  from public.ai_task_attempts a join public.design_screen_generations g using(task_id)
+  join public.design_screens s on s.id = g.screen_id
+  join public.design_screen_versions v on v.id = s.current_version_id
+  where a.id = '96000000-0000-4000-8000-000000000003'
+), 'the failed attempt releases the screen without promoting a rebuild');
+
+set local role authenticated;
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Try again', null, '{"circles":[]}'
+  )
+$$, 'the owner can immediately retry a failed edit');
+reset role;
+update public.ai_tasks set status = 'cancelled', cancelled_at = now()
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+select is((select updating from public.design_screens where id = '94000000-0000-4000-8000-000000000001'),
+  false, 'cancelling an edit releases the screen');
+set local role authenticated;
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Change only Save to Send', null, '{"circles":[]}'
+  )
+$$, 'the owner can immediately retry a cancelled edit');
+reset role;
+update public.ai_tasks t set status = 'completed', result_json = jsonb_build_object(
+  'partial', false, 'payload', jsonb_build_object(
+    'baseVersionId', g.base_version_id,
+    'screens', '[{"markup":"","styles":"","actions":[]}]'::jsonb,
+    'edits', '[{"path":"App.tsx","before":"Save","after":"Send"}]'::jsonb
+  )
+) from public.design_screen_generations g where g.task_id = t.id and g.base_version_id is not null
+  and t.status in ('queued','waiting_for_device','ready_to_run');
+select ok((
+  select v.source_kind = 'react' and v.entry = 'App.tsx' and v.links = array['home']
+    and v.files = '{"App.tsx":"<button>Send</button>","theme.css":"/* keep */"}'::jsonb
+  from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
+  where s.id = '94000000-0000-4000-8000-000000000001'
+), 'promotion preserves source kind, entry, links and untouched files');
+
+-- Completion without a version must also release the screen.
+set local role authenticated;
+select public.create_design_screen_generate_task('94000000-0000-4000-8000-000000000001');
+reset role;
+update public.ai_tasks set status = 'completed',
+  result_json = '{"partial":false,"payload":{"screens":[]}}'
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+select is((select updating from public.design_screens where id = '94000000-0000-4000-8000-000000000001'),
+  false, 'an empty completed batch releases its screen');
+
+-- Even with a selection attached, the explicit routing decision takes priority.
+set local role authenticated;
+select public.create_design_screen_edit_task(
+  '94000000-0000-4000-8000-000000000001', null, 'Restyle this screen', null, '{"circles":[]}'
+);
+reset role;
+update public.ai_tasks set status = 'running'
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+insert into public.ai_task_attempts(id, task_id, device_id, attempt_no, lease_expires_at)
+select '96000000-0000-4000-8000-000000000004', id, device_id, 1, now() + interval '90 seconds'
+from public.ai_tasks where kind = 'design_screen_generate' and status = 'running';
+update public.design_screen_generations set request_type = 'variations'
+where task_id = (select task_id from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000004');
+select is((select public.design_generation_uses_patch(g) from public.design_screen_generations g
+  where g.request_type = 'variations'), false, 'variations with a pinned Canvas source do not require patches');
+update public.design_screen_generations set request_type = 'edit_full' where request_type = 'variations';
+select is((
+  select public.settle_ai_task(task_id, device_id, id, 'complete', null, null,
+    '{"partial":false,"payload":{"screens":[{"markup":"<main>Full edit</main>","actions":[]}]}}', false)
+  from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000004'
+), 'completed'::public.ai_task_status, 'a full edit settles successfully on a Canvas base');
+select ok((
+  select v.source_kind = 'legacy' and v.markup = '<main>Full edit</main>' and v.files is null
+  from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
+  where s.id = '94000000-0000-4000-8000-000000000001'
+), 'the file patch trigger leaves an explicit full rewrite intact');
 
 select * from finish();
 rollback;

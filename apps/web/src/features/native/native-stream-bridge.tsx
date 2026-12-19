@@ -295,7 +295,7 @@ export function NativeStreamBridge({
           (screen) => screen.id === input.screenId && screen.state === "built",
         )) return { status: "error", message: "That design screen is no longer available in this project." };
         const { instruction, name, screenId } = input;
-        const result = await generateDesignScreen({ roomId, instruction, name, screenId });
+        const result = await generateDesignScreen({ roomId, instruction, name, screenId, editContext: input.editContext });
         if (result.status === "queued") {
           pollerRef.current?.notifyQueued();
           void refreshScreens();

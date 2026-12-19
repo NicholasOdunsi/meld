@@ -224,7 +224,10 @@ struct FlowCardLayer: View {
                 let sitePlaying = starID.map { playingSite[$0.lowercased()] == card.element.id } ?? false
                 if card.state.expanded, let map = FlowCards.map(for: card.element, flow: card.flow) {
                     FlowMapView(map: map, flow: card.flow, origin: box.origin, zoom: store.camera.zoom,
-                                screenPicture: screenPicture, selectedKey: card.state.shown ?? card.flow.start?.key,
+                                screenPicture: { boardID, fallback in
+                                    let screen = screens.first { "ds-" + $0.id.lowercased() == boardID.lowercased() }
+                                    return screenPicture(boardID, screen?.pixelSize ?? fallback)
+                                }, selectedKey: card.state.shown ?? card.flow.start?.key,
                                 onSelect: { key in
                                     if card.flow.kind == .design {
                                         FlowMapEditing.select(key, cardID: card.element.id, flow: card.flow, store: store)

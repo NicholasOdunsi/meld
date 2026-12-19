@@ -73,7 +73,7 @@ async function claudeArguments(
       : RELEASES.providers.claude.defaultModel,
     "--system-prompt",
     request.systemPrompt,
-    request.prompt,
+    ...(request.images?.length ? ["--input-format", "stream-json"] : [request.prompt]),
   ];
 }
 
@@ -99,6 +99,15 @@ export function createClaudeAdapter(
         result = await processRunner.run({
           executable,
           args: await claudeArguments(request),
+          stdin: request.images?.length ? JSON.stringify({
+            type: "user",
+            message: { role: "user", content: [
+              ...request.images.map(data => ({
+                type: "image", source: { type: "base64", media_type: "image/jpeg", data },
+              })),
+              { type: "text", text: request.prompt },
+            ] },
+          }) + "\n" : undefined,
           cwd: request.workspace.directory,
           env: taskChildEnvironment(
             paths,

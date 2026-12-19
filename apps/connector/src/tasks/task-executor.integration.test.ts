@@ -96,6 +96,7 @@ type FakeMode =
   | "ok"
   | "profile_distill"
   | "screen_generate"
+  | "screen_edit"
   | "screen_invalid"
   | "usage_limit"
   | "malformed"
@@ -172,6 +173,7 @@ function taskOutput(provider: Provider): Record<FakeMode, string> {
       ok: success(reply),
       profile_distill: success(DESIGN_PROFILE_RESULT),
       screen_generate: success(DESIGN_SCREEN_RESULT),
+      screen_edit: success({ edits: [{ path: "markup", before: "Choose", after: "Select" }] }),
       screen_invalid: success(invalidScreen),
       usage_limit: shLines([
         '{"type":"thread.started","thread_id":"t1"}',
@@ -190,6 +192,7 @@ function taskOutput(provider: Provider): Record<FakeMode, string> {
     ok: success(reply),
     profile_distill: success(DESIGN_PROFILE_RESULT),
     screen_generate: success(DESIGN_SCREEN_RESULT),
+    screen_edit: success({ edits: [{ path: "markup", before: "Choose", after: "Select" }] }),
     screen_invalid: success(invalidScreen),
     usage_limit: shLines([
       '{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}',
@@ -263,6 +266,7 @@ function fakeProviderScript(provider: Provider): string {
     `      ok) ${output.ok} ;;`,
     `      profile_distill) ${output.profile_distill} ;;`,
     `      screen_generate) ${output.screen_generate} ;;`,
+    `      screen_edit) /bin/cat > "$HOMEDIR/exec-input"; ${output.screen_edit} ;;`,
     `      screen_invalid) ${output.screen_invalid} ;;`,
     `      usage_limit) ${output.usage_limit} ;;`,
     `      malformed) ${output.malformed} ;;`,
@@ -359,7 +363,7 @@ function designProfileDistillContext(): AIContextPackage {
   });
 }
 
-function designScreenGenerateContext(): AIContextPackage {
+function designScreenGenerateContext(edit = false): AIContextPackage {
   return AIContextPackageSchema.parse({
     ...roomContext(),
     kind: "design_screen_generate",
@@ -372,8 +376,9 @@ function designScreenGenerateContext(): AIContextPackage {
     designScreen: {
       screenId: "55555555-5555-4555-8555-555555555555",
       flowNodeId: "pick_plan",
-      baseVersionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      currentVersion: {
+      baseVersionId: edit ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null,
+      editContext: edit ? { circles: [{ elements: [], jpeg: "/9j/AA==" }] } : null,
+      currentVersion: !edit ? null : {
         id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         markup: "<h1>Choose a plan</h1>",
         styles: "h1{color:var(--ds-color-primary)}",
@@ -473,6 +478,26 @@ describe("task executor against fake provider binaries", () => {
       expect(await harness.leaked(provider)).toBe(false);
     },
   );
+
+  it.each(["codex", "claude"] as const)("passes the circle image and patches the saved screen through %s", async provider => {
+    const harness = await makeHarness();
+    await harness.setMode(provider, "screen_edit");
+    const envelope = await executor(harness).execute(
+      designPayload(provider, designScreenGenerateContext(true)), undefined, () => {},
+    );
+    expect(envelope.payload).toMatchObject({ screens: [{ markup: "<h1>Select a plan</h1>" }] });
+    const args = await harness.read(provider, "exec-args");
+    const input = await harness.read(provider, "exec-input");
+    if (provider === "codex") {
+      expect(args).toContain("--image=");
+      expect(args.trimEnd().split("\n").slice(-2)).toEqual(["--", "-"]);
+      expect(args).toContain("circle-0.jpg");
+      expect(input).toContain("Choose a plan");
+    } else {
+      expect(args).toContain("--input-format");
+      expect(JSON.parse(input).message.content[0].source.data).toBe("/9j/AA==");
+    }
+  });
 
   it("rejects a malformed design screen through its kind-specific adapter branch", async () => {
     const harness = await makeHarness();
