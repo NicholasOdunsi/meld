@@ -15,8 +15,6 @@
   --color-blue:color-mix(in srgb,var(--color-focus) 44%,var(--color-mist));
   --color-lilac:color-mix(in srgb,var(--color-focus) 25%,white);
   --color-rose:color-mix(in srgb,var(--color-blush) 72%,var(--color-danger));
-  --color-cream:color-mix(in srgb,#ff9800 14%,white);
-  --color-sand:color-mix(in srgb,var(--color-cream) 80%,#8f9193);
   --color-focus:#5151fc; --color-danger:#fc032d; --color-success:#085e55;
   --color-blush:#ffc0ff; --color-white:#fff; --color-surface:#f9f9f9;
   --color-muted:color-mix(in srgb,var(--color-ink) 73%,white);
@@ -49,37 +47,44 @@ nav button[aria-pressed=true] {background:var(--color-ice)}
 .tile {cursor:pointer}
 .tile:hover .name {fill:var(--color-focus)}
 .tile:hover .wash {opacity:.06}
-.motion,.blink,.pupil,.signal {transform-box:fill-box;transform-origin:center}
-.idle .motion {animation:float 3.6s ease-in-out infinite}
-.idle .blink,.thinking .blink {animation:blink 3.7s infinite}
-.listening .motion {animation:nod 1.5s ease-in-out infinite}
-.listening .signal {animation:wave .72s ease-in-out infinite alternate}
-.thinking .pupil {animation:look 2.5s ease-in-out infinite}
-.thinking .signal {animation:dot 1.2s infinite}
-.editing .motion {animation:tap .72s ease-in-out infinite}
-.editing .pupil {animation:scan 1.6s infinite}
-.click .motion {animation:press 1.6s infinite}
-.click .signal {animation:ring 1.6s infinite}
-.done .motion {animation:jump 2.2s 1}
-.asking .motion {animation:tilt 2.6s ease-in-out infinite}
-.error .motion {animation:shake 2.3s 1}
-.listening .orbit {animation:pulse 1.6s ease-in-out infinite}
-@keyframes pulse {50% {transform:scale(.88,1.04) rotate(14deg)}}
-.orbit {animation:turn var(--period) linear infinite;transform-origin:0 0}
-@keyframes turn {to {transform:rotate(360deg)}}
-@keyframes float {50% {transform:translateY(-4%)}}
-@keyframes blink {0%,44%,49%,100% {transform:scaleY(1)} 46% {transform:scaleY(.07)}}
-@keyframes nod {50% {transform:rotate(-6deg) translateY(3%)}}
-@keyframes wave {to {transform:scaleY(.45)}}
-@keyframes dot {35% {transform:translateY(-95%);opacity:.5}}
-@keyframes look {35%,65% {transform:translateX(-7%)}}
-@keyframes scan {0%,92%,100% {transform:translateX(-4%)} 80% {transform:translateX(2%)}}
-@keyframes tap {50% {transform:translateY(3%) rotate(-2deg)}}
-@keyframes press {30%,45% {transform:translate(-6%,6%) scale(.94)}}
-@keyframes ring {0%,29% {opacity:0;transform:scale(.2)} 33% {opacity:1} 80%,100% {opacity:0;transform:scale(1.5)}}
-@keyframes jump {15% {transform:scale(1.08,.9)} 32% {transform:translateY(-12%) rotate(6deg)} 48% {transform:translateY(0)}}
-@keyframes tilt {35%,75% {transform:rotate(8deg)}}
-@keyframes shake {5%,15% {transform:translateX(-2%)} 10%,20% {transform:translateX(2%)} 25% {transform:none}}
+.motion,.eyes,.eye,.mouth,.cheeks,.brow {transform-box:fill-box;transform-origin:center}
+.idle .eyes {animation:blink 3.7s infinite}
+.idle .motion {animation:glance 5s ease-in-out infinite}
+.listening .eye {animation:listen 1.4s ease-in-out infinite}
+.listening .mouth {animation:part 1.4s ease-in-out infinite}
+.thinking .eyes {animation:ponder 2.6s ease-in-out infinite}
+.thinking .mouth {animation:purse 2.6s ease-in-out infinite}
+.editing .eyes {animation:scan 1.6s ease-in-out infinite}
+.editing .mouth {animation:focus 1.6s ease-in-out infinite}
+.click .eyes > g:last-child .eye {animation:wink 1.8s ease-in-out infinite}
+.click .mouth {animation:grin 1.8s ease-in-out infinite}
+.done .cheeks {animation:flush 2.8s ease-in-out infinite}
+.done .mouth {animation:grin 2.8s ease-in-out infinite}
+.done .eyes {animation:squint 2.8s ease-in-out infinite}
+.asking .brow {animation:raise 2.4s ease-in-out infinite}
+.asking .motion {animation:tilt 2.4s ease-in-out infinite}
+.error .mouth {animation:quiver 3s ease-in-out infinite}
+.error .eyes {animation:lower 3s ease-in-out infinite}
+@keyframes blink {0%,35%,41%,100% {transform:none} 38% {transform:scaleY(.13)}}
+@keyframes glance {25%,52% {transform:translateX(-5%)}}
+@keyframes listen {30%,70% {transform:scaleY(1.24)} 50% {transform:scaleY(.96)}}
+@keyframes part {50% {transform:scale(.85,.55)}}
+@keyframes ponder {
+  0%,15%,100% {transform:translate(-12%,-18%)}
+  31%,62% {transform:translate(9%,-18%)}
+  71% {transform:scaleY(.15)}
+}
+@keyframes purse {35%,70% {transform:translateX(42%) scaleX(.68)}}
+@keyframes scan {0%,95%,100% {transform:translateX(-10%)} 79% {transform:translateX(16%)}}
+@keyframes focus {75% {transform:scaleX(.68)}}
+@keyframes wink {0%,25%,96%,100% {transform:none} 38%,88% {transform:scaleY(4.5)}}
+@keyframes grin {40% {transform:scale(1.22,1.35)}}
+@keyframes squint {40% {transform:translateY(-25%) scaleY(.8)}}
+@keyframes flush {50% {opacity:1;transform:scale(1.08)}}
+@keyframes raise {30%,65% {transform:translateY(-120%)}}
+@keyframes tilt {30%,65% {transform:rotate(-9deg)}}
+@keyframes quiver {8%,24% {transform:translateX(12%)} 16%,32% {transform:translateX(-12%)} 40% {transform:none}}
+@keyframes lower {40%,65% {transform:translateY(45%) scaleY(.7)}}
 .paused * {animation-play-state:paused!important}
 </style>
 </head>
@@ -91,7 +96,7 @@ nav button[aria-pressed=true] {background:var(--color-ice)}
 <footer><button id="play"></button><nav aria-label="Expression"></nav></footer>
 </main>
 <script>
-const names = ['Cute friend','Minimal','Sophisticated','Blend']
+const names = ['Soft star','Mask','Pumpkin','Bloom']
 const hint = document.querySelector('#hint')
 const states = ['Idle','Listening','Thinking','Editing','Click','Done','Asking','Error']
 const sheet = document.querySelector('#sheet')
@@ -103,12 +108,6 @@ let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // Gradients are shared by the comparison, the state sheet and the tiny live edit.
 const defs = `<defs>
-  <radialGradient id="porcelain" cx=".43" cy=".22" r=".82">
-    <stop offset=".25" stop-color="var(--color-cream)"/>
-    <stop offset=".65" stop-color="var(--color-cream)"/>
-    <stop offset=".92" stop-color="var(--color-sand)"/>
-    <stop offset="1" stop-color="var(--color-cream)"/>
-  </radialGradient>
   <radialGradient id="blush">
     <stop stop-color="var(--color-rose)" stop-opacity=".86"/>
     <stop offset="1" stop-color="var(--color-rose)" stop-opacity="0"/>
@@ -125,81 +124,64 @@ const defs = `<defs>
     <stop offset=".5" stop-color="var(--color-accent)" stop-opacity=".14"/>
     <stop offset="1" stop-color="var(--color-focus)" stop-opacity=".32"/>
   </linearGradient>
-  <linearGradient id="silk" x2="1" y2=".8">
-    <stop stop-color="var(--color-accent)"/>
-    <stop offset=".35" stop-color="var(--color-mist)"/>
-    <stop offset=".68" stop-color="var(--color-focus)"/>
-    <stop offset="1" stop-color="var(--color-blush)"/>
+  <linearGradient id="stem" x2=".8" y2="1">
+    <stop stop-color="var(--color-mist)"/>
+    <stop offset="1" stop-color="var(--color-focus)"/>
   </linearGradient>
-  <linearGradient id="veil" x1=".2" y1=".9" x2=".8" y2="0">
-    <stop stop-color="var(--color-focus)"/>
-    <stop offset=".42" stop-color="var(--color-accent)"/>
-    <stop offset="1" stop-color="white" stop-opacity=".2"/>
-  </linearGradient>
-  <radialGradient id="shadow">
-    <stop stop-color="var(--color-ink)" stop-opacity=".14"/>
-    <stop offset="1" stop-color="var(--color-ink)" stop-opacity="0"/>
-  </radialGradient>
 </defs>`
 
-function shape(i,s) {
-  if(i===0) return `<g fill="url(#porcelain)">
-    <ellipse cx="-25" cy="-22" rx="13" ry="16" transform="rotate(-29 -25 -22)"/>
-    <ellipse cx="25" cy="-22" rx="13" ry="16" transform="rotate(29 25 -22)"/>
-    <g fill="url(#blush)" opacity=".72">
-      <ellipse cx="-26" cy="-27" rx="9" ry="10"/>
-      <ellipse cx="26" cy="-27" rx="9" ry="10"/>
-    </g>
-    <path d="M-42 6C-42 -16 -24 -31 0 -31S42 -16 42 6Q42 34 0 34T-42 6"/>
-    <ellipse cx="-22" cy="10" rx="13" ry="8" fill="url(#blush)"/>
-    <ellipse cx="22" cy="10" rx="13" ry="8" fill="url(#blush)"/>
-  </g>`
-  if(i===1)return ''
-  if(i===2)return `<g class="orbit" style="--period:${[16,7,3,5,8,12,10,20][s]}s">
-    <path fill="url(#silk)" fill-rule="evenodd" d="M-41 2C-41 -22 -18 -42 6 -42C31 -42 42 -17 42 4S20 42 -6 42S-41 26 -41 2
-    M-22 1C-22 14 -8 20 4 20S24 8 24 -6S10 -25 -4 -23S-22 -13 -22 1"/>
-    <path fill="url(#veil)" opacity=".88" d="M-41 2C-45 -16 -27 -33 -10 -31C18 -29 35 -9 42 4C30 -9 20 -15 5 -16C-15 -17 -36 0 -28 28Q-40 17 -41 2"/>
-    <path fill="url(#silk)" opacity=".83" d="M-36 12C-15 37 17 24 24 -6Q28 -24 10 -42C41 -36 52 5 29 24C9 41 -26 40 -36 12"/>
-    <path fill="none" stroke="white" opacity=".62" d="M-37 -11C-17 -47 28 -15 42 4M-35 14C-9 40 42 12 21 -27"/>
-  </g>`
-  return `<path fill="url(#dew)" stroke="url(#rim)" d="M-41 2C-41 -18 -26 -31 -5 -32C12 -33 22 -40 26 -40C31 -40 27 -28 31 -22C38 -13 41 -6 41 4C41 25 23 35 -1 35C-24 35 -41 24 -41 2"/>
-    <path fill="white" opacity=".6" d="M-33 -7Q-27 -27 -5 -27Q-25 -22 -33 -7"/>`
-}
+// These silhouettes never move. Only the features below receive animation classes.
+const shapes = [
+  `<path d="M-9 -39Q0 -55 9 -39L18 -23Q20 -20 25 -19L40 -16Q57 -13 44 1L30 14Q27 17 28 22L30 36Q32 51 17 44L5 37Q0 34 -5 37L-17 44Q-32 51 -30 36L-28 22Q-27 17 -30 14L-44 1Q-57 -13 -40 -16L-25 -19Q-20 -20 -18 -23Z"/>`,
+  `<path d="M0 -22C16 -22 29 -33 46 -32Q56 -32 54 -21C50 3 46 27 25 29C12 31 8 22 0 22S-12 31 -25 29C-46 27 -50 3 -54 -21Q-56 -32 -46 -32C-29 -33 -16 -22 0 -22Z"/>
+   <g fill="white" opacity=".52" stroke="none">
+     <path d="M-42 -12C-19 -18 -6 -8 -7 2C-8 17 -38 16 -42 -12"/>
+     <path d="M42 -12C19 -18 6 -8 7 2C8 17 38 16 42 -12"/>
+   </g>`,
+  `<path fill="url(#stem)" d="M-5 -25Q-7 -44 9 -47Q15 -47 13 -39Q5 -36 5 -24Z"/>
+   <ellipse cx="-29" cy="3" rx="22" ry="31"/>
+   <ellipse cx="29" cy="3" rx="22" ry="31"/>
+   <ellipse cx="-17" cy="3" rx="21" ry="35"/>
+   <ellipse cx="17" cy="3" rx="21" ry="35"/>
+   <ellipse cy="3" rx="21" ry="36"/>`,
+  `<path d="M-18 -31C-14 -54 14 -54 18 -31C41 -40 55 -15 36 0C55 15 41 40 18 31C14 54 -14 54 -18 31C-41 40 -55 15 -36 0C-55 -15 -41 -40 -18 -31Z"/>`
+]
 
 function features(i,s,mini) {
-  if(i===2)return ''
-  const plain = i===1
-  const [x,y] = [[0,0],[-2,-1],[3,-3],[-4,4],[-4,3],[0,0],[2,-1],[0,3]][s]
-  const r = plain?6.6:mini?4.2:3.25
+  const spacing = [13,19,12,13][i]
+  const [x,y] = [[0,0],[-1,-1],[1,-3],[-3,3],[-3,2],[0,0],[1,0],[0,1]][s]
+  const r = mini?4.3:3.6
   const eyes = [-1,1].map(side=>{
-    const h = (plain?7.5:4.6) * [1,plain?1.8:1.18,.88,.83,1,1,side===1?1.26:.9,.58][s]
-    return `<g transform="translate(${side*13} ${s===6?side*2:0})">
-      ${s===5 || (s===4 && side===1)
-        ? `<path class="pen" stroke-width="${plain?5:3}" d="M-4 1Q0 -5 4 1"/>`
-        : `<rect x="${-r}" y="${-h}" width="${2*r}" height="${2*h}" rx="${r}" fill="currentColor"/>`}
+    const h = (mini?5.7:5.1)*[1,1.18,.9,.76,side===1 ? .22 : 1,1,side===1?1.1:.79,.57][s]
+    return `<g transform="translate(${side*spacing} ${s===6?-side*2:0})">
+      ${s===5
+        ? '<path class="pen eye" stroke-width="3.5" d="M-5 1Q0 -6 5 1"/>'
+        : `<rect class="eye" x="${-r}" y="${-h}" width="${2*r}" height="${2*h}" rx="${r}" fill="currentColor"/>`}
     </g>`
   }).join('')
-  const mouth = ['M-4 8q4 5 8 0','M-2 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0','M-2 8h4','M-3 7q3 2 6 0','M-4 7q3 4 8 0','M-5 6q5 9 10 0','M-2 8q2 -1 4 0','M-3 9q3 -3 6 0'][s]
-  return `<g transform="translate(${x} ${y})" style="color:var(--color-${plain?'focus':'ink'})">
-    <g class="pupil"><g class="blink">${eyes}</g>
-    ${plain?'':`<path class="pen" stroke-width="${mini?3.5:2.5}" d="${mouth}"/>`}</g>
+  const mouths = [
+    'M-4 8q4 5 8 0','M-2 8a2 2.4 0 1 0 4 0a2 2.4 0 1 0 -4 0',
+    'M-3 8h6','M-3 7q3 2 6 0','M-5 7q4 5 10 -1',
+    'M-6 6Q0 16 6 6Z','M-2 9q3 -2 6 0','M-5 11q5 -6 10 0'
+  ]
+  const brow = s===6 ? `<path class="brow pen" stroke-width="2.2" d="M${spacing-4} -12q4 -3 8 0"/>` :
+    s===7 ? `<path class="pen" stroke-width="2.2" d="M${-spacing-4} -7l7 -3M${spacing-3} -10l7 3"/>` : ''
+  const cheek = spacing+7
+  return `<g transform="translate(${x} ${y+(i===0?3:0)})">
+    <g class="motion">
+      <g class="cheeks" fill="url(#blush)" opacity="${s===5 ? .66 : .19}">
+        <ellipse cx="-${cheek}" cy="7" rx="8" ry="5"/>
+        <ellipse cx="${cheek}" cy="7" rx="8" ry="5"/>
+      </g>
+      ${brow}<g class="eyes">${eyes}</g>
+      <path class="pen mouth" stroke-width="${mini?3.5:2.6}" d="${mouths[s]}"/>
+    </g>
   </g>`
-}
-
-function cue(s) {
-  const bars = [10,18,12].map((h,j)=>`<rect class="signal" x="${j*6}" y="${-h/2}" width="3" height="${h}" rx="1.5" style="animation-delay:-${j*.23}s"/>`).join('')
-  return ['',`<g transform="translate(-64 -2)" fill="var(--color-focus)">${bars}</g>`,
-    [0,1,2].map(j=>`<circle class="signal" cx="${34+9*j}" cy="-36" r="2.6" fill="var(--color-focus)" style="animation-delay:${j*.16}s"/>`).join(''),
-    '<path class="pen" stroke-width="3" style="color:var(--color-focus)" d="M-53 31l9 -9m-12 12h.1"/>',
-    '<circle class="signal" cx="-44" cy="34" r="10" fill="none" stroke="var(--color-focus)" stroke-width="2"/><circle cx="-44" cy="34" r="3" fill="var(--color-focus)"/>',
-    '<path class="pen" stroke-width="3" style="color:var(--color-success)" d="M38 -29l5 5 10 -11"/>',
-    '<text x="39" y="-22" font-size="23" font-weight="550" fill="var(--color-focus)">?</text>',
-    '<text x="42" y="-21" font-size="24" font-weight="550" fill="var(--color-danger)">!</text>'][s]
 }
 
 function face(i,s,mini=false) {
-  const shadow = i===1 || mini?'':'<ellipse cy="46" rx="33" ry="5" fill="url(#shadow)"/>'
-  return `<g class="${states[s].toLowerCase()}">${shadow}<g class="motion">${shape(i,s)}${features(i,s,mini)}</g>${mini?'':cue(s)}</g>`
+  return `<g fill="url(#dew)" stroke="url(#rim)" class="shell">${shapes[i]}</g>
+    <g class="${states[s].toLowerCase()}">${features(i,s,mini)}</g>`
 }
 
 // The edit stays visible while the larger samples cycle in sync.
@@ -209,7 +191,7 @@ function edit(i,x,y,scale=1) {
     <rect x="-71" y="-22" width="142" height="44" rx="10" class="ink"/>
     <text class="white copy" font-size="20" font-weight="550" text-anchor="middle" y="7">Save draft</text>
     <path class="caret" d="M0 -11v22" stroke="var(--color-accent)" stroke-width="2"/>
-    <g transform="translate(${i===1?75:78} ${i===1?-33:-32}) scale(${i===1 ? .62 : .47})">${face(i,3,true)}</g>
+    <g transform="translate(78 -32) scale(.45)">${face(i,3,true)}</g>
   </g>`
 }
 function render() {
@@ -217,14 +199,14 @@ function render() {
   back.hidden = all
   hint.hidden = !all
   const width = 250
-  document.querySelector('#title').textContent = ' / '+(all?'Soft expressions':names[selected])
+  document.querySelector('#title').textContent = ' / '+(all?'Face in motion':names[selected])
   if(all) {
     sheet.innerHTML = defs + names.map((name,i)=>`
       <g class="tile" role="button" tabindex="0" aria-label="Expand ${name}" transform="translate(${i*width} 0)">
       <rect class="wash cyan" width="${width}" height="350" opacity="0"/>
       ${i?'<path stroke="var(--color-line)" d="M0 0V350"/>':''}
       <text x="125" y="45" text-anchor="middle" class="name" font-size="25">${name}</text>
-      <g class="sample" transform="translate(125 141) scale(1.54)"></g>
+      <g class="sample" transform="translate(125 141) scale(1.48)">${face(i,state)}</g>
       ${edit(i,116,285)}
       </g>`).join('')
     sheet.querySelectorAll('.tile').forEach((tile,i)=>{
@@ -246,7 +228,11 @@ function render() {
   type()
 }
 function update() {
-  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i,state))
+  sheet.querySelectorAll('.sample').forEach((g,i)=>{
+    const expression = g.lastElementChild
+    expression.setAttribute('class',states[state].toLowerCase())
+    expression.innerHTML = features(i,state,false)
+  })
   sheet.querySelectorAll('.highlight').forEach((g,i)=>g.setAttribute('opacity',i===state ? .12 : 0))
   Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',i===state))
 }
