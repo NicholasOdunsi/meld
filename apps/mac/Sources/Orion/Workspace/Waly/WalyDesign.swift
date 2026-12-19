@@ -227,7 +227,7 @@ enum WalyDesign {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
 
         guard wanted() else { return }
@@ -260,6 +260,7 @@ enum WalyDesign {
             guard wanted() else { return }
             switch status {
             case .ready(let screenID, let promoted, let versionID):
+                if owns() { waly.target = .screen(id: screenID, circle: nil) }
                 guard promoted else {
                     fail("I saved a version, but another update took priority. You can find it in the screen’s version history.")
                     return
@@ -316,10 +317,11 @@ enum WalyDesign {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
         guard wanted() else { return }
         model.dismissWalyActions()
+        if owns() { waly.target = .screen(id: screen.id, circle: nil) }
         let start = await frame.startWalyDesign(
             roomID: roomID, instruction: String(instruction.prefix(4_000)),
             name: nil, screenID: screen.id, requestType: "variations", variationCount: count)

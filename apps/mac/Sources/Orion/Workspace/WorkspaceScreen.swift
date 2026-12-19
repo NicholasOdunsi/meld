@@ -282,7 +282,7 @@ struct WorkspaceScreen: View {
                         guard let source = screens.first else {
                             model.dismissWalyActions()
                             controller.sayOwned(.init(text: "Circle the screen you want options for.", style: .bubble), session: session)
-                            controller.applyOwned(.needsYou, session: session)
+                            if controller.ownsFigure(session) { controller.showFailure() }
                             return
                         }
                         let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
