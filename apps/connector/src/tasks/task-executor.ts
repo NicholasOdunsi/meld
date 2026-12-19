@@ -1,4 +1,4 @@
-import { applyScreenEdits, EDIT_SCHEMA } from "./design-screen-edit";
+import { prepareScreenEdit, shouldUsePatchEdit, EDIT_SCHEMA } from "./design-screen-edit";
 import {
   AIContextPackageSchema,
   DesignFlowPlanResultSchema,
@@ -383,14 +383,19 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
       systemPrompt: buildDesignProfileDistillSystemPrompt(context),
     };
   }
-  if (context.kind === "design_screen_generate" && context.designScreen?.currentVersion) {
-    const screen = context.designScreen;
+  if (context.kind === "design_screen_generate" && context.designScreen && shouldUsePatchEdit(context)) {
+    let apply: ReturnType<typeof prepareScreenEdit>;
+    try {
+      apply = prepareScreenEdit(context.designScreen);
+    } catch {
+      throw new TaskExecutionError("malformed_output", "The selection no longer matches the saved screen. Circle it again.");
+    }
     return {
       ...TASK_CONFIG.design_screen_generate,
       promptVersion: "design-screen-edit-v1",
       systemPrompt: buildDesignScreenSystemPrompt(context),
       responseSchema: () => EDIT_SCHEMA,
-      parseResult: result => applyScreenEdits(screen, result).payload,
+      parseResult: result => apply(result).payload,
     };
   }
   if (context.kind === "design_screen_generate") {
@@ -549,6 +554,18 @@ export class TaskExecutor {
     }
 
     const input = buildProductAgentInput(context, config.promptVersion);
+    const prompt = renderRoomContextPrompt(input);
+    const circles = context.designScreen?.editContext?.circles ?? [];
+    const supportsImages = payload.provider === "codex" || payload.provider === "claude";
+    if (circles.some(circle => !circle.elements.length && !(supportsImages && circle.jpeg))) {
+      throw new TaskExecutionError("malformed_output", "Circle an element or use a provider that accepts images.");
+    }
+    // Text-only models receive the entire source as text. Bound the request
+    // conservatively in bytes and leave space for the schema and result.
+    if (!supportsImages && context.designScreen?.currentVersion &&
+        Buffer.byteLength(config.systemPrompt) + Buffer.byteLength(prompt) > 96 * 1024) {
+      throw new TaskExecutionError("malformed_output", "This screen is too large for the text-only provider.");
+    }
     const workspace = await this.createWorkspace(
       payload.taskId,
       payload.attemptId,
@@ -579,8 +596,8 @@ export class TaskExecutor {
     try {
       const events = await adapter.run({
         workspace,
-        prompt: renderRoomContextPrompt(input),
-        images: context.designScreen?.editContext?.circles.flatMap(c => c.jpeg ? [c.jpeg] : []),
+        prompt,
+        images: supportsImages ? circles.flatMap(c => c.jpeg ? [c.jpeg] : []) : undefined,
         systemPrompt: config.systemPrompt,
         manifest: contextManifest(context),
         kind: config.envelopeKind,

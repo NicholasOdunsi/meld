@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyScreenEdits } from "./design-screen-edit";
+import { editPrompt, prepareScreenEdit } from "./design-screen-edit";
+
+const applyScreenEdits = (base: Parameters<typeof prepareScreenEdit>[0], result: unknown) =>
+  prepareScreenEdit(base)(result);
 
 const code = "  <button>Save</button>\r\n<p>Untouched</p>  ";
 const screen = {
@@ -32,6 +35,52 @@ describe("scoped edits", () => {
     function patchMarkup(before: string) {
       return { edits: [{ path: "markup", before, after: "Send" }] };
     }
+  });
+
+  it("limits untagged HTML edits to the matching element", () => {
+    const html = "<button class='save'>Save</button><p>Untouched</p>";
+    const base = {
+      ...screen,
+      currentVersion: { ...screen.currentVersion, files: { "index.html": html }, entry: "index.html", sourceKind: "html" as const },
+      editContext: { circles: [{ elements: [{
+        path: [0], snippet: '<button class="save">Save</button>',
+        bounds: { x: 1, y: 1, width: 40, height: 20 },
+      }] }] },
+    };
+    const apply = prepareScreenEdit(base);
+    const edit = (before: string) => apply({ edits: [{ path: "index.html", before, after: "Send" }] });
+    expect(edit("Save").files["index.html"]).toBe(html.replace("Save", "Send"));
+    expect(() => edit("Untouched")).toThrow("outside circle");
+  });
+
+  it("resolves newly inserted legacy icons only in the replacement", () => {
+    const untouched = '<svg data-icon="home"></svg>';
+    const apply = prepareScreenEdit({
+      ...screen, editContext: null,
+      currentVersion: { id: "base", markup: untouched + "<p>Save</p>", styles: "", actions: [] },
+    });
+    const { files } = apply({ edits: [{ path: "markup", before: "Save", after: '<svg data-icon="check"></svg>' }] });
+    expect(files.markup).toContain(untouched);
+    expect(files.markup).not.toContain('data-icon="check"');
+  });
+
+  it("checks both JSONB storage and formatted text budgets", () => {
+    for (const escaped of ["", "\n".repeat(32)]) {
+      const files = { "App.tsx": "ab", "theme.css": escaped };
+      files["theme.css"] += "x".repeat(262144 - Buffer.byteLength(JSON.stringify(files)) - 1);
+      const apply = prepareScreenEdit({
+        ...screen, editContext: null, currentVersion: { ...screen.currentVersion, files },
+      });
+      expect(() => apply(patch("a", "c"))).toThrow("Oversized");
+    }
+  });
+
+  it("scopes a multi-step request to the current brief", () => {
+    const prompt = editPrompt({ ...screen, editContext: {
+      circles: [], stepScoped: true, brief: "Rename the save button",
+    } });
+    expect(prompt).toContain("Perform only the brief for this screen");
+    expect(prompt).toContain("Rename the save button");
   });
 
   it("rejects a rebuild, ambiguous anchor, stale base or unrelated change", () => {

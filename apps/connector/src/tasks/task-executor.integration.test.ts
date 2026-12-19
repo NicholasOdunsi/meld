@@ -489,7 +489,8 @@ describe("task executor against fake provider binaries", () => {
     const args = await harness.read(provider, "exec-args");
     const input = await harness.read(provider, "exec-input");
     if (provider === "codex") {
-      expect(args).toContain("--image");
+      expect(args).toContain("--image=");
+      expect(args.trimEnd().split("\n").slice(-2)).toEqual(["--", "-"]);
       expect(args).toContain("circle-0.jpg");
       expect(input).toContain("Choose a plan");
     } else {

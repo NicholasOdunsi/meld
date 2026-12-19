@@ -225,6 +225,7 @@ const ScreenBoundsSchema = z.object({
 }).strict();
 
 export const ScreenEditContextSchema = z.object({
+  stepScoped: z.boolean().optional(),
   versionId: z.string().uuid().optional(),
   brief: z.string().max(1000).optional(),
   circles: z.array(z.object({

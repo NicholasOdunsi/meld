@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(38);
+select plan(42);
 
 select has_table(
   'public'::name,
@@ -484,18 +484,46 @@ select ok((
   from public.design_screen_generations where base_version_id is not null
 ), 'hydration carries the saved code and planner context even when markup is empty');
 
-select throws_ok($$
-  update public.ai_tasks set status = 'completed',
-    result_json = '{"partial":false,"payload":{"screens":[{"markup":"replacement","actions":[]}]}}'
-  where id in (select task_id from public.design_screen_generations where base_version_id is not null)
-$$, 'P0001', 'screen_file_edit_required', 'an old connector cannot replace hand edits with markup');
+select is((
+  select public.settle_ai_task(task_id, device_id, id, 'complete', null, null,
+    '{"partial":false,"payload":{"screens":[{"markup":"replacement","actions":[]}]}}', false)
+  from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000003'
+), 'failed'::public.ai_task_status, 'old connector completion settles as failed');
+select ok((
+  select not s.updating and v.files->>'App.tsx' = '<button>Save</button>'
+    and a.outcome = 'failed' and a.settled_at is not null
+  from public.ai_task_attempts a join public.design_screen_generations g using(task_id)
+  join public.design_screens s on s.id = g.screen_id
+  join public.design_screen_versions v on v.id = s.current_version_id
+  where a.id = '96000000-0000-4000-8000-000000000003'
+), 'the failed attempt releases the screen without promoting a rebuild');
+
+set local role authenticated;
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Try again', null, '{"circles":[]}'
+  )
+$$, 'the owner can immediately retry a failed edit');
+reset role;
+update public.ai_tasks set status = 'cancelled', cancelled_at = now()
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+select is((select updating from public.design_screens where id = '94000000-0000-4000-8000-000000000001'),
+  false, 'cancelling an edit releases the screen');
+set local role authenticated;
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Change only Save to Send', null, '{"circles":[]}'
+  )
+$$, 'the owner can immediately retry a cancelled edit');
+reset role;
 update public.ai_tasks t set status = 'completed', result_json = jsonb_build_object(
   'partial', false, 'payload', jsonb_build_object(
     'baseVersionId', g.base_version_id,
     'screens', '[{"markup":"","styles":"","actions":[]}]'::jsonb,
     'edits', '[{"path":"App.tsx","before":"Save","after":"Send"}]'::jsonb
   )
-) from public.design_screen_generations g where g.task_id = t.id and g.base_version_id is not null;
+) from public.design_screen_generations g where g.task_id = t.id and g.base_version_id is not null
+  and t.status in ('queued','waiting_for_device','ready_to_run');
 select ok((
   select v.source_kind = 'react' and v.entry = 'App.tsx' and v.links = array['home']
     and v.files = '{"App.tsx":"<button>Send</button>","theme.css":"/* keep */"}'::jsonb

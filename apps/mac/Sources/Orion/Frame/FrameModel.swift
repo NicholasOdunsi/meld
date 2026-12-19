@@ -218,7 +218,8 @@ final class FrameModel {
     }
 
     func startWalyDesign(roomID: String, instruction: String, name: String?, screenID: String?,
-                         versionID: String? = nil, brief: String? = nil, circles: [ScreenCircle] = []) async -> WalyDesignStatus {
+                         versionID: String? = nil, brief: String? = nil, circles: [ScreenCircle] = [],
+                         stepScoped: Bool = false) async -> WalyDesignStatus {
         guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
         guard let data = try? JSONEncoder().encode(circles),
               let selections = String(data: data, encoding: .utf8) else { return .parse(nil) }
@@ -227,11 +228,11 @@ final class FrameModel {
             return await window.__orionStream?.designScreen?.({
               roomId, instruction, name: name ?? undefined, screenId: screenId ?? undefined,
               editContext: screenId ? { versionId: versionId ?? undefined, brief: brief ?? undefined,
-                                        circles: JSON.parse(selections) } : undefined
+                                        stepScoped, circles: JSON.parse(selections) } : undefined
             });
             """,
             arguments: ["roomId": roomID, "instruction": instruction, "name": name ?? NSNull(), "screenId": screenID ?? NSNull(),
-                        "versionId": versionID ?? NSNull(), "brief": brief ?? NSNull(), "selections": selections]
+                        "versionId": versionID ?? NSNull(), "brief": brief ?? NSNull(), "selections": selections, "stepScoped": stepScoped]
         )
     }
 

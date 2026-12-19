@@ -207,7 +207,7 @@ enum WalyDesign {
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
                          frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
                          banner: String? = nil, poll: Duration = .seconds(2), reports: Bool = true,
-                         brief: String? = nil, circles: [WalyCircle] = []) async {
+                         brief: String? = nil, circles: [WalyCircle] = [], stepScoped: Bool = false) async {
         guard let screen else {
             await designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
                              waly: waly, session: session, poll: poll, reports: reports)
@@ -257,7 +257,7 @@ enum WalyDesign {
         }
         let start = await frame.startWalyDesign(roomID: roomID, instruction: instruction,
                                                name: nil, screenID: screen.id, versionID: screen.versionID,
-                                               brief: brief, circles: selections)
+                                               brief: brief, circles: selections, stepScoped: stepScoped)
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }

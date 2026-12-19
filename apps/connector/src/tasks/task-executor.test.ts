@@ -706,6 +706,31 @@ describe("task executor", () => {
     );
   });
 
+  it.each(["stale", "image-only", "oversized"])("rejects %s selections before provider execution", async reason => {
+    const provider = reason === "stale" ? "codex" : "deepseek";
+    const adapter = recordingAdapter(provider, []);
+    const { executor, created } = executorWith({ [provider]: adapter });
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const context = roomContext({
+      kind: "design_screen_generate",
+      designScreen: {
+        screenId: id, baseVersionId: id, flowNodeId: null,
+        currentVersion: {
+          id, markup: "", styles: "", actions: [], sourceKind: "html", entry: "index.html",
+          files: { "index.html": "<p>Saved</p>" + (reason === "oversized" ? "x".repeat(100000) : "") },
+        },
+        editContext: { circles: [{ jpeg: "/9j/AA==", elements: reason === "image-only" ? [] : [{
+          snippet: reason === "stale" ? "<p>Old</p>" : "<p>Saved</p>",
+          path: [0], bounds: { x: 0, y: 0, width: 20, height: 16 },
+        }] }] },
+      },
+    });
+    await expect(executor.execute({ ...payload({ provider }), context }, undefined, () => {}))
+      .rejects.toMatchObject({ code: "malformed_output" });
+    expect(created).toHaveLength(0);
+    expect(adapter.requests).toHaveLength(0);
+  });
+
   it("hydrates the pinned Canvas source and sends circles as images alongside the verbatim request", async () => {
     const edits = [{ path: "App.tsx", before: "Save", after: "Send" }];
     const codex = recordingAdapter("codex", [{ type: "completed", result: { edits } }]);

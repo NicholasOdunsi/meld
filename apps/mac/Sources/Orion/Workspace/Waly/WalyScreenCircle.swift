@@ -23,6 +23,15 @@ extension WalyCapture {
         return nil
     }
 
+    /// Flow maps stretch a page picture into each node, including smaller side
+    /// branches. Undo each axis independently after undoing the board zoom.
+    static func pageRegion(_ scene: CGRect, in box: CGRect, viewport: CGSize) -> CGRect {
+        let xScale = viewport.width / box.width
+        let yScale = viewport.height / box.height
+        return CGRect(x: (scene.minX - box.minX) * xScale, y: (scene.minY - box.minY) * yScale,
+                      width: scene.width * xScale, height: scene.height * yScale)
+    }
+
     @MainActor
     static func designCircle(_ local: CGRect, id: String, frame: FrameModel, webView: WKWebView) async -> ScreenCircle? {
         guard let stream = frame.visibleStream else { return nil }
@@ -39,23 +48,24 @@ extension WalyCapture {
             }
             guard let store = board(in: frame) else { return nil }
             let scene = sceneRect(local, camera: store.camera)
-            let boxes = store.elements.reversed().compactMap { element -> CGRect? in
+            let boxes = store.elements.reversed().compactMap { element -> (box: CGRect, viewport: CGSize)? in
                 guard !element.isDeleted, element.kind == .embeddable else { return nil }
                 let box = BoardGeometry.box(of: element)
                 guard box.intersects(scene) else { return nil }
-                if BoardFactory.screenID(fromLink: element.link)?.lowercased() == boardID { return box }
+                if BoardFactory.screenID(fromLink: element.link)?.lowercased() == boardID { return (box, box.size) }
+                guard let screen = stream.screens.first(where: { $0.id.lowercased() == id.lowercased() }) else { return nil }
                 guard let flow = FlowCards.flow(for: element, flows: stream.flows, screens: stream.screens) else { return nil }
                 if FlowCards.shownBoardScreenID(of: element, flows: stream.flows, screens: stream.screens)?.lowercased() == boardID {
-                    return box
+                    return (box, screen.pixelSize)
                 }
                 guard let node = flow.nodes.first(where: { $0.screenID?.lowercased() == id.lowercased() }),
                       let layout = FlowCards.map(for: element, flow: flow),
                       let item = layout.nodes.first(where: { $0.key == node.key }) else { return nil }
-                return item.rect.offsetBy(dx: box.minX, dy: box.minY)
+                return (item.rect.offsetBy(dx: box.minX, dy: box.minY), screen.pixelSize)
             }
-            guard let box = boxes.first(where: { $0.intersects(scene) }) else { return nil }
-            size = box.size
-            region = scene.offsetBy(dx: -box.minX, dy: -box.minY)
+            guard let hit = boxes.first(where: { $0.box.intersects(scene) }) else { return nil }
+            size = hit.viewport
+            region = pageRegion(scene, in: hit.box, viewport: size)
         } else {
             guard let hit = try? await webView.callAsyncJavaScript(
                 "return window.__orionBoard?.screenRegion?.(x, y, id) ?? null;",

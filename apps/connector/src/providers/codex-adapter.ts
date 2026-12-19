@@ -58,7 +58,9 @@ function codexArguments(
       : RELEASES.providers.codex.defaultModel,
     "--output-schema",
     request.workspace.responseSchemaFile,
-    ...images.flatMap(path => ["--image", path]),
+    // --image accepts multiple values. Terminate options before the stdin marker.
+    ...images.map(path => `--image=${path}`),
+    ...(images.length ? ["--"] : []),
     fullPrompt,
   ];
 }

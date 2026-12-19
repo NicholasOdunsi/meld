@@ -4,6 +4,14 @@ import WebKit
 
 @MainActor
 struct WalyScreenCircleTests {
+    @Test func sideThumbnailMapsIntoTheFullViewport() {
+        let card = CGRect(x: 100, y: 50, width: 320, height: 160)
+        let circle = CGRect(x: 180, y: 90, width: 80, height: 40)
+        let viewport = CGSize(width: 1280, height: 800)
+        #expect(WalyCapture.pageRegion(circle, in: card, viewport: viewport)
+            == CGRect(x: 320, y: 200, width: 320, height: 200))
+    }
+
     @Test func resolvesIconToItsButtonAndOriginalSource() async throws {
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         _ = try await view.evaluateJavaScript("""

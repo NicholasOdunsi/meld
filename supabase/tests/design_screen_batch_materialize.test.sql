@@ -7,7 +7,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(35);
+select plan(37);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -770,6 +770,29 @@ select is(
   'mobile',
   'a newly inserted sibling also stores the declared mobile formFactor'
 );
+
+-- A later batch key may already refer to a hand-edited Canvas screen.
+set local role authenticated;
+select public.save_canvas_screen_version(
+  id, current_version_id, '{"index.html":"<main>Keep this</main>"}', '{}', 'html', 'index.html'
+) from public.design_screens where screen_key = 'phone-home';
+select public.create_design_screen_generate_task('ae000000-0000-4000-8000-0000000000ff');
+reset role;
+update public.ai_tasks set status = 'completed', result_json = '{
+  "partial":false, "payload":{"screens":[
+    {"screenKey":"phone-login","markup":"Updated","actions":[]},
+    {"screenKey":"phone-home","markup":"Overwrite","formFactor":"desktop","actions":[]},
+    {"screenKey":"phone-next","markup":"Next","actions":[]}
+  ]}}'
+where id in (select task_id from public.design_screen_generations
+  where screen_id = 'ae000000-0000-4000-8000-0000000000ff' and task_id <> (select task_id from task_ff_ref));
+select ok((select s.form_factor = 'mobile' and v.files->>'index.html' = '<main>Keep this</main>'
+  from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
+  where s.screen_key = 'phone-home'), 'a sibling with saved files is reused unchanged');
+select is((select count(*)::integer from public.design_screens s
+  join public.design_screen_versions v on v.id = s.current_version_id
+  where (s.screen_key, v.markup) in (('phone-login','Updated'), ('phone-next','Next'))),
+  2, 'other screens still materialize on both sides of the key collision');
 
 select * from finish();
 rollback;
