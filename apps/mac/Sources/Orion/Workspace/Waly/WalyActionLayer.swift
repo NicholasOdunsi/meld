@@ -8,11 +8,10 @@ struct WalyActionLayer: View {
     let frame: FrameModel
     let waly: WalyController
     let bounds: CGSize
-    @State private var bubbleHeight: CGFloat = 0
+    let placement: WalyPlacement
     @State private var submittingApproval: String?
 
     private let bubbleWidth: CGFloat = 320
-    private let inset = OrionSpacing.sm
 
     private var setupStar: StreamStar? {
         guard model.setupRoomID == frame.visibleStream?.roomID else { return nil }
@@ -21,7 +20,7 @@ struct WalyActionLayer: View {
 
     private var editStar: StreamStar? { model.websiteBuild?.star(in: frame.visibleStream) }
 
-    private var expression: Bloom.Expression {
+    var expression: Bloom.Expression {
         if model.approvalError != nil { return .error }
         if case .failed = model.developmentSetup { return .error }
         if model.walyQuestion != nil { return .asking }
@@ -38,46 +37,53 @@ struct WalyActionLayer: View {
         return waly.state.isVisible ? waly.expression : .asking
     }
 
+    var pausesFace: Bool {
+        expression == .asking && waly.state == .resting && model.walyQuestion == nil
+    }
+
     var body: some View {
-        let origin = WalyFigure.origin(at: waly.anchor, in: bounds)
+        let origin = placement.origin
         ZStack(alignment: .topLeading) {
-            WalyFigure(expression: expression)
+            WalyFigure(expression: expression, paused: pausesFace)
                 .offset(x: origin.x, y: origin.y)
-            VStack(alignment: .leading, spacing: OrionSpacing.sm) {
-                HStack(alignment: .top, spacing: OrionSpacing.sm) {
-                    VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
-                        linkButton
-                        Text(message)
-                            .lineLimit(isExplained ? 16 : 9)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    Button {
-                        waly.cancel()
-                        model.dismissWalyActions()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss Waly")
-                }
-                if let error = model.approvalError {
-                    Text(error).font(.caption)
-                }
-                controls
+            WalyBubbleLayout(placement: placement, workspace: bounds) {
+                actions
             }
-            .font(OrionFont.ui(size: 13))
-            .foregroundStyle(OrionColor.black.color)
-            .padding(OrionSpacing.sm)
-            .frame(width: bubbleWidth, alignment: .leading)
-            .walySpeechBackground()
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bubbleHeight = $0 }
-            .offset(x: WalyFigure.bubbleX(from: origin, width: bubbleWidth, in: bounds),
-                    y: min(origin.y, max(inset, bounds.height - bubbleHeight - inset)))
         }
         // Website edits: answer steps that only touch the Build's own copy, or everything after "Approve all".
         // (Setup approvals are answered by WalyDevelopment's wait loop.)
         .task(id: editStar?.build?.approval?.id) { autoApproveEdit() }
+    }
+
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: OrionSpacing.sm) {
+            HStack(alignment: .top, spacing: OrionSpacing.sm) {
+                VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
+                    linkButton
+                    Text(message)
+                        .lineLimit(isExplained ? 16 : 9)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    waly.cancel()
+                    model.dismissWalyActions()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss Waly")
+            }
+            if let error = model.approvalError {
+                Text(error).font(.caption)
+            }
+            controls
+        }
+        .font(OrionFont.ui(size: 13))
+        .foregroundStyle(OrionColor.black.color)
+        .padding(OrionSpacing.sm)
+        .frame(width: bubbleWidth, alignment: .leading)
+        .walySpeechBackground()
     }
 
     /// The pasted link itself opens the page in Browser.

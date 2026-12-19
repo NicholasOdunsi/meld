@@ -34,22 +34,24 @@ extension WalyCapture {
 
     @MainActor
     static func screenBox(id: String, store: BoardStore, stream: StreamSnapshot,
-                          intersecting scene: CGRect? = nil) -> (box: CGRect, viewport: CGSize)? {
+                          elementID: String? = nil, intersecting scene: CGRect? = nil)
+        -> (elementID: String, box: CGRect, viewport: CGSize)? {
         let boardID = "ds-" + id.lowercased()
-        let boxes = store.elements.reversed().lazy.compactMap { element -> (box: CGRect, viewport: CGSize)? in
+        let boxes = store.elements.reversed().lazy.compactMap { element -> (elementID: String, box: CGRect, viewport: CGSize)? in
+            if let elementID, element.id != elementID { return nil }
             guard !element.isDeleted, element.kind == .embeddable else { return nil }
             let box = BoardGeometry.box(of: element)
             if let scene, !box.intersects(scene) { return nil }
-            if BoardFactory.screenID(fromLink: element.link)?.lowercased() == boardID { return (box, box.size) }
+            if BoardFactory.screenID(fromLink: element.link)?.lowercased() == boardID { return (element.id, box, box.size) }
             guard let screen = stream.screens.first(where: { $0.id.lowercased() == id.lowercased() }) else { return nil }
             guard let flow = FlowCards.flow(for: element, flows: stream.flows, screens: stream.screens) else { return nil }
             if FlowCards.shownBoardScreenID(of: element, flows: stream.flows, screens: stream.screens)?.lowercased() == boardID {
-                return (box, screen.pixelSize)
+                return (element.id, box, screen.pixelSize)
             }
             guard let node = flow.nodes.first(where: { $0.screenID?.lowercased() == id.lowercased() }),
                   let layout = FlowCards.map(for: element, flow: flow),
                   let item = layout.nodes.first(where: { $0.key == node.key }) else { return nil }
-            return (item.rect.offsetBy(dx: box.minX, dy: box.minY), screen.pixelSize)
+            return (element.id, item.rect.offsetBy(dx: box.minX, dy: box.minY), screen.pixelSize)
         }
         return boxes.first { item in scene.map { item.box.intersects($0) } ?? true }
     }

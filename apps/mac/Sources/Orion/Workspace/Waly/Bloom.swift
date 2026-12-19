@@ -7,6 +7,20 @@ struct Bloom: View {
     enum Expression: String, CaseIterable {
         case idle, listening, thinking, working, pointing, done, asking, error
 
+        /// Hold the most legible keyframe, including the closed phase of the wink.
+        var peakTime: TimeInterval {
+            switch self {
+            case .idle: 5 * 0.25
+            case .listening: 1.4 * 0.3
+            case .thinking: 2.6 * 0.45
+            case .working: 1.6 * 0.79
+            case .pointing: 1.8 * 0.25
+            case .done: 2.8 * 0.4
+            case .asking: 2.4 * 0.3
+            case .error: 3 * 0.4
+            }
+        }
+
         var label: String {
             switch self {
             case .idle: "Waly"
@@ -22,24 +36,26 @@ struct Bloom: View {
     }
 
     let expression: Expression
+    var paused = false
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
     @State private var start = Date.now
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { tick in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still || paused)) { tick in
             Canvas { context, size in
                 let side = min(size.width, size.height)
                 context.translateBy(x: size.width / 2, y: size.height / 2)
                 context.scaleBy(x: side / 100, y: side / 100)
                 shell(&context)
-                let time = still ? 0 : max(0, tick.date.timeIntervalSince(start))
+                let time = still || paused ? expression.peakTime : max(0, tick.date.timeIntervalSince(start))
                 features(&context, pose: Pose(expression, time: time), mini: side <= 56)
             }
         }
         .onChange(of: expression) { start = .now }
         .accessibilityElement()
         .accessibilityLabel(expression.label)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private func shell(_ context: inout GraphicsContext) {
@@ -73,7 +89,7 @@ struct Bloom: View {
     }
 
     private func features(_ context: inout GraphicsContext, pose: Pose, mini: Bool) {
-        let ink = GraphicsContext.Shading.color(Color(.sRGB, red: 30/255, green: 41/255, blue: 59/255))
+        let ink = GraphicsContext.Shading.color(OrionColor.black.color)
         let rose = OrionColor.candyPink.color.mix(with: OrionColor.loudRed.color, by: 0.28)
         context.translateBy(x: pose.x, y: pose.y)
         context.rotate(by: .degrees(pose.tilt))
@@ -129,7 +145,7 @@ struct Bloom: View {
     }
 
     /// Keyframes are fractions of one cycle, as in the web study.
-    private struct Pose {
+    struct Pose {
         var x = 0.0, y = 0.0, tilt = 0.0, flush = 0.0, raise = 0.0
         var gaze = 0.0, lift = 0.0, squint = 1.0, left = 1.0, right = 1.0
         var purse = 0.0, width = 1.0, height = 1.0

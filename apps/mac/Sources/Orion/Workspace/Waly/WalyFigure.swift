@@ -18,29 +18,26 @@ extension Bloom.Expression {
 
 struct WalyFigure: View {
     let expression: Bloom.Expression
-    static let side: CGFloat = 40
+    var paused = false
+    nonisolated static let side: CGFloat = 40
 
     var body: some View {
-        Bloom(expression: expression)
+        Bloom(expression: expression, paused: paused)
             .frame(width: Self.side, height: Self.side)
             .allowsHitTesting(false)
     }
 
     /// Center Bloom just above the upper-right corner, independently of
     /// how much room the transcript or action controls need.
-    static func origin(at anchor: CGPoint, in bounds: CGSize) -> CGPoint {
+    nonisolated static func origin(at anchor: CGPoint, in bounds: CGSize) -> CGPoint {
         CGPoint(x: min(max(0, anchor.x - side / 2), max(0, bounds.width - side)),
                 y: min(max(0, anchor.y - side / 2 - 4), max(0, bounds.height - side)))
-    }
-
-    static func bubbleX(from origin: CGPoint, width: CGFloat, in bounds: CGSize) -> CGFloat {
-        let right = origin.x + side + 4
-        return right + width <= bounds.width ? right : max(0, origin.x - width - 4)
     }
 }
 
 #if DEBUG
 struct BloomPreview: View {
+    var paused = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -49,7 +46,7 @@ struct BloomPreview: View {
                 GridRow {
                     ForEach(Bloom.Expression.allCases.dropFirst(row * 4).prefix(4), id: \.self) { expression in
                         VStack(spacing: 16) {
-                            Bloom(expression: expression).frame(width: 84, height: 84)
+                            Bloom(expression: expression, paused: paused).frame(width: 84, height: 84)
                             Text(expression.rawValue.capitalized).font(.headline)
                             Text("Save draft")
                                 .font(.system(size: 15, weight: .medium))
@@ -62,7 +59,7 @@ struct BloomPreview: View {
                                 .overlay(alignment: .topLeading) {
                                     let origin = WalyFigure.origin(at: CGPoint(x: 128, y: 24),
                                                                    in: CGSize(width: 160, height: 80))
-                                    WalyFigure(expression: expression).offset(x: origin.x, y: origin.y)
+                                    WalyFigure(expression: expression, paused: paused).offset(x: origin.x, y: origin.y)
                                 }
                         }
                     }

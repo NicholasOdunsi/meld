@@ -61,9 +61,30 @@ enum WalyElementEditor {
         // A removed node's old path may now address an unrelated sibling.
         if outcome == .done, waly.ownsFigure(session) {
             if edit.kind == .remove { waly.target = nil }
-            if edit.kind == .move, marks.count > 1 { waly.target = marks[1].target }
+            if edit.kind == .move, let position = edit.position, marks.count > 1,
+               let source = marks.first(where: { pagePath($0.thing) != nil }) {
+                waly.target = movedTarget(from: source, to: marks[1], position: position)
+            }
         }
         await finish(outcome, session: session, model: model, waly: waly, reports: reports, describe: describe)
+    }
+
+    /// Removing the source shifts every later sibling and its descendants.
+    /// Resolve inside-end against the refreshed DOM because the child count can change.
+    static func movedTarget(from source: Mark, to destination: Mark, position: WalyElementEdit.Position) -> WalyTarget? {
+        guard let id = destination.pageID, let path = pagePath(source.thing), let index = path.last,
+              var target = pagePath(destination.thing), !target.isEmpty, !target.starts(with: path) else { return nil }
+        let parent = path.dropLast()
+        if target.starts(with: parent), target.count > parent.count, target[parent.count] > index {
+            target[parent.count] -= 1
+        }
+        switch position {
+        case .before: break
+        case .after: target[target.count - 1] += 1
+        case .insideStart: target.append(0)
+        case .insideEnd: return .page(id: id, path: target, lastChild: true)
+        }
+        return .page(id: id, path: target)
     }
 
     static func finish(_ outcome: Outcome, session: Int, model: WorkspaceModel, waly: WalyController,

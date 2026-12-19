@@ -105,7 +105,7 @@ enum WalyAgent {
     }
 
     /// Says what the request changed. The summary stays with this job after the figure has moved on.
-    private static func report(_ history: [WalyStepRecord], session: Int, model: WorkspaceModel, waly: WalyController) {
+    static func report(_ history: [WalyStepRecord], session: Int, model: WorkspaceModel, waly: WalyController) {
         let owns = waly.ownsFigure(session)
         let asking = model.developmentSetup == .siteNotRunning || model.walyQuestion != nil
         let undo = model.walyDocUndo != nil
@@ -115,7 +115,7 @@ enum WalyAgent {
         }
         // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
         waly.finishRequest(session: session, result: message, allowDone: owns && !undo,
-                           failed: WalyResultSummary.containsFailure(history))
+                           failed: history.last?.ok == false)
     }
 
     private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {

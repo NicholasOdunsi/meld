@@ -23,7 +23,7 @@ final class WalyController {
     var anchor: CGPoint = .zero
     var target: WalyTarget?
     var trackedTarget: WalyTarget? {
-        state == .working || state == .thinking || state == .done || resultIsShowing ? target : nil
+        [.thinking, .working, .needsYou, .done].contains(state) || resultIsShowing ? target : nil
     }
 
     private var failed = false
@@ -409,7 +409,7 @@ final class WalyController {
         if next == .summoned || event == .cancel {
             target = nil
             failed = false
-        } else if next == .working || next == .needsYou || (next == .done && !resultIsShowing) {
+        } else if next == .thinking || next == .working || next == .needsYou || (next == .done && !resultIsShowing) {
             failed = false
         }
         stateTimer?.cancel()

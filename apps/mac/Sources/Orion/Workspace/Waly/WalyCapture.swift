@@ -6,13 +6,14 @@ import WebKit
 /// The rect is in workspace coordinates; each pane converts it to its own.
 struct WalyPaneCapture {
     var screenID: (@MainActor (CGPoint) async -> String?)? = nil
+    var elementID: (@MainActor (CGRect, String) -> String?)? = nil
     var selection: (@MainActor (CGRect, String) async -> ScreenCircle?)? = nil
     let capture: @MainActor (CGRect) async -> (png: Data?, detail: String?)
 }
 
 /// A pane's latest on-screen frame (workspace coordinates), shared with its capture
 /// closure without the closure holding the view (or the model) itself.
-@MainActor
+@MainActor @Observable
 final class WalyFrameBox {
     var rect: CGRect = .zero
     /// The pane's anchor view, used to photograph the native board.
@@ -65,6 +66,7 @@ enum WalyCapture {
             var circle = WalyCircle(tool: tool, detail: captured.detail ?? (ids.isEmpty ? nil : "design screen"),
                                     screenID: ids.first, screenIDs: ids)
             for id in ids {
+                circle.boardElementIDs[id.lowercased()] = model.captures[tool]?.elementID?(rect, id)
                 let hit = await model.captures[tool]?.selection?(rect, id)
                 circle.selections[id.lowercased()] = ScreenCircle(
                     elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)
@@ -92,6 +94,7 @@ enum WalyCapture {
         let detail = captured.detail ?? (ids.isEmpty ? nil : "design screen")
         var circle = WalyCircle(tool: tool, detail: detail, screenID: ids.first, screenIDs: ids)
         for id in ids {
+            circle.boardElementIDs[id.lowercased()] = capture.elementID?(pointerArea(around: point), id)
             let hit = await capture.selection?(pointerArea(around: point), id)
             circle.selections[id.lowercased()] = ScreenCircle(
                 elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)

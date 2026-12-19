@@ -7,8 +7,8 @@ import SwiftUI
 struct WalyLayer: View {
     let controller: WalyController
     let bounds: CGSize
+    let placement: WalyPlacement
     var showsActions = false
-    @State private var replySize: CGSize = .zero
     @State private var resultFrame: CGRect = .zero
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,12 +31,12 @@ struct WalyLayer: View {
                 }
                 .offset(x: clampX(controller.pointer.x + 30, width: 280), y: clampLiveY(controller.pointer.y + 26))
             } else if controller.resultIsShowing || (!showsActions && (controller.state.isVisible || controller.reply != nil)) {
-                let origin = WalyFigure.origin(at: controller.anchor, in: bounds)
+                let origin = placement.origin
                 if !showsActions {
                     WalyFigure(expression: controller.expression)
                         .offset(x: origin.x, y: origin.y)
                 }
-                Group {
+                WalyBubbleLayout(placement: placement, workspace: bounds) {
                     if let reply = controller.reply {
                         if controller.resultIsShowing {
                             WalyResultPill(text: reply.text)
@@ -47,9 +47,6 @@ struct WalyLayer: View {
                         }
                     }
                 }
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { replySize = $0 }
-                .offset(x: WalyFigure.bubbleX(from: origin, width: replySize.width, in: bounds),
-                        y: min(origin.y, max(0, bounds.height - replySize.height)))
                 .transition(.opacity)
             }
             let background = controller.jobs.beside(controller.session)

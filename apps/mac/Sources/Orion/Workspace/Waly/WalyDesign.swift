@@ -248,7 +248,8 @@ enum WalyDesign {
         waly.noteJobProgress(session: session, progress(), speak: true)
         let selections = circles.compactMap { $0.selections[screen.id.lowercased()] }
         if owns() {
-            waly.target = .screen(id: screen.id, selection: selections.first?.elements.first?.bounds)
+            let circle = circles.first { $0.selections[screen.id.lowercased()] != nil }
+            waly.target = .screen(id: screen.id, circle: circle)
         }
         guard !selections.contains(where: { $0.elements.isEmpty && $0.jpeg == nil }) else {
             fail("I couldn't see that part of the screen. Try circling it again.")
