@@ -1,3 +1,4 @@
+import { applyScreenEdits, EDIT_SCHEMA } from "./design-screen-edit";
 import {
   AIContextPackageSchema,
   DesignFlowPlanResultSchema,
@@ -382,6 +383,16 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
       systemPrompt: buildDesignProfileDistillSystemPrompt(context),
     };
   }
+  if (context.kind === "design_screen_generate" && context.designScreen?.currentVersion) {
+    const screen = context.designScreen;
+    return {
+      ...TASK_CONFIG.design_screen_generate,
+      promptVersion: "design-screen-edit-v1",
+      systemPrompt: buildDesignScreenSystemPrompt(context),
+      responseSchema: () => EDIT_SCHEMA,
+      parseResult: result => applyScreenEdits(screen, result).payload,
+    };
+  }
   if (context.kind === "design_screen_generate") {
     return {
       ...TASK_CONFIG.design_screen_generate,
@@ -569,6 +580,7 @@ export class TaskExecutor {
       const events = await adapter.run({
         workspace,
         prompt: renderRoomContextPrompt(input),
+        images: context.designScreen?.editContext?.circles.flatMap(c => c.jpeg ? [c.jpeg] : []),
         systemPrompt: config.systemPrompt,
         manifest: contextManifest(context),
         kind: config.envelopeKind,

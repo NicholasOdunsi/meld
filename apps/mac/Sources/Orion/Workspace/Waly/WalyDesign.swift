@@ -188,7 +188,7 @@ enum WalyDesign {
 
     /// Each circled screen is updated in place, one after another, with the same instruction.
     /// One screen says "Updating Settings…". Several say "Updating 2 screens…".
-    static func editScreens(_ instruction: String, screens: [StreamScreen], roomID: String,
+    static func editScreens(_ instruction: String, screens: [StreamScreen], circles: [WalyCircle] = [], roomID: String,
                             frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
                             poll: Duration = .seconds(2)) async {
         guard !screens.isEmpty else { return }
@@ -196,7 +196,7 @@ enum WalyDesign {
         for screen in screens {
             guard !waly.isStopped(session), !Task.isCancelled else { return }
             await generate(instruction, title: nil, screen: screen, roomID: roomID, frame: frame,
-                           model: model, waly: waly, session: session, banner: progress, poll: poll)
+                           model: model, waly: waly, session: session, banner: progress, poll: poll, circles: circles)
             if waly.isStopped(session) { return }
             if waly.isCurrent(session), waly.state == .needsYou { return }
         }
@@ -206,7 +206,8 @@ enum WalyDesign {
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
                          frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
-                         banner: String? = nil, poll: Duration = .seconds(2), reports: Bool = true) async {
+                         banner: String? = nil, poll: Duration = .seconds(2), reports: Bool = true,
+                         brief: String? = nil, circles: [WalyCircle] = []) async {
         guard let screen else {
             await designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
                              waly: waly, session: session, poll: poll, reports: reports)
@@ -245,8 +246,18 @@ enum WalyDesign {
         }
         if owns() { waly.apply(.working) }
         waly.noteJobProgress(session: session, progress(), speak: true)
-        let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
-                                               name: nil, screenID: screen.id)
+        let selections = circles.compactMap { $0.selections[screen.id.lowercased()] }
+        guard !selections.contains(where: { $0.elements.isEmpty && $0.jpeg == nil }) else {
+            fail("I couldn't see that part of the screen. Try circling it again.")
+            return
+        }
+        guard instruction.utf16.count <= 4000, selections.count <= 5 else {
+            fail("Try a shorter request or fewer circles.")
+            return
+        }
+        let start = await frame.startWalyDesign(roomID: roomID, instruction: instruction,
+                                               name: nil, screenID: screen.id, versionID: screen.versionID,
+                                               brief: brief, circles: selections)
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }

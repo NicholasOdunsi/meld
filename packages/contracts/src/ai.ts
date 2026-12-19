@@ -220,6 +220,25 @@ const HydratedDesignScreenActionSchema = z
   })
   .strict();
 
+const ScreenBoundsSchema = z.object({
+  x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive(),
+}).strict();
+
+export const ScreenEditContextSchema = z.object({
+  versionId: z.string().uuid().optional(),
+  brief: z.string().max(1000).optional(),
+  circles: z.array(z.object({
+    elements: z.array(z.object({
+      path: z.array(z.number().int().nonnegative()).max(100),
+      bounds: ScreenBoundsSchema,
+      snippet: z.string().max(2048),
+      src: z.string().max(200).optional(),
+    }).strict()).max(5),
+    jpeg: z.string().max(120000).regex(/^\/9j\/[A-Za-z0-9+/]+=*$/).optional(),
+  }).strict()).max(5),
+}).strict();
+export type ScreenEditContext = z.infer<typeof ScreenEditContextSchema>;
+
 export const AIContextPackageSchema = z
   .object({
     taskId: z.string().uuid(),
@@ -267,9 +286,13 @@ export const AIContextPackageSchema = z
         screenId: z.string().uuid(),
         flowNodeId: z.string().nullable(),
         baseVersionId: z.string().uuid().nullable(),
+        editContext: ScreenEditContextSchema.nullish(),
         currentVersion: z
           .object({
             id: z.string().uuid(),
+            sourceKind: z.enum(["legacy", "html", "react"]).optional(),
+            files: z.record(z.string(), z.string()).nullish(),
+            entry: z.string().nullish(),
             markup: z.string(),
             styles: z.string(),
             screenKey: z

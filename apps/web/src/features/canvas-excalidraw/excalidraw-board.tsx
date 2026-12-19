@@ -94,6 +94,7 @@ declare global {
         canvasLeft: number; canvasTop: number; canvasRight: number; canvasBottom: number;
       } | null;
       screenAt: (x: number, y: number) => string | null;
+      screenRegion: (x: number, y: number, id: string) => number[] | null;
       applyWalyDrawing: (roomId: string, taskId: string) => Promise<WalyDrawingStatus>;
       focusScreen: (designScreenId: string, refresh?: boolean) => Promise<boolean>;
       focusAll: () => boolean;
@@ -419,6 +420,15 @@ export function ExcalidrawBoard({ boardId, access, roomId, initialBoard, initial
         convert: convertToExcalidrawElements,
         addFixture: (key) => addFixture(next, key),
         setScreen: (id, html) => store.set({ id, rev: (store.get(id)?.rev ?? 0) + 1, html }),
+        screenRegion: (x, y, id) => {
+          if (!readyToFocus()) return null;
+          const state = next.getAppState();
+          const point = viewportCoordsToSceneCoords({ clientX: x, clientY: y }, state);
+          const hit = screenFrameAt(next.getSceneElements(), point);
+          if (!hit || hit.screenId !== "ds-" + id) return null;
+          const { element } = hit;
+          return [point.x - element.x, point.y - element.y, element.width, element.height, state.zoom.value];
+        },
         screenAt: (x, y) => {
           if (!readyToFocus()) return null;
           const point = viewportCoordsToSceneCoords({ clientX: x, clientY: y }, next.getAppState());

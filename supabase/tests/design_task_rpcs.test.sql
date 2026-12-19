@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(33);
+select plan(37);
 
 select has_table(
   'public'::name,
@@ -450,6 +450,55 @@ select is(
   0,
   'an outsider cannot read the narrow profile result'
 );
+
+-- Exercise the same hydration and promotion chain with a hand-edited base.
+select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000002', true);
+select public.save_canvas_screen_version(
+  id, current_version_id, '{"App.tsx":"<button>Save</button>","theme.css":"/* keep */"}',
+  array['home'], 'react', 'App.tsx'
+) from public.design_screens where id = '94000000-0000-4000-8000-000000000001';
+
+select lives_ok($$
+  select public.create_design_screen_edit_task(
+    '94000000-0000-4000-8000-000000000001', null, 'Change only Save to Send', null,
+    '{"brief":"Change label","circles":[]}'
+  )
+$$, 'an editor queues a scoped edit');
+reset role;
+update public.ai_tasks set status = 'running'
+where id in (select task_id from public.design_screen_generations where base_version_id is not null);
+insert into public.ai_task_attempts(id, task_id, device_id, attempt_no, lease_expires_at)
+select '96000000-0000-4000-8000-000000000003', task_id,
+  '95000000-0000-4000-8000-000000000002', 1, now() + interval '90 seconds'
+from public.design_screen_generations where base_version_id is not null;
+select ok((
+  select public.hydrate_authorized_room_context(task_id, '96000000-0000-4000-8000-000000000003')
+    #> '{context,designScreen}' @> '{
+      "editContext":{"brief":"Change label"},
+      "currentVersion":{"markup":"","sourceKind":"react","entry":"App.tsx",
+        "files":{"App.tsx":"<button>Save</button>","theme.css":"/* keep */"}}
+    }'::jsonb
+  from public.design_screen_generations where base_version_id is not null
+), 'hydration carries the saved code and planner context even when markup is empty');
+
+select throws_ok($$
+  update public.ai_tasks set status = 'completed',
+    result_json = '{"partial":false,"payload":{"screens":[{"markup":"replacement","actions":[]}]}}'
+  where id in (select task_id from public.design_screen_generations where base_version_id is not null)
+$$, 'P0001', 'screen_file_edit_required', 'an old connector cannot replace hand edits with markup');
+update public.ai_tasks t set status = 'completed', result_json = jsonb_build_object(
+  'partial', false, 'payload', jsonb_build_object(
+    'baseVersionId', g.base_version_id,
+    'screens', '[{"markup":"","styles":"","actions":[]}]'::jsonb,
+    'edits', '[{"path":"App.tsx","before":"Save","after":"Send"}]'::jsonb
+  )
+) from public.design_screen_generations g where g.task_id = t.id and g.base_version_id is not null;
+select ok((
+  select v.source_kind = 'react' and v.entry = 'App.tsx' and v.links = array['home']
+    and v.files = '{"App.tsx":"<button>Send</button>","theme.css":"/* keep */"}'::jsonb
+  from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
+  where s.id = '94000000-0000-4000-8000-000000000001'
+), 'promotion preserves source kind, entry, links and untouched files');
 
 select * from finish();
 rollback;

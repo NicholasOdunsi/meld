@@ -270,7 +270,7 @@ struct WorkspaceScreen: View {
                         }
                         let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
                             guard let controller, let model else { return }
-                            await WalyDesign.editScreens(spoken, screens: screens, roomID: roomID,
+                            await WalyDesign.editScreens(transcript, screens: screens, circles: aimed, roomID: roomID,
                                                          frame: frame, model: model, waly: controller, session: nextSession)
                         }
                         if confirm {
@@ -708,6 +708,9 @@ struct WorkspaceScreen: View {
                         arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
                         in: nil, contentWorld: .page
                     ) as? String
+                }, selection: { rect, id in
+                    let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
+                    return await WalyCapture.designCircle(local, id: id, frame: frame, webView: webView)
                 }) { rect in
                     if NativeCanvas.isOn {
                         return await WalyCapture.nativeCircle(in: rect, pane: box.rect, frame: frame, anchor: box.view)
