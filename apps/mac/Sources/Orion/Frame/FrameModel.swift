@@ -217,15 +217,19 @@ final class FrameModel {
         )
     }
 
-    func startWalyDesign(roomID: String, instruction: String, name: String?, screenID: String?) async -> WalyDesignStatus {
+    func startWalyDesign(roomID: String, instruction: String, name: String?, screenID: String?,
+                         requestType: String? = nil, variationCount: Int? = nil) async -> WalyDesignStatus {
         guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
         return await commander.callWalyDesign(
             """
             return await window.__orionStream?.designScreen?.({
-              roomId, instruction, name: name ?? undefined, screenId: screenId ?? undefined
+              roomId, instruction, name: name ?? undefined, screenId: screenId ?? undefined,
+              requestType: requestType ?? undefined, variationCount: variationCount ?? undefined
             });
             """,
-            arguments: ["roomId": roomID, "instruction": instruction, "name": name ?? NSNull(), "screenId": screenID ?? NSNull()]
+            arguments: ["roomId": roomID, "instruction": instruction, "name": name ?? NSNull(),
+                        "screenId": screenID ?? NSNull(), "requestType": requestType ?? NSNull(),
+                        "variationCount": variationCount ?? NSNull()]
         )
     }
 
@@ -773,7 +777,7 @@ final class FrameModel {
     }
 
     /// One plan from the step task. Nil when the page, the task, or the plan can't be read,
-    /// which sends the request down the older chooser.
+    /// which asks the owner instead of guessing.
     func routeWalyStep(request: String, snapshot: String, historyJSON: String, roomID: String,
                        check: String? = nil) async -> WalyStepPlan? {
         guard visibleStream?.roomID == roomID, let commander else { return nil }
@@ -788,7 +792,7 @@ final class FrameModel {
             try {
               return await Promise.race([
                 stream.walyStep({roomId, request, snapshot, history, check}),
-                new Promise(resolve => { timer = setTimeout(() => resolve(null), 31000); }),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), 91000); }),
               ]);
             } finally {
               clearTimeout(timer);

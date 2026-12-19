@@ -17,7 +17,7 @@ import {
 describe("design screen generate prompt", () => {
   it("is versioned", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v7",
+      "design-screen-generate-v9",
     );
   });
 
@@ -330,6 +330,28 @@ describe("design screen generate prompt", () => {
     expect(prompt).toMatch(/component rules omitted/i);
   });
 
+  it("asks for N new screens and leaves the source untouched when the request is variations", () => {
+    const prompt = buildDesignScreenSystemPrompt({
+      designScreen: {
+        screenId: "11111111-1111-4111-8111-111111111111",
+        flowNodeId: null,
+        baseVersionId: "22222222-2222-4222-8222-222222222222",
+        currentVersion: {
+          id: "22222222-2222-4222-8222-222222222222",
+          markup: "<main>Home</main>",
+          styles: "",
+          actions: [],
+        },
+      },
+      designRequest: { requestType: "variations", variationCount: 5 },
+    } as unknown as AIContextPackage);
+
+    expect(prompt).toContain("Return exactly 5 NEW screens");
+    expect(prompt).toContain("Do not return the source screen");
+    expect(prompt).toContain("never reuse the source screenKey");
+    expect(prompt).not.toContain("return the whole updated screen");
+  });
+
   it.each([
     {},
     { designProfile: null, designScreen: null },
@@ -469,7 +491,7 @@ describe("design screen generate prompt", () => {
 describe("design screen generate prompt — icons", () => {
   it("is bumped to v4", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v7",
+      "design-screen-generate-v9",
     );
   });
 

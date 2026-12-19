@@ -224,7 +224,7 @@ const TASK_CONFIG = {
     timeoutMs: 120_000,
   },
   waly_action: {
-    promptVersion: "waly-action-v3",
+    promptVersion: "waly-action-v5",
     systemPrompt: WALY_ACTION_SYSTEM_PROMPT,
     responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
@@ -238,8 +238,8 @@ const TASK_CONFIG = {
     responseSchema: () => WALY_STEP_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyStepResultSchema.parse(result),
     envelopeKind: "waly_step" as const,
-    // Same wait as the chooser: one plan is one short structured answer.
-    timeoutMs: 30_000,
+    // Planning needs longer than the chooser; a 30s wait cancelled real plans.
+    timeoutMs: 90_000,
   },
   star_route: {
     promptVersion: STAR_ROUTE_PROMPT_VERSION,

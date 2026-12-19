@@ -84,6 +84,25 @@ struct WalyActionChoiceTests {
         ])))
     }
 
+    @Test func createScreenAndVariationsKeepTheirKind() {
+        guard case .createScreen(let title, false) = WalyActionChoice.parse([
+            "action": "create_screen", "confidence": 0.9, "title": "Settings",
+        ]) else {
+            Issue.record("expected create_screen")
+            return
+        }
+        #expect(title == "Settings")
+
+        guard case .variations(_, let count, false) = WalyActionChoice.parse([
+            "action": "variations", "confidence": 0.88, "variationCount": 5,
+        ]) else {
+            Issue.record("expected variations")
+            return
+        }
+        #expect(count == 5)
+        #expect(isFallback(WalyActionChoice.parse(["action": "prototype", "confidence": 0.9])))
+    }
+
     @Test func aBrokenEditElementFallsBack() {
         #expect(isFallback(WalyActionChoice.parse(["action": "edit_element", "confidence": 0.9])))
         #expect(isFallback(WalyActionChoice.parse([

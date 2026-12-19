@@ -40,9 +40,9 @@ it.each([
   [{ action: "edit_element", confidence: 0.9 }, "fallback"],
   [{ action: "edit_element", confidence: 0.9, edit: { kind: "color" } }, "fallback"],
   [{ action: "edit_element", confidence: 0.9, edit: { kind: "move" } }, "fallback"],
-  [{ action: "prototype", confidence: 0.9, edit: { kind: "remove" } }, "fallback"],
+  [{ action: "create_screen", confidence: 0.9, edit: { kind: "remove" } }, "fallback"],
   [{ action: "board", confidence: 0.94, title: "Design system" }, "fallback"],
-  [{ action: "prototype", confidence: 0.9, brief: "A mood board" }, "fallback"],
+  [{ action: "create_screen", confidence: 0.9, brief: "A mood board" }, "fallback"],
 ])("validates %j before choosing %s", async (result, expected) => {
   rpc.mockResolvedValueOnce({ data: { id: taskId } }).mockResolvedValueOnce({ data: result });
   expect(await routeWalyAction(input)).toBe(expected);
@@ -50,7 +50,7 @@ it.each([
 });
 
 it.each([
-  { action: "prototype", title: "Settings", confidence: 0.92 },
+  { action: "create_screen", title: "Settings", confidence: 0.92, requestType: "create_screen" },
   { action: "edit_screen", confidence: 0.52 },
   { action: "write_doc", confidence: 0.9 },
   { action: "edit_doc", confidence: 0.54 },

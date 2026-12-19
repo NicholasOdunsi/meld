@@ -13,7 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { computeDanglingTargets, serializeSketch } from "@meld/prototype";
-import type { Provider } from "@meld/contracts";
+import { classifyWalyRequest, isBroadRestyle, type Provider } from "@meld/contracts";
 import { useRouter } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -134,6 +134,9 @@ function buildFanOutSubmission(
         ? serializeSketch(t.sketchShapes, t.frame)
         : undefined,
       context: generationContext,
+      requestType: t.targetScreenId
+        ? (isBroadRestyle(trimmed) ? "edit_full" : "edit_scoped")
+        : "create_screen",
     });
   });
   return { optimisticTurns, startManyInputs };
@@ -341,6 +344,46 @@ export function ScreenComposer({
 
     const provider = routing?.provider;
     const model = routing?.model;
+    const classified = classifyWalyRequest(trimmed);
+
+    if (classified.requestType === "document" || classified.requestType === "answer") {
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (classified.requestType === "edit_full" && effectiveTargets.length === 0) {
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (classified.requestType === "variations") {
+      const sourceId = effectiveTargets.find((target) => target.targetScreenId)?.targetScreenId ?? undefined;
+      const optimistic: DesignAgentTurn = {
+        taskId: `optimistic-${Date.now()}`,
+        screenId: sourceId ?? "",
+        screenName: sourceId ? (screenNameById.get(sourceId) ?? "Screen") : "Variations",
+        userPrompt: trimmed,
+        initiatedBy: currentUserId,
+        taskStatus: "queued",
+        screenState: "empty",
+        currentVersionId: null,
+        createdAt: new Date().toISOString(),
+      };
+      setTurns((prev) => [...prev, optimistic]);
+      void generation
+        .start({
+          instruction: trimmed,
+          provider,
+          model,
+          context: generationContext,
+          screenId: sourceId,
+          requestType: "variations",
+          variationCount: classified.variationCount ?? 3,
+        })
+        .then(() => void refreshTurns())
+        .finally(() => setIsSubmitting(false));
+      return;
+    }
 
     if (effectiveTargets.length === 0) {
       // Optimistic turn so the user's own words appear instantly; the next
@@ -360,7 +403,13 @@ export function ScreenComposer({
       };
       setTurns((prev) => [...prev, optimistic]);
       void generation
-        .start({ instruction: trimmed, provider, model, context: generationContext })
+        .start({
+          instruction: trimmed,
+          provider,
+          model,
+          context: generationContext,
+          requestType: classified.requestType === "create_flow" ? "create_flow" : "create_screen",
+        })
         .then(() => void refreshTurns())
         .finally(() => setIsSubmitting(false));
       return;

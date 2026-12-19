@@ -93,7 +93,7 @@ describe("provider task result validation", () => {
   // correct Codex/Claude/DeepSeek answer was rejected as malformed_output and
   // Waly could only ever chat (seen in production on 2026-12-12).
   it.each([
-    ["waly_action", { action: "write_doc", confidence: 0.92, title: "Onboarding plan", edit: null }],
+    ["waly_action", { action: "write_doc", confidence: 0.92, title: "Onboarding plan", edit: null, requestType: "document" }],
     ["waly_doc", { title: "Onboarding plan", markdown: "# Onboarding plan\n\n- [ ] Laptop", html: "<h1>Onboarding plan</h1>" }],
     ["waly_drawing", {
       title: "Sign-up",
