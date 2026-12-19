@@ -9,7 +9,14 @@
 <style>
 /* Web pasteTheme, meld-mark.svg and meld-bot.svg, plus native OrionColor. */
 :root {
-  --color-accent:#00e1f3; --color-ink:#1e293b; --color-paper:#f1f0ed;
+  --color-accent:#00e1f3; --color-ink:#1e293b; --color-paper:#f9f9f9;
+  --color-ice:color-mix(in srgb,var(--color-accent) 12%,white);
+  --color-mist:color-mix(in srgb,var(--color-accent) 55%,white);
+  --color-blue:color-mix(in srgb,var(--color-focus) 44%,var(--color-mist));
+  --color-lilac:color-mix(in srgb,var(--color-focus) 25%,white);
+  --color-rose:color-mix(in srgb,var(--color-blush) 72%,var(--color-danger));
+  --color-cream:color-mix(in srgb,#ff9800 14%,white);
+  --color-sand:color-mix(in srgb,var(--color-cream) 80%,#8f9193);
   --color-focus:#5151fc; --color-danger:#fc032d; --color-success:#085e55;
   --color-blush:#ffc0ff; --color-white:#fff; --color-surface:#f9f9f9;
   --color-muted:color-mix(in srgb,var(--color-ink) 73%,white);
@@ -31,20 +38,18 @@ button:focus-visible, g[role=button]:focus-visible {outline:.25cqw solid var(--c
 #play svg {width:42%; fill:currentColor}
 nav {justify-content:space-between; flex:1; margin-left:1cqw}
 nav button {font-size:1.94cqw; font-weight:520; padding:.92cqw .9cqw; letter-spacing:-.035em}
-nav button[aria-pressed=true] {background:var(--color-accent)}
-#back,#switch {font-size:2cqw; font-weight:550; padding:.6cqw 1.5cqw; background:white}
-#sheet {width:100%; display:block; fill:currentColor; background:var(--color-surface)}
+nav button[aria-pressed=true] {background:var(--color-ice)}
+#back {font-size:2cqw; font-weight:550; padding:.6cqw 1.5cqw; background:white}
+#sheet {width:100%; display:block; fill:currentColor; background:linear-gradient(white,var(--color-surface))}
 .ink {fill:var(--color-ink)}
 .cyan {fill:var(--color-accent)}
 .white {fill:white}
-.line {stroke:var(--color-ink);stroke-width:4;stroke-linejoin:round;stroke-linecap:round}
-.pen {fill:none;stroke:currentColor;stroke-width:3.6;stroke-linecap:round;stroke-linejoin:round}
-.name {font-weight:660;letter-spacing:-.04em}
-.number {font-family:ui-monospace,monospace;fill:var(--color-muted)}
+.pen {fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.name {font-weight:590;letter-spacing:-.04em}
 .tile {cursor:pointer}
 .tile:hover .name {fill:var(--color-focus)}
 .tile:hover .wash {opacity:.06}
-.motion,.blink,.gaze,.pupil,.signal,.jelly,.step {transform-box:fill-box;transform-origin:center}
+.motion,.blink,.pupil,.signal {transform-box:fill-box;transform-origin:center}
 .idle .motion {animation:float 3.6s ease-in-out infinite}
 .idle .blink,.thinking .blink {animation:blink 3.7s infinite}
 .listening .motion {animation:nod 1.5s ease-in-out infinite}
@@ -55,41 +60,39 @@ nav button[aria-pressed=true] {background:var(--color-accent)}
 .editing .pupil {animation:scan 1.6s infinite}
 .click .motion {animation:press 1.6s infinite}
 .click .signal {animation:ring 1.6s infinite}
-.done .motion {animation:jump 2.2s infinite}
+.done .motion {animation:jump 2.2s 1}
 .asking .motion {animation:tilt 2.6s ease-in-out infinite}
-.error .motion {animation:shake 2.3s infinite}
-.jelly {animation:breathe 2.8s ease-in-out infinite}
-.step {animation:step 2s steps(2) infinite}
-@keyframes step {50% {transform:translateY(-3%)}}
-@keyframes breathe {50% {transform:scale(1.035,.94)}}
+.error .motion {animation:shake 2.3s 1}
+.listening .orbit {animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse {50% {transform:scale(.88,1.04) rotate(14deg)}}
+.orbit {animation:turn var(--period) linear infinite;transform-origin:0 0}
+@keyframes turn {to {transform:rotate(360deg)}}
 @keyframes float {50% {transform:translateY(-4%)}}
 @keyframes blink {0%,44%,49%,100% {transform:scaleY(1)} 46% {transform:scaleY(.07)}}
 @keyframes nod {50% {transform:rotate(-6deg) translateY(3%)}}
 @keyframes wave {to {transform:scaleY(.45)}}
 @keyframes dot {35% {transform:translateY(-95%);opacity:.5}}
 @keyframes look {35%,65% {transform:translateX(-7%)}}
-@keyframes scan {0%,92%,100% {transform:translateX(-4%)} 80% {transform:translateX(5%)}}
+@keyframes scan {0%,92%,100% {transform:translateX(-4%)} 80% {transform:translateX(2%)}}
 @keyframes tap {50% {transform:translateY(3%) rotate(-2deg)}}
 @keyframes press {30%,45% {transform:translate(-6%,6%) scale(.94)}}
 @keyframes ring {0%,29% {opacity:0;transform:scale(.2)} 33% {opacity:1} 80%,100% {opacity:0;transform:scale(1.5)}}
 @keyframes jump {15% {transform:scale(1.08,.9)} 32% {transform:translateY(-12%) rotate(6deg)} 48% {transform:translateY(0)}}
-@keyframes tilt {35%,75% {transform:rotate(12deg)}}
-@keyframes shake {5%,15% {transform:translateX(-5%)} 10%,20% {transform:translateX(5%)} 25% {transform:none}}
+@keyframes tilt {35%,75% {transform:rotate(8deg)}}
+@keyframes shake {5%,15% {transform:translateX(-2%)} 10%,20% {transform:translateX(2%)} 25% {transform:none}}
 .paused * {animation-play-state:paused!important}
 </style>
 </head>
 <body>
 <main>
 <header><h1>Waly <small id="title"> / Face studies</small></h1><button id="back" hidden>← All faces</button>
-<button id="switch">Original four →</button></header>
+<small id="hint">Select a study to expand ↗</small></header>
 <svg id="sheet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 350" aria-label="Waly expressions and live button edits"></svg>
 <footer><button id="play"></button><nav aria-label="Expression"></nav></footer>
 </main>
 <script>
-const names = ['Pip','Puddle','Fold','Peek','Perch','Caret','Wink']
-const switcher = document.querySelector('#switch')
-let attached = true
-switcher.onclick = ()=>{ attached=!attached; render() }
+const names = ['Cute friend','Minimal','Sophisticated','Blend']
+const hint = document.querySelector('#hint')
 const states = ['Idle','Listening','Thinking','Editing','Click','Done','Asking','Error']
 const sheet = document.querySelector('#sheet')
 const nav = document.querySelector('nav')
@@ -98,124 +101,138 @@ const back = document.querySelector('#back')
 let selected = -1, state = 0, elapsed = 0
 let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
 
-// Each drawing has a local origin between the eyes. The target sits below left.
-function silhouette(i) {
-  const pin = 'M-42 38 Q-37 24 -42 13 C-56 -24 -26 -36 3 -36 C35 -36 48 -25 47 -2 C46 23 27 31 1 30 Q-15 29 -22 26 Z'
-  return [
-    `<path class="cyan" transform="translate(1 6)" d="${pin}"/><path class="white line" d="${pin}"/>`,
-    `<path class="cyan jelly" d="M-49 2 C-46 -23 -28 -42 -3 -41 C18 -40 24 -25 38 -15 C56 -2 54 26 29 33 C8 39 -4 32 -20 35 C-43 39 -53 23 -49 2Z"/>
-    <path stroke="var(--color-blush)" stroke-width="6" stroke-linecap="round" d="M-31 10h7 M25 10h7"/>`,
-    `<g class="step"><path class="ink" d="M-48 -20h7v-8h9v-7h64v7h9v8h7v40h-7v8h-9v7h-64v-7h-9v-8h-7Z"/>
-    <path class="cyan" d="M-40 -20h8v-7h14v6h-8v6h-7v5h-7Z M40 20h-8v7H18v-6h8v-6h7v-5h7Z"/></g>`,
-    ''
-  ][i]
+// Gradients are shared by the comparison, the state sheet and the tiny live edit.
+const defs = `<defs>
+  <radialGradient id="porcelain" cx=".43" cy=".22" r=".82">
+    <stop offset=".25" stop-color="var(--color-cream)"/>
+    <stop offset=".65" stop-color="var(--color-cream)"/>
+    <stop offset=".92" stop-color="var(--color-sand)"/>
+    <stop offset="1" stop-color="var(--color-cream)"/>
+  </radialGradient>
+  <radialGradient id="blush">
+    <stop stop-color="var(--color-rose)" stop-opacity=".86"/>
+    <stop offset="1" stop-color="var(--color-rose)" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="dew" cx=".33" cy=".16" r=".91">
+    <stop stop-color="white"/>
+    <stop offset=".38" stop-color="var(--color-ice)"/>
+    <stop offset=".74" stop-color="var(--color-mist)"/>
+    <stop offset=".94" stop-color="var(--color-blue)"/>
+    <stop offset="1" stop-color="var(--color-lilac)"/>
+  </radialGradient>
+  <linearGradient id="rim" x2=".7" y2="1">
+    <stop stop-color="white"/>
+    <stop offset=".5" stop-color="var(--color-accent)" stop-opacity=".14"/>
+    <stop offset="1" stop-color="var(--color-focus)" stop-opacity=".32"/>
+  </linearGradient>
+  <linearGradient id="silk" x2="1" y2=".8">
+    <stop stop-color="var(--color-accent)"/>
+    <stop offset=".35" stop-color="var(--color-mist)"/>
+    <stop offset=".68" stop-color="var(--color-focus)"/>
+    <stop offset="1" stop-color="var(--color-blush)"/>
+  </linearGradient>
+  <linearGradient id="veil" x1=".2" y1=".9" x2=".8" y2="0">
+    <stop stop-color="var(--color-focus)"/>
+    <stop offset=".42" stop-color="var(--color-accent)"/>
+    <stop offset="1" stop-color="white" stop-opacity=".2"/>
+  </linearGradient>
+  <radialGradient id="shadow">
+    <stop stop-color="var(--color-ink)" stop-opacity=".14"/>
+    <stop offset="1" stop-color="var(--color-ink)" stop-opacity="0"/>
+  </radialGradient>
+</defs>`
+
+function shape(i,s) {
+  if(i===0) return `<g fill="url(#porcelain)">
+    <ellipse cx="-25" cy="-22" rx="13" ry="16" transform="rotate(-29 -25 -22)"/>
+    <ellipse cx="25" cy="-22" rx="13" ry="16" transform="rotate(29 25 -22)"/>
+    <g fill="url(#blush)" opacity=".72">
+      <ellipse cx="-26" cy="-27" rx="9" ry="10"/>
+      <ellipse cx="26" cy="-27" rx="9" ry="10"/>
+    </g>
+    <path d="M-42 6C-42 -16 -24 -31 0 -31S42 -16 42 6Q42 34 0 34T-42 6"/>
+    <ellipse cx="-22" cy="10" rx="13" ry="8" fill="url(#blush)"/>
+    <ellipse cx="22" cy="10" rx="13" ry="8" fill="url(#blush)"/>
+  </g>`
+  if(i===1)return ''
+  if(i===2)return `<g class="orbit" style="--period:${[16,7,3,5,8,12,10,20][s]}s">
+    <path fill="url(#silk)" fill-rule="evenodd" d="M-41 2C-41 -22 -18 -42 6 -42C31 -42 42 -17 42 4S20 42 -6 42S-41 26 -41 2
+    M-22 1C-22 14 -8 20 4 20S24 8 24 -6S10 -25 -4 -23S-22 -13 -22 1"/>
+    <path fill="url(#veil)" opacity=".88" d="M-41 2C-45 -16 -27 -33 -10 -31C18 -29 35 -9 42 4C30 -9 20 -15 5 -16C-15 -17 -36 0 -28 28Q-40 17 -41 2"/>
+    <path fill="url(#silk)" opacity=".83" d="M-36 12C-15 37 17 24 24 -6Q28 -24 10 -42C41 -36 52 5 29 24C9 41 -26 40 -36 12"/>
+    <path fill="none" stroke="white" opacity=".62" d="M-37 -11C-17 -47 28 -15 42 4M-35 14C-9 40 42 12 21 -27"/>
+  </g>`
+  return `<path fill="url(#dew)" stroke="url(#rim)" d="M-41 2C-41 -18 -26 -31 -5 -32C12 -33 22 -40 26 -40C31 -40 27 -28 31 -22C38 -13 41 -6 41 4C41 25 23 35 -1 35C-24 35 -41 24 -41 2"/>
+    <path fill="white" opacity=".6" d="M-33 -7Q-27 -27 -5 -27Q-25 -22 -33 -7"/>`
 }
 
-function expression(i,s,hideMouth=false) {
-  const pixel = i===2, bare = i===3, big = i===0 || bare
-  const [dx,dy] = [[0,0],[-2,0],[4,-3],[-4,4],[-5,4],[0,0],[2,-2],[0,1]][s]
+function features(i,s,mini) {
+  if(i===2)return ''
+  const plain = i===1
+  const [x,y] = [[0,0],[-2,-1],[3,-3],[-4,4],[-4,3],[0,0],[2,-1],[0,3]][s]
+  const r = plain?6.6:mini?4.2:3.25
   const eyes = [-1,1].map(side=>{
-    const x = side*(bare?20:pixel?15:14)
-    const y = (s===6?side*2:0) - (i===0?3:0)
-    let eye
-    if (bare && s===4 && side===1) {
-      eye = '<path class="pen" style="stroke-width:6" d="M14 -11L-11 1L14 11"/>'
-    } else if (s===5 || (s===4 && side===1)) {
-      eye = `<path class="pen" style="stroke-width:${bare?7:4.5}" d="${pixel?'M-7 1v-6H7v6':bare?'M-13 3Q0 -16 13 3':'M-8 0Q0 -12 8 0'}"/>`
-    } else if (s===7 && !bare) {
-      eye = '<path class="pen" d="M-5 -6L5 4M5 -6L-5 4"/>'
-    } else if (big) {
-      const r = bare?22:11.5
-      eye = `<ellipse class="white line" rx="${r}" ry="${r+(bare?5:1)}"/>
-        <g class="pupil"><circle class="ink" cx="${dx*(bare?1.7:1)}" cy="${dy*(bare?1.7:1)}" r="${bare?11:5.8}"/>
-        ${bare?`<circle fill="var(--color-accent)" cx="${dx*1.7+3}" cy="${dy*1.7-4}" r="3.6"/>`:''}</g>`
-    } else {
-      eye = `<rect class="pupil" x="${dx-5}" y="${dy-10}" width="10" height="${s===3?14:18}" rx="${pixel?0:5}" fill="currentColor"/>`
-    }
-    const brow = [1,2,3,6,7].includes(s) || bare
-    const by = bare?-34:big?-19:pixel?-19:-18
-    const angle = [0,12,0,-22,0,14,24,28][s]*side
-    return `<g transform="translate(${x} ${y})"><g class="blink">${eye}</g>
-      ${brow?`<path class="pen" transform="translate(0 ${by+(s===6?side*4:0)}) rotate(${angle})" d="${pixel?'M-5 0h10':'M-6 0Q0 -3 6 0'}"/>`:''}</g>`
+    const h = (plain?7.5:4.6) * [1,plain?1.8:1.18,.88,.83,1,1,side===1?1.26:.9,.58][s]
+    return `<g transform="translate(${side*13} ${s===6?side*2:0})">
+      ${s===5 || (s===4 && side===1)
+        ? `<path class="pen" stroke-width="${plain?5:3}" d="M-4 1Q0 -5 4 1"/>`
+        : `<rect x="${-r}" y="${-h}" width="${2*r}" height="${2*h}" rx="${r}" fill="currentColor"/>`}
+    </g>`
   }).join('')
-  const mouth = ['M-7 16Q0 22 8 16','M-3 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0','M-7 16l6 -1','M-8 17h9','M-7 14q5 6 12 0','M-10 10Q0 26 10 10Z','M-5 19q4 -5 10 -2','M-9 17q9 -10 18 0'][s]
-  const pixels = ['M-7 12v4H7v-4','M-2 12h4v5h-4Z','M-6 13h6','M-8 15h10','M-6 11v5h11','M-9 9v6H9V9','M-6 16v-4H4','M-7 17v-5H7v5'][s]
-  return `<g style="color:var(--color-${pixel?'white':'ink'})">${eyes}${bare||hideMouth?'':`<path class="pen" d="${pixel?pixels:mouth}"/>`}</g>`
+  const mouth = ['M-4 8q4 5 8 0','M-2 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0','M-2 8h4','M-3 7q3 2 6 0','M-4 7q3 4 8 0','M-5 6q5 9 10 0','M-2 8q2 -1 4 0','M-3 9q3 -3 6 0'][s]
+  return `<g transform="translate(${x} ${y})" style="color:var(--color-${plain?'focus':'ink'})">
+    <g class="pupil"><g class="blink">${eyes}</g>
+    ${plain?'':`<path class="pen" stroke-width="${mini?3.5:2.5}" d="${mouth}"/>`}</g>
+  </g>`
 }
 
 function cue(s) {
-  const bars = [11,23,15].map((h,j)=>`<rect class="signal" x="${j*7}" y="${-h/2}" width="4" height="${h}" rx="2" style="animation-delay:-${j*.23}s"/>`).join('')
-  return ['',`<g transform="translate(-72 -6)" fill="var(--color-focus)">${bars}</g>`,
-    [0,1,2].map(j=>`<circle class="signal" cx="${26+11*j}" cy="-41" r="3.5" fill="var(--color-focus)" style="animation-delay:${j*.16}s"/>`).join(''),
-    '<path stroke="var(--color-focus)" stroke-width="4" stroke-linecap="round" d="M-55 25v15m-10 0h5"/>',
-    '<circle class="signal" cx="-50" cy="39" r="15" fill="none" stroke="var(--color-focus)" stroke-width="3"/><circle cx="-50" cy="39" r="4" fill="var(--color-focus)"/>',
-    '<path class="pen" style="color:var(--color-success);stroke-width:5" d="M40 -32l6 6 12 -14"/>',
-    '<text x="44" y="-22" font-size="30" font-weight="750" fill="var(--color-focus)">?</text>',
-    '<text x="48" y="-19" font-size="32" font-weight="800" fill="var(--color-danger)">!</text>'][s]
-}
-
-// Keep the anchor fixed as the expression reacts.
-function attachedFace(i,s,mini) {
-  const mood = states[s].toLowerCase()
-  const eyes = expression(1,s)
-  const line = 'stroke="var(--color-focus)" stroke-linecap="round" fill="none"'
-  const arch = '<path class="cyan" d="M-66 25C-38 25 -48 -35 0 -35S38 25 66 25Z"/>'
-  const poses = {
-    4: `${arch}<g class="motion">${eyes}</g>
-        <path ${line} stroke-width="4" d="M-66 25H66"/>
-        <path class="white line" d="M-40 26v-4a7 7 0 0 1 14 0v4a7 7 0 0 1 -14 0ZM26 26v-4a7 7 0 0 1 14 0v4a7 7 0 0 1 -14 0Z"/>`,
-    5: `<path ${line} stroke-width="5" d="M-40 ${mini?56:42}V-13"/>
-        <path fill="var(--color-focus)" d="M-42.5 23V-16Q-42.5 -33 -25 -33H21Q40 -33 40 -14V7Q40 25 21 25H-25L-42.5 39Z"/>
-        <g class="motion" style="color:white">${eyes.replace('var(--color-ink)','white')}</g>`,
-    6: `<g class="motion"><g transform="translate(0 -6)">${expression(1,s,s===0)}</g>
-       <path stroke="var(--color-accent)" stroke-linecap="round" fill="none" stroke-width="8"
-        d="M-62 23H-40C-28 23 -25 39 -16 39S-6 23 0 23S7 39 16 39S28 23 40 23H62"/></g>`
-  }
-  return `<g class="${mood}">${poses[i]}${mini?'':cue(s)}</g>`
+  const bars = [10,18,12].map((h,j)=>`<rect class="signal" x="${j*6}" y="${-h/2}" width="3" height="${h}" rx="1.5" style="animation-delay:-${j*.23}s"/>`).join('')
+  return ['',`<g transform="translate(-64 -2)" fill="var(--color-focus)">${bars}</g>`,
+    [0,1,2].map(j=>`<circle class="signal" cx="${34+9*j}" cy="-36" r="2.6" fill="var(--color-focus)" style="animation-delay:${j*.16}s"/>`).join(''),
+    '<path class="pen" stroke-width="3" style="color:var(--color-focus)" d="M-53 31l9 -9m-12 12h.1"/>',
+    '<circle class="signal" cx="-44" cy="34" r="10" fill="none" stroke="var(--color-focus)" stroke-width="2"/><circle cx="-44" cy="34" r="3" fill="var(--color-focus)"/>',
+    '<path class="pen" stroke-width="3" style="color:var(--color-success)" d="M38 -29l5 5 10 -11"/>',
+    '<text x="39" y="-22" font-size="23" font-weight="550" fill="var(--color-focus)">?</text>',
+    '<text x="42" y="-21" font-size="24" font-weight="550" fill="var(--color-danger)">!</text>'][s]
 }
 
 function face(i,s,mini=false) {
-  if(i>=4)return attachedFace(i,s,mini)
-  return `<g class="${states[s].toLowerCase()}"><g class="motion">${silhouette(i)}${expression(i,s)}</g>${mini?'':cue(s)}</g>`
+  const shadow = i===1 || mini?'':'<ellipse cy="46" rx="33" ry="5" fill="url(#shadow)"/>'
+  return `<g class="${states[s].toLowerCase()}">${shadow}<g class="motion">${shape(i,s)}${features(i,s,mini)}</g>${mini?'':cue(s)}</g>`
 }
 
 // The edit stays visible while the larger samples cycle in sync.
 function edit(i,x,y,scale=1) {
   return `<g transform="translate(${x} ${y}) scale(${scale})">
-    <rect x="-76" y="-27" width="152" height="54" rx="15" stroke="var(--color-focus)" fill="none" stroke-width="2"/>
+    <rect x="-76" y="-27" width="152" height="54" rx="15" stroke="var(--color-blue)" fill="none" stroke-width="1.6"/>
     <rect x="-71" y="-22" width="142" height="44" rx="10" class="ink"/>
     <text class="white copy" font-size="20" font-weight="550" text-anchor="middle" y="7">Save draft</text>
     <path class="caret" d="M0 -11v22" stroke="var(--color-accent)" stroke-width="2"/>
-    ${i===5 ? `<g class="flag"><g transform="translate(18 -36) scale(.45)">${face(i,3,true)}</g></g>`
-      : i===4 ? `<g transform="translate(0 -40) scale(.52)">${face(i,3,true)}</g>`
-      : i===6 ? `<g transform="translate(0 42) scale(.49)">${face(i,3,true)}</g>`
-      : `<g transform="translate(86 -39) scale(.43)">${face(i,3,true)}</g>`}
+    <g transform="translate(${i===1?75:78} ${i===1?-33:-32}) scale(${i===1 ? .62 : .47})">${face(i,3,true)}</g>
   </g>`
 }
 function render() {
   const all = selected<0
   back.hidden = all
-  switcher.hidden = !all
-  switcher.textContent = attached?'Original four →':'Attached faces →'
-  const start = attached?4:0
-  const width = 1000/(attached?3:4)
-  document.querySelector('#title').textContent = ' / '+(all?(attached?'On the element':'Face studies'):names[selected])
+  hint.hidden = !all
+  const width = 250
+  document.querySelector('#title').textContent = ' / '+(all?'Soft expressions':names[selected])
   if(all) {
-    sheet.innerHTML = names.slice(start,attached?7:4).map((name,i)=>`
+    sheet.innerHTML = defs + names.map((name,i)=>`
       <g class="tile" role="button" tabindex="0" aria-label="Expand ${name}" transform="translate(${i*width} 0)">
       <rect class="wash cyan" width="${width}" height="350" opacity="0"/>
       ${i?'<path stroke="var(--color-line)" d="M0 0V350"/>':''}
-      <text x="22" y="40" class="number" font-size="17">0${start+i+1}</text>
-      <text x="${width/2}" y="41" text-anchor="middle" class="name" font-size="25">${name}</text>
-      <g class="sample" transform="translate(${width/2} 134) scale(1.36)"></g>
-      ${edit(start+i,width/2-(attached?0:10),attached?276:289,attached?1.16:1)}
+      <text x="125" y="45" text-anchor="middle" class="name" font-size="25">${name}</text>
+      <g class="sample" transform="translate(125 141) scale(1.54)"></g>
+      ${edit(i,116,285)}
       </g>`).join('')
     sheet.querySelectorAll('.tile').forEach((tile,i)=>{
-      tile.onclick = ()=>{ selected=start+i; render(); back.focus() }
+      tile.onclick = ()=>{ selected=i; render(); back.focus() }
       tile.onkeydown = e=>{ if(['Enter',' '].includes(e.key)){ e.preventDefault(); tile.onclick() } }
     })
   } else {
-    sheet.innerHTML = states.map((label,s)=>`
+    sheet.innerHTML = defs + states.map((label,s)=>`
       <g transform="translate(${s%4*182+91} ${Math.floor(s/4)*175+78})">
       <rect class="highlight cyan" x="-85" y="-72" width="170" height="163" rx="18"/>
       ${face(selected,s)}
@@ -229,7 +246,7 @@ function render() {
   type()
 }
 function update() {
-  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i+(attached?4:0),state))
+  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i,state))
   sheet.querySelectorAll('.highlight').forEach((g,i)=>g.setAttribute('opacity',i===state ? .12 : 0))
   Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',i===state))
 }
@@ -240,8 +257,6 @@ function type() {
     t.textContent = label
     const caret = t.nextElementSibling
     caret.setAttribute('transform',`translate(${t.getComputedTextLength()/2+3} 0)`)
-    const flag = caret.nextElementSibling
-    if(flag?.matches('.flag'))flag.setAttribute('transform',caret.getAttribute('transform'))
     caret.setAttribute('opacity',n<10 || n%6<3?1:0)
   })
 }
@@ -258,7 +273,7 @@ states.forEach((label,i)=>{
   nav.append(b)
 })
 play.onclick=()=>{playing=!playing;cycle=true;ticks=0;playback()}
-back.onclick=()=>{const i=selected-(attached?4:0);selected=-1;render();sheet.querySelectorAll('.tile')[i].focus()}
+back.onclick=()=>{const i=selected;selected=-1;render();sheet.querySelectorAll('.tile')[i].focus()}
 document.onkeydown=e=>{if(e.key==='Escape' && selected>=0)back.click()}
 render()
 playback()
