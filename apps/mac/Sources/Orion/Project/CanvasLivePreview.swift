@@ -308,6 +308,10 @@ enum CanvasCirclePages {
         pages.removeValue(forKey: ObjectIdentifier(webView))
     }
 
+    static func activePage(id: String) -> Page? {
+        pages.values.first { $0.active && $0.elementID == id && $0.webView != nil }
+    }
+
     static func hit(at point: CGPoint) -> Hit? {
         pages = pages.filter { $0.value.webView != nil }
         var best: Page?

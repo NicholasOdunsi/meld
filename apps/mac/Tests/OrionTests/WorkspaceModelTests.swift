@@ -63,6 +63,5 @@ struct WorkspaceModelTests {
 
     @Test func artExistsForEveryTool() {
         for tool in WorkspaceTool.allCases { #expect(WorkspaceArt.image(WorkspaceArt.tool(tool)) != nil) }
-        #expect(WorkspaceArt.image(.wand) != nil)
     }
 }

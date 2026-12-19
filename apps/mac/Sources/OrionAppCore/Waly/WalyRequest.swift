@@ -25,6 +25,8 @@ public struct WalyCircle: Equatable, Sendable {
     public let screenID: String?
     /// Every design screen this circle covers. Empty means `screenID` is the only one, when it is set.
     public let screenIDs: [String]
+    /// Native board identity stays local, separate from the screen data sent for editing.
+    public var boardElementIDs: [String: String] = [:]
     public var selections: [String: ScreenCircle] = [:]
 
     public init(tool: WorkspaceTool, detail: String?, screenID: String? = nil, screenIDs: [String] = []) {

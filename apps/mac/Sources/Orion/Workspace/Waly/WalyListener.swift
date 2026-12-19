@@ -20,7 +20,6 @@ enum WalyListenerFailure: Error, Equatable {
 @MainActor
 protocol WalyListening: AnyObject {
     var transcript: String { get }
-    var level: Float { get }
     var isPreparing: Bool { get }
     func start() async throws(WalyListenerFailure)
     func stop() async -> String
@@ -32,7 +31,6 @@ protocol WalyListening: AnyObject {
 @MainActor @Observable
 final class WalyListener: WalyListening {
     private(set) var transcript = ""
-    private(set) var level: Float = 0
     private(set) var isPreparing = false
 
     @ObservationIgnored private var engine: AVAudioEngine?
@@ -48,7 +46,6 @@ final class WalyListener: WalyListening {
         let session = generation
         transcript = ""
         finalized = ""
-        level = 0
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw .microphoneDenied }
         guard session == generation else { return }
         guard await Self.speechAuthorized() else { throw .speechDenied }
@@ -98,9 +95,9 @@ final class WalyListener: WalyListening {
             let node = engine.inputNode
             let micFormat = node.outputFormat(forBus: 0)
             guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else { throw WalyListenerFailure.audio("No microphone") }
-            guard let feed = WalyAudioFeed(from: micFormat, to: format, continuation: continuation, report: { [weak self] level in
-                Task { @MainActor in self?.level = level }
-            }) else { throw WalyListenerFailure.audio("Unsupported microphone format") }
+            guard let feed = WalyAudioFeed(from: micFormat, to: format, continuation: continuation) else {
+                throw WalyListenerFailure.audio("Unsupported microphone format")
+            }
             Self.installTap(on: node, format: micFormat, feed: feed)
             self.engine = engine
             engine.prepare()
@@ -133,7 +130,6 @@ final class WalyListener: WalyListening {
         if session == generation {
             analyzer = nil
             results = nil
-            level = 0
         }
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -159,7 +155,6 @@ final class WalyListener: WalyListening {
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         analyzer = nil
         isPreparing = false
-        level = 0
     }
 
     private func stopAudio() {
@@ -187,16 +182,14 @@ final class WalyListener: WalyListening {
     }
 }
 
-/// Runs on the audio thread: converts microphone buffers to the analyzer's format,
-/// passes them on, and reports a 0…1 loudness for the star's glow.
+/// Runs on the audio thread: converts microphone buffers to the analyzer's format.
 private final class WalyAudioFeed: @unchecked Sendable {
     private let converter: AVAudioConverter?
     private let format: AVAudioFormat
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
-    private let report: @Sendable (Float) -> Void
 
     init?(from source: AVAudioFormat, to format: AVAudioFormat,
-          continuation: AsyncStream<AnalyzerInput>.Continuation, report: @escaping @Sendable (Float) -> Void) {
+          continuation: AsyncStream<AnalyzerInput>.Continuation) {
         if source == format {
             converter = nil
         } else if let made = AVAudioConverter(from: source, to: format) {
@@ -206,11 +199,9 @@ private final class WalyAudioFeed: @unchecked Sendable {
         }
         self.format = format
         self.continuation = continuation
-        self.report = report
     }
 
     func push(_ buffer: AVAudioPCMBuffer) {
-        report(Self.level(buffer))
         guard let converter else {
             continuation.yield(AnalyzerInput(buffer: buffer))
             return
@@ -227,14 +218,5 @@ private final class WalyAudioFeed: @unchecked Sendable {
             return buffer
         }
         if error == nil, output.frameLength > 0 { continuation.yield(AnalyzerInput(buffer: output)) }
-    }
-
-    /// Root-mean-square of the first channel, mapped so normal speech sits around 0.5.
-    static func level(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        var sum: Float = 0
-        for index in 0..<Int(buffer.frameLength) { sum += samples[index] * samples[index] }
-        let rms = (sum / Float(buffer.frameLength)).squareRoot()
-        return min(1, rms * 8)
     }
 }

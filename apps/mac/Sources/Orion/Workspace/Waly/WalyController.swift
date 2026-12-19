@@ -10,6 +10,7 @@ final class WalyController {
     private(set) var reply: WalyReply? {
         didSet {
             if reply == nil {
+                if resultIsShowing { failed = false }
                 resultIsShowing = false
                 resultFocus = .none
                 resultHovering = false
@@ -20,6 +21,32 @@ final class WalyController {
     private(set) var resultIsShowing = false
     private(set) var resultFocus: WalyResultFocus = .none
     var anchor: CGPoint = .zero
+    var target: WalyTarget?
+    var trackedTarget: WalyTarget? {
+        [.thinking, .working, .needsYou, .done].contains(state) || resultIsShowing ? target : nil
+    }
+
+    private var failed = false
+    private var planning = false
+
+    var expression: Bloom.Expression {
+        if state.isListening { return .init(state) }
+        if failed { return .error }
+        if planning { return .thinking }
+        if resultIsShowing, state == .resting { return .done }
+        return .init(state)
+    }
+
+    /// Requests for help and recoverable failures both keep the bubble open.
+    func showFailure() {
+        apply(.needsYou)
+        failed = true
+    }
+
+    func endPlanning(session: Int) {
+        if ownsFigure(session) { planning = false }
+    }
+
     var pointer: CGPoint = .zero
     /// Hands over (and clears) the current project's question about a dropped file, shown on summon.
     /// Each project keeps its own on its `WorkspaceModel`, so a question never follows you to another project.
@@ -150,13 +177,14 @@ final class WalyController {
     /// The request has been sent and is choosing its steps. The chip says "Planning…".
     func beginPlanning(session: Int, request: String) {
         guard !isStopped(session) else { return }
+        if ownsFigure(session) { planning = state == .working || state == .needsYou }
         _ = beginJob(session: session, title: WalyJobs.planningTitle(for: request), tool: "plan",
                      targets: [], progress: WalyJobs.planningProgress)
     }
 
     /// The request finished. The summary is a pill when the figure is free or the owner is speaking,
     /// and a chip when another request has the figure. The figure moves to done only for its own job.
-    func finishRequest(session: Int, result: WalyResultMessage?, allowDone: Bool) {
+    func finishRequest(session: Int, result: WalyResultMessage?, allowDone: Bool, failed: Bool = false) {
         guard !isStopped(session) else {
             endJob(session: session)
             return
@@ -167,7 +195,7 @@ final class WalyController {
             if coversAnother {
                 parkResult(session: session, text: result.text)
             } else {
-                showResult(result)
+                showResult(result, failed: failed)
                 endJob(session: session)
             }
         } else {
@@ -287,7 +315,7 @@ final class WalyController {
 
     /// esc: stop listening, or dismiss what Waly is showing.
     /// Also used when the workspace goes away, so it tears down the microphone
-    /// and the wand cursor even when the state machine has nothing to cancel.
+    /// and the cursor even when the state machine has nothing to cancel.
     /// Esc while a job has the bubble cancels that job. A job already moved to the chip keeps going.
     func cancel() {
         let ending = session
@@ -308,6 +336,8 @@ final class WalyController {
         showCursor(false)
         replyTimer?.cancel()
         reply = nil
+        target = nil
+        failed = false
         if cancellable { apply(.cancel) }
     }
 
@@ -375,6 +405,13 @@ final class WalyController {
         guard let next = state.next(event) else { return }
         WalyDebugLog.write("state \(state.rawValue) → \(next.rawValue) on \(event)")
         state = next
+        planning = false
+        if next == .summoned || event == .cancel {
+            target = nil
+            failed = false
+        } else if next == .thinking || next == .working || next == .needsYou || (next == .done && !resultIsShowing) {
+            failed = false
+        }
         stateTimer?.cancel()
         // A bubble outlives resting: replies often land just before Orion goes idle, and
         // clearing here left about 2 s to read them. esc or the next ⌥ tap clears it.
@@ -399,7 +436,8 @@ final class WalyController {
     }
 
     /// The request's result. It stays for about six seconds, and longer while the pointer is on it.
-    func showResult(_ message: WalyResultMessage) {
+    func showResult(_ message: WalyResultMessage, failed: Bool = false) {
+        self.failed = failed
         resultFocus = message.focus
         resultHovering = false
         say(.pill(message.text), result: true)
@@ -479,7 +517,7 @@ final class WalyController {
                 self.micOpen = false
                 self.showCursor(false)
                 self.say(WalyReply(text: error.message, style: .bubble))
-                self.apply(.needsYou)
+                self.showFailure()
             }
         }
     }

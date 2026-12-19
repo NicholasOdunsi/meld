@@ -34,7 +34,7 @@ public enum WalyState: String, CaseIterable, Sendable {
         }
     }
 
-    /// Microphone open: the wand is your cursor.
+    /// Microphone open: Bloom follows your cursor.
     public var isListening: Bool { [.summoned, .listening, .pointing].contains(self) }
     public var isVisible: Bool { self != .resting }
 }

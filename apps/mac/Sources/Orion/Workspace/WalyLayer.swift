@@ -3,22 +3,20 @@ import OrionAppCore
 import OrionDesignSystem
 import SwiftUI
 
-/// Waly on the workspace: the live transcript beside your wand cursor while it
-/// listens; afterwards the figure stands where you sent from, with its bubble or pill.
+/// Waly follows the pointer during voice input, then the active edit target.
 struct WalyLayer: View {
     let controller: WalyController
     let bounds: CGSize
+    let placement: WalyPlacement
     var showsActions = false
     @State private var resultFrame: CGRect = .zero
 
-    private var figureState: WalyState {
-        if controller.resultIsShowing, !controller.state.isVisible { return .done }
-        return controller.state
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if controller.state.isListening {
+                WalyCursor(expression: controller.expression, pointer: controller.pointer, bounds: bounds)
                 let transcript = controller.listener.transcript
                 let live = controller.listener.isPreparing || controller.state == .summoned
                     ? "Getting Waly's ears ready…"
@@ -33,8 +31,12 @@ struct WalyLayer: View {
                 }
                 .offset(x: clampX(controller.pointer.x + 30, width: 280), y: clampLiveY(controller.pointer.y + 26))
             } else if controller.resultIsShowing || (!showsActions && (controller.state.isVisible || controller.reply != nil)) {
-                HStack(alignment: .top, spacing: OrionSpacing.xs) {
-                    WalyFigure(state: figureState, level: controller.listener.level)
+                let origin = placement.origin
+                if !showsActions {
+                    WalyFigure(expression: controller.expression)
+                        .offset(x: origin.x, y: origin.y)
+                }
+                WalyBubbleLayout(placement: placement, workspace: bounds) {
                     if let reply = controller.reply {
                         if controller.resultIsShowing {
                             WalyResultPill(text: reply.text)
@@ -45,14 +47,13 @@ struct WalyLayer: View {
                         }
                     }
                 }
-                .offset(x: clampX(controller.anchor.x, width: 300), y: clampY(controller.anchor.y))
                 .transition(.opacity)
             }
             let background = controller.jobs.beside(controller.session)
             if !background.isEmpty {
                 WalyJobList(jobs: background)
                     .offset(x: clampX(controller.anchor.x, width: 220),
-                            y: clampY(controller.anchor.y) + WalyFigure.size.height + OrionSpacing.sm)
+                            y: min(bounds.height - 120, controller.anchor.y + WalyFigure.side))
             }
             if controller.resultIsShowing, resultFrame.width > 1 {
                 WalyResultSensor(hot: resultFrame,
@@ -65,7 +66,7 @@ struct WalyLayer: View {
         .onPreferenceChange(WalyResultFrameKey.self) { resultFrame = $0 }
         // Fills whatever it is laid over; `bounds` is only for clamping, so it never sizes the workspace.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(.snappy(duration: OrionMotion.standard), value: controller.state)
+        .animation(reduceMotion ? nil : .snappy(duration: OrionMotion.standard), value: controller.state)
         .allowsHitTesting(false)
     }
 
@@ -74,7 +75,6 @@ struct WalyLayer: View {
     private func clampLiveY(_ y: CGFloat) -> CGFloat {
         min(max(OrionSpacing.sm, y), max(OrionSpacing.sm, bounds.height - WorkspaceToolPalette.overlayHeight - 120))
     }
-    private func clampY(_ y: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, y - WalyFigure.size.height), max(OrionSpacing.sm, bounds.height - 140)) }
 }
 
 /// Watches ⌥ taps and routes circle drags ahead of the native pane views.
@@ -150,7 +150,7 @@ struct WalyInputObserver: NSViewRepresentable {
                 controller?.pointer = point
                 if trackStroke(event.type, at: point) { return true }
                 // The monitor runs before the event is dispatched; views under the
-                // mouse reset the cursor afterwards, so put the wand back after them.
+                // mouse reset the cursor afterwards, so put the arrow back after them.
                 if WalyCursor.isPushed { DispatchQueue.main.async { WalyCursor.reassert() } }
             default:
                 detector.interrupt()

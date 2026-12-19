@@ -110,7 +110,7 @@ on this Mac:
 Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project.
 
 - Open a project and check that the workspace fills the window with the sidebar hidden. Home should return to Overview and restore the sidebar preference. The plus button should open New Project. Check that the project tab sits on the traffic-light row and has a visible close button. Closing the tab should return to Overview.
-- Check that the keyboard rests quietly, with ⌥ in Orion blue. Clicking ⌥ does not show a wand. Press and release Option on its own to summon from an open pane. With Reduce Motion on, Waly appears briefly in place.
+- Check that the keyboard rests quietly, with ⌥ in Orion blue. Clicking the ⌥ key on screen should leave Waly hidden. Press and release Option on its own to summon Bloom beside the pointer in an open pane.
 - Check that the floating tool strip starts open. Click its X to collapse it into the Orion logo, then click the logo to reopen it. The pane content should stay in place. Open Docs, Canvas and Browser with D, C and O or click their keys. Drag a tool from the palette onto the workspace and check that its pane opens. Drag a closed tool and release over the palette or outside the workspace. Confirm it stays closed, then click it to open. Check the full pane, side-by-side and three-pane layouts. Terminal and T are disabled. Close a pane and check that the others reflow. Press the letter for an open tool from the workspace background and check that its pane flashes.
 - Click into a pane and check that it receives the keyboard and gains an outline. Click the workspace background or press Escape to release pane focus. Use ⇧⌘K to switch to Classic view and back.
 - Type a title and body in Docs, switch projects and return. The draft should survive. Import a PDF, check the Quick Look preview, then return with “Your doc.” Type `cot` in the editor and check that it opens no tools.
@@ -122,16 +122,16 @@ Run the isolated demo with `bash apps/mac/scripts/preview.sh` and open a project
 
 1. First summon: tap ⌥ in a project. macOS asks for the microphone, then speech recognition. Allow both.
 2. Say "no" to the microphone (reset with `tccutil reset Microphone com.orion.app`): Waly's bubble explains and points to System Settings. Docs, Canvas and Browser still work.
-3. Live words: tap ⌥, talk; your words appear beside the wand as you speak. First time only: "Getting Waly's ears ready…" while the speech model downloads.
-4. Tap ⌥ to send: the arrow comes back, the wand sways at that spot, then a pill ("Done.") or a typing bubble for a question. The message is in Classic view's chat.
+3. Live words: tap ⌥, talk; your words appear beside Bloom as you speak. The arrow remains visible. Drag to circle a target and check that Bloom winks. First time only: "Getting Waly's ears ready…" while the speech model downloads.
+4. Tap ⌥ to send: Bloom looks up while planning, scans while editing, then smiles on success or raises a brow for a question. Pan and zoom during a Canvas edit. Check that Bloom follows the circled copy, parks when it leaves the viewport and returns when it reappears.
 5. Silence: tap ⌥ twice without talking → "Didn't catch that. Tap ⌥ and try again", gone after 3 s.
-6. esc while listening: nothing is sent; the wand and words disappear.
+6. esc while listening: nothing is sent; Bloom and the transcript disappear.
 7. "Open canvas" opens Canvas instantly with an "Opened Canvas" pill; nothing is sent.
 8. Circle: load a page in the Browser pane, tap ⌥, drag round a button, say "make this blue", and tap ⌥ again. Watch the blue trail fade. Press ⇧⌘K to open Classic view and check the sent message for "Circled: Browser button “…”." and a picture of the circled area.
 9. Typing: ⌥E in Docs types é and does not summon Waly. Holding ⌥ for half a second does nothing.
-10. Drop a PDF: no wand appears. Tap ⌥: the bubble asks "What do you want me to do with <name>?".
+10. Drop a PDF: Bloom stays hidden. Tap ⌥: the bubble asks "What do you want me to do with <name>?".
 11. Open Home, then choose Settings in the sidebar. Under Waly, turn on "Read Waly's replies aloud". The same switch is in Orion → Settings (⌘,). The next reply is spoken. Off by default.
-12. Reduce Motion on: the wand stays still in every state; the bubble shows its text at once.
+12. Reduce Motion on: Bloom holds a distinct pose for each state and the bubble shows its text at once. Check that the outline stays fixed with motion enabled too.
 
 ### Edit a website by voice
 

@@ -78,13 +78,9 @@ struct WorkspaceScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay(alignment: .topLeading) {
-            WalyLayer(controller: waly, bounds: surfaceSize, showsActions: showsWalyActions)
-        }
-        .overlay(alignment: .topLeading) {
-            if showsWalyActions, !waly.state.isListening, surfaceSize.width > 0 {
-                WalyActionLayer(model: model, frame: frame, waly: waly, bounds: surfaceSize)
-                    .id(projectID)
-            }
+            WalyOverlay(model: model, frame: frame, waly: waly, bounds: surfaceSize,
+                        canvas: canvasFrame, showsActions: showsWalyActions)
+                .id(projectID)
         }
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
@@ -181,15 +177,27 @@ struct WorkspaceScreen: View {
                                           circles: [], extraAttachmentIDs: [])
                     return
                 }
+                let sentFrom = controller.anchor
+                if controller.ownsFigure(session), let stroke = strokes.first {
+                    let rect = WalyCapture.bounds(of: stroke)
+                    if !rect.isNull { controller.anchor = CGPoint(x: rect.maxX, y: rect.minY) }
+                }
                 let captured = await WalyCapture.circles(for: strokes, model: model)
                 let circles = captured.map(\.circle)
                 let marks = captured.compactMap { item -> WalyElementEditor.Mark? in
                     guard let thing = item.things.first else { return nil }
-                    return .init(thing: thing, taskID: item.taskID, live: item.live)
+                    return .init(thing: thing, taskID: item.taskID, live: item.live, pageID: item.pageID)
                 }
-                // No circle (none drawn, or it missed): "make this blue" means what the wand was on at the second tap.
+                if controller.ownsFigure(session) {
+                    if let target = marks.compactMap(\.target).first {
+                        controller.target = target
+                    } else if let circle = circles.first, let id = circle.screenID {
+                        controller.target = .screen(id: id, circle: circle)
+                    }
+                }
+                // No circle (none drawn, or it missed): "make this blue" means what the cursor was on at the second tap.
                 let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
-                    ? await WalyCapture.pointed(at: controller.anchor, model: model) : nil
+                    ? await WalyCapture.pointed(at: sentFrom, model: model) : nil
                 WalyDebugLog.write("send \"\(spoken)\" strokes=\(strokes.count) circles=\(circles.map { "\($0.tool.rawValue):\($0.detail ?? "no detail")" }) pointer=\(pointed?.circle.detail ?? "none")")
                 WalyDevelopment.adoptRunningSite(frame: frame, model: model)
                 let roomID = frame.visibleStream?.roomID
@@ -352,7 +360,7 @@ struct WorkspaceScreen: View {
                 model.request(.canvas)
             }
         }
-        // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
+        // Leaving for Classic, Home or Inspiration: turn the microphone and the cursor off.
         .onDisappear {
             waly.cancelAll()
             waly.onSend = nil
@@ -479,7 +487,7 @@ struct WorkspaceScreen: View {
             }
             if rest.isEmpty, circles.isEmpty, pointedAt == nil {
                 if opened { waly.sayOwned(.pill("Opened \(tool.title)"), session: session) }
-                waly.applyOwned(.done, session: session)
+                waly.applyOwned(opened ? .done : .stuck, session: session)
                 return
             }
         }
@@ -708,6 +716,12 @@ struct WorkspaceScreen: View {
                         arguments: ["x": point.x - box.rect.minX, "y": point.y - box.rect.minY],
                         in: nil, contentWorld: .page
                     ) as? String
+                }, elementID: { rect, id in
+                    guard NativeCanvas.isOn, let store = WalyCapture.board(in: frame),
+                          let stream = frame.visibleStream else { return nil }
+                    let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
+                    let scene = WalyCapture.sceneRect(local, camera: store.camera)
+                    return WalyCapture.screenBox(id: id, store: store, stream: stream, intersecting: scene)?.elementID
                 }, selection: { rect, id in
                     let local = rect.offsetBy(dx: -box.rect.minX, dy: -box.rect.minY)
                     return await WalyCapture.designCircle(local, id: id, frame: frame, webView: webView)

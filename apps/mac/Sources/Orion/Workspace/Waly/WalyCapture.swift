@@ -6,13 +6,14 @@ import WebKit
 /// The rect is in workspace coordinates; each pane converts it to its own.
 struct WalyPaneCapture {
     var screenID: (@MainActor (CGPoint) async -> String?)? = nil
+    var elementID: (@MainActor (CGRect, String) -> String?)? = nil
     var selection: (@MainActor (CGRect, String) async -> ScreenCircle?)? = nil
     let capture: @MainActor (CGRect) async -> (png: Data?, detail: String?)
 }
 
 /// A pane's latest on-screen frame (workspace coordinates), shared with its capture
 /// closure without the closure holding the view (or the model) itself.
-@MainActor
+@MainActor @Observable
 final class WalyFrameBox {
     var rect: CGRect = .zero
     /// The pane's anchor view, used to photograph the native board.
@@ -46,8 +47,8 @@ enum WalyCapture {
 
     /// One circle per stroke: the pane under the stroke's centre, its picture and detail.
     @MainActor
-    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] {
-        var result: [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool)] = []
+    static func circles(for strokes: [[CGPoint]], model: WorkspaceModel) async -> [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool, pageID: String?)] {
+        var result: [(circle: WalyCircle, png: Data?, things: [CircledThing], taskID: String?, live: Bool, pageID: String?)] = []
         for stroke in strokes {
             let rect = bounds(of: stroke)
             let centre = CGPoint(x: rect.midX, y: rect.midY)
@@ -55,7 +56,7 @@ enum WalyCapture {
                 WalyDebugLog.write("circle missed every pane: stroke=\(describe(rect)) panes=\(describe(model))")
                 continue
             }
-            WalyCircleContext.current = ([], nil, false)
+            WalyCircleContext.current = ([], nil, false, nil)
             let screenID = await model.captures[tool]?.screenID?(centre)
             let captured = await model.captures[tool]?.capture(rect) ?? (png: nil, detail: nil)
             let context = WalyCircleContext.current
@@ -65,17 +66,18 @@ enum WalyCapture {
             var circle = WalyCircle(tool: tool, detail: captured.detail ?? (ids.isEmpty ? nil : "design screen"),
                                     screenID: ids.first, screenIDs: ids)
             for id in ids {
+                circle.boardElementIDs[id.lowercased()] = model.captures[tool]?.elementID?(rect, id)
                 let hit = await model.captures[tool]?.selection?(rect, id)
                 circle.selections[id.lowercased()] = ScreenCircle(
                     elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)
             }
             result.append((circle: circle,
-                           png: captured.png, things: context.things, taskID: context.taskID, live: context.live))
+                           png: captured.png, things: context.things, taskID: context.taskID, live: context.live, pageID: context.pageID))
         }
         return result
     }
 
-    /// Nothing was circled, but you said "this": what the wand was resting on when you tapped ⌥.
+    /// Nothing was circled, but you said "this": what the pointer was resting on when you tapped ⌥.
     /// The area around the point gives the picture; the point itself names the element.
     @MainActor
     static func pointed(at point: CGPoint, model: WorkspaceModel) async -> (circle: WalyCircle, png: Data?)? {
@@ -92,6 +94,7 @@ enum WalyCapture {
         let detail = captured.detail ?? (ids.isEmpty ? nil : "design screen")
         var circle = WalyCircle(tool: tool, detail: detail, screenID: ids.first, screenIDs: ids)
         for id in ids {
+            circle.boardElementIDs[id.lowercased()] = capture.elementID?(pointerArea(around: point), id)
             let hit = await capture.selection?(pointerArea(around: point), id)
             circle.selections[id.lowercased()] = ScreenCircle(
                 elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)
@@ -99,7 +102,7 @@ enum WalyCapture {
         return (circle, captured.png)
     }
 
-    /// A small picture around the wand; its centre is the wand itself.
+    /// A small picture around the pointer; its centre is the pointer itself.
     static func pointerArea(around point: CGPoint) -> CGRect {
         CGRect(x: point.x - 90, y: point.y - 50, width: 180, height: 100)
     }
@@ -178,7 +181,7 @@ enum WalyCapture {
     static func nativeCircle(in workspace: CGRect, pane: CGRect, frame: FrameModel, anchor: NSView?) async -> (png: Data?, detail: String?) {
         let local = workspace.offsetBy(dx: -pane.minX, dy: -pane.minY)
         guard let store = board(in: frame) else {
-            WalyCircleContext.current = ([], nil, false)
+            WalyCircleContext.current = ([], nil, false, nil)
             return (anchor.flatMap { snapshotVisible($0, local: local) }, nil)
         }
         let elements = store.elements
@@ -190,6 +193,7 @@ enum WalyCapture {
         var pageShot: Data?
         var taskID: String?
         var live = false
+        var pageID: String?
         if let page = CanvasCirclePages.hit(at: CGPoint(x: local.midX, y: local.midY)) {
             let css = scaled(local, from: page.frame, by: page.cssZoom)
             if let top = await pageHits(in: page.webView, rect: css).first {
@@ -204,6 +208,7 @@ enum WalyCapture {
                           closesStarPreview: page.closesStarPreview, elements: elements)
                 }
                 things.insert(CircledThing(kind: .pageElement(path: top.path, src: src), description: words), at: 0)
+                pageID = page.elementID
                 taskID = page.taskID
                 live = page.taskID == nil
             }
@@ -212,7 +217,7 @@ enum WalyCapture {
         }
         let detail = detail(of: things, screens: frame.visibleStream?.screens ?? [])
         let png = pageShot ?? anchor.flatMap { snapshotVisible($0, local: local) }
-        WalyCircleContext.current = (things, taskID, live)
+        WalyCircleContext.current = (things, taskID, live, pageID)
         return (png, detail)
     }
 
@@ -363,5 +368,5 @@ private struct PageHit: Decodable {
 /// Set by `nativeCircle` and read by `circles` on the same turn. Browser captures leave it empty.
 @MainActor
 private enum WalyCircleContext {
-    static var current: (things: [CircledThing], taskID: String?, live: Bool) = ([], nil, false)
+    static var current: (things: [CircledThing], taskID: String?, live: Bool, pageID: String?) = ([], nil, false, nil)
 }

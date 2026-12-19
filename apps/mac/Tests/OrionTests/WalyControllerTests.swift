@@ -7,7 +7,6 @@ import WebKit
 @MainActor
 final class FakeListener: WalyListening {
     var transcript = ""
-    var level: Float = 0
     var isPreparing = false
     var failure: WalyListenerFailure?
     var heard = ""
