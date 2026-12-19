@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentReadiness } from "@/features/ai/agent-readiness";
+import type { WalyRequestType } from "@meld/contracts";
 import {
   RoomTaskStatusPoller,
   isTerminalTaskStatus,
@@ -297,7 +298,7 @@ export function NativeStreamBridge({
         const { instruction, name, screenId, requestType, variationCount } = input;
         const result = await generateDesignScreen({
           roomId, instruction, name, screenId,
-          ...(requestType ? { requestType: requestType as "edit_scoped" | "variations" | "create_screen" | "create_flow" | "document" | "answer" } : {}),
+          ...(requestType ? { requestType: requestType as WalyRequestType } : {}),
           ...(variationCount ? { variationCount } : {}),
         });
         if (result.status === "queued") {

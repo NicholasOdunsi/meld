@@ -100,6 +100,15 @@ describe("Waly step contract", () => {
     }).success).toBe(false);
   });
 
+  it("allows a full rewrite of an existing screen", () => {
+    expect(WalyStepResultSchema.parse({
+      say: "I'll restyle that screen.",
+      requestType: "edit_full",
+      steps: [{ tool: "edit_screen", id: "home", brief: "Make it dark." }],
+      done: true,
+    }).requestType).toBe("edit_full");
+  });
+
   it("rejects screen tools on a document plan", () => {
     expect(WalyStepResultSchema.safeParse({
       say: "I'll write that up.",

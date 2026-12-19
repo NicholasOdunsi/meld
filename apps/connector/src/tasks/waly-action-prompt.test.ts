@@ -5,7 +5,7 @@ import { WALY_ACTION_RESPONSE_SCHEMA, WALY_ACTION_SYSTEM_PROMPT } from "./waly-a
 const unchanged = [
   "Use site_to_canvas when the user wants to display the project's existing website or live preview on Orion's Canvas.",
   "Use create_screen when requestType is create_screen. Give it a short title.",
-  "Use edit_screen when requestType is edit_scoped, especially when a circled Canvas screen is in the workspace context.",
+  "Use edit_screen when requestType is edit_scoped or edit_full, especially when a circled Canvas screen is in the workspace context.",
   "Use write_doc when the user asks to write a new document, plan, or notes for Orion Docs. Give it a short title when useful.",
   "Use edit_doc for revisions AND formatting of the open draft.",
   "A formatting request explicitly targeting a Canvas design or website belongs to that surface.",

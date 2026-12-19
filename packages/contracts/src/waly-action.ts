@@ -29,7 +29,7 @@ export const WalyActionResultSchema = z.object({
   if ((result.action === "board") !== (result.brief != null)) return false;
   if ((result.action === "variations") !== (result.variationCount != null)) return false;
   if (result.requestType) {
-    if (result.action === "edit_screen" && result.requestType !== "edit_scoped") return false;
+    if (result.action === "edit_screen" && result.requestType !== "edit_scoped" && result.requestType !== "edit_full") return false;
     if (result.action === "variations" && result.requestType !== "variations") return false;
     if (result.action === "create_screen" && result.requestType !== "create_screen") return false;
     if (result.action === "create_flow" && result.requestType !== "create_flow") return false;

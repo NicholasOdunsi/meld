@@ -11,7 +11,7 @@ alter table public.design_screen_generations
   add constraint design_screen_generations_request_type_check
   check (
     request_type is null
-    or request_type in ('edit_scoped', 'variations', 'create_screen', 'create_flow', 'document', 'answer')
+    or request_type in ('edit_scoped', 'edit_full', 'variations', 'create_screen', 'create_flow', 'document', 'answer')
   );
 
 alter table public.design_screen_generations
@@ -34,7 +34,7 @@ begin
     raise exception 'Authentication required' using errcode = 'P0001';
   end if;
   if target_request_type is not null
-    and target_request_type not in ('edit_scoped', 'variations', 'create_screen', 'create_flow', 'document', 'answer')
+    and target_request_type not in ('edit_scoped', 'edit_full', 'variations', 'create_screen', 'create_flow', 'document', 'answer')
   then
     raise exception 'Invalid request type' using errcode = 'P0001';
   end if;
@@ -506,7 +506,7 @@ as $$
       )
       and (
         target_action -> 'requestType' is null
-        or target_action ->> 'requestType' in ('edit_scoped', 'variations', 'create_screen', 'create_flow')
+        or target_action ->> 'requestType' in ('edit_scoped', 'edit_full', 'variations', 'create_screen', 'create_flow')
       )
       and (
         target_action -> 'variationCount' is null

@@ -287,7 +287,7 @@ export const AIContextPackageSchema = z
       .optional(),
     designRequest: z
       .object({
-        requestType: z.enum(["edit_scoped", "variations", "create_screen", "create_flow", "document", "answer"]),
+        requestType: z.enum(["edit_scoped", "edit_full", "variations", "create_screen", "create_flow", "document", "answer"]),
         variationCount: z.number().int().min(2).max(12).nullable(),
       })
       .strict()

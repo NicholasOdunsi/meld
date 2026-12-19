@@ -224,7 +224,7 @@ const TASK_CONFIG = {
     timeoutMs: 120_000,
   },
   waly_action: {
-    promptVersion: "waly-action-v4",
+    promptVersion: "waly-action-v5",
     systemPrompt: WALY_ACTION_SYSTEM_PROMPT,
     responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
