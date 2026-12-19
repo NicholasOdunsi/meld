@@ -28,3 +28,13 @@ struct WalyRequestKindTests {
         #expect(!WalyActionChoice.document(edit: true, confirm: false).buildsScreens)
     }
 }
+
+@MainActor
+struct WalyDocumentWordsTests {
+    @Test func screenWordsKeepARequestAsScreenWork() {
+        #expect(!WalyDesign.wantsDocument("make the docs page for the API"))
+        #expect(!WalyDesign.wantsDocument("create a documents screen"))
+        #expect(!WalyDesign.wantsDocument("write the spec for the footer links"))
+        #expect(WalyDesign.wantsDocument("write a spec for the checkout"))
+    }
+}

@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
   message: null as string | null,
   listDesignAgentTurns: vi.fn(),
   refresh: vi.fn(),
+  postMessage: vi.fn(),
 }));
+
+vi.mock("@/features/rooms/actions", () => ({ postMessage: mocks.postMessage }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
@@ -551,6 +554,54 @@ describe("ScreenComposer", () => {
     expect(mocks.startMany).toHaveBeenCalledWith([
       expect.objectContaining({ instruction: phrase, screenId, requestType }),
     ]);
+  });
+
+  it.each([
+    "make the docs page for the API",
+    "create a documents screen",
+    "fix the spec link in the footer",
+  ])("treats %j as screen work, not a document", async (phrase) => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), phrase);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({ instruction: phrase }));
+    expect(screen.queryByTestId("composer-notice")).toBeNull();
+  });
+
+  it("answers a clear question in the chat instead of editing the selected screen", async () => {
+    mocks.postMessage.mockResolvedValue({ message: { id: "m1" }, agentTask: { status: "queued" } });
+    const user = userEvent.setup();
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: [{ id: screenId, name: "Login", state: "built" }] as unknown as CanvasScreen[],
+    });
+
+    await user.type(screen.getByRole("textbox"), "what does this button do?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: "what does this button do?", agentKind: "product", mentionsProductAgent: true,
+    }));
+    expect(screen.getByTestId("composer-notice")).toHaveTextContent(/answer will appear in the chat/);
+  });
+
+  it("still edits for a request phrased as a question", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: [{ id: screenId, name: "Login", state: "built" }] as unknown as CanvasScreen[],
+    });
+
+    await user.type(screen.getByRole("textbox"), "how about a darker header?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.postMessage).not.toHaveBeenCalled();
+    expect(mocks.startMany).toHaveBeenCalled();
   });
 
   it("makes N new screens for variations with nothing selected", async () => {

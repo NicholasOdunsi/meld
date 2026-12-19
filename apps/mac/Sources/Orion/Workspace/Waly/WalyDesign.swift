@@ -35,8 +35,10 @@ enum WalyDesign {
         let ask = lowered.range(
             of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*(docs?|documents?|prd|write-?up|spec)\b"#,
             options: .regularExpression) != nil
-        let builds = lowered.range(of: #"\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?)\b"#,
-                                   options: .regularExpression) != nil
+        // Keep in step with BUILD_WORDS_RE in packages/contracts/src/waly-request.ts.
+        let builds = lowered.range(
+            of: #"\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)\b"#,
+            options: .regularExpression) != nil
         return ask && !builds
     }
 

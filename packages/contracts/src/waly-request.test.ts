@@ -91,6 +91,29 @@ describe("planStaysInRequestType", () => {
   it("allows screens after the doc in a mixed doc-then-screens plan", () => {
     expect(planStaysInRequestType("document", ["write_doc", "design_flow"])).toBe(true);
     expect(planStaysInRequestType("document", ["design_flow", "write_doc"])).toBe(false);
-    expect(planStaysInRequestType("document", ["write_doc", "edit_screen"])).toBe(false);
+  });
+});
+
+describe("follow-up rules", () => {
+  it.each([
+    "make the docs page for the API",
+    "create a documents screen",
+    "fix the spec link in the footer",
+  ])("%j is screen work, not a document", (phrase) => {
+    expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
+  });
+
+  it("lets a document plan edit screens after its doc step", () => {
+    expect(planStaysInRequestType("document", ["write_doc", "edit_screen"])).toBe(true);
+    expect(planStaysInRequestType("document", ["write_doc", "edit_element"])).toBe(true);
+    expect(planStaysInRequestType("document", ["edit_screen", "write_doc"])).toBe(false);
+  });
+
+  it("reads only clear questions as answers", () => {
+    expect(classifyWalyRequest("what does this button do?").requestType).toBe("answer");
+    expect(classifyWalyRequest("how do I change the header?").requestType).toBe("answer");
+    expect(classifyWalyRequest("how about a darker header?").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("can you add a search bar?").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("what does this button do").requestType).not.toBe("answer");
   });
 });
