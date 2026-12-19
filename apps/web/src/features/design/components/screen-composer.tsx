@@ -192,6 +192,9 @@ export function ScreenComposer({
 }) {
   const router = useRouter();
   const [value, setValue] = useState("");
+  // Shown when a request is not something this panel builds, so input is
+  // never dropped without a word.
+  const [notice, setNotice] = useState<string | null>(null);
   const inputHandleRef = useRef<ChatComposerInputHandle>(null);
   const designSystemInputRef = useRef<HTMLInputElement>(null);
   const [turns, setTurns] = useState<DesignAgentTurn[]>([]);
@@ -335,6 +338,16 @@ export function ScreenComposer({
     // busy, but this keeps a stray Enter-key or double-click from re-running
     // submit even if one of those controls' own disabled handling has a gap.
     if (!trimmed || busy) return;
+    const classified = classifyWalyRequest(trimmed);
+    if (classified.requestType === "document") {
+      // Keep the words in the box; this panel designs screens, docs live in Docs.
+      setNotice("This panel designs screens. Ask Waly to write that doc, or describe the screen you want.");
+      // The chat input clears itself right after onSubmit; restore the words
+      // once it has, so the request is never lost.
+      setTimeout(() => setValue(trimmed), 0);
+      return;
+    }
+    setNotice(null);
     // Set synchronously, before any await/promise chain -- this is what
     // closes the double-submit window between the click and
     // generation.start/startMany's queue call actually resolving (see
@@ -344,18 +357,10 @@ export function ScreenComposer({
 
     const provider = routing?.provider;
     const model = routing?.model;
-    const classified = classifyWalyRequest(trimmed);
 
-    if (classified.requestType === "document" || classified.requestType === "answer") {
-      setIsSubmitting(false);
-      return;
-    }
-
-    if (classified.requestType === "edit_full" && effectiveTargets.length === 0) {
-      setIsSubmitting(false);
-      return;
-    }
-
+    // Anything else falls back to the old behaviour: edit the selection, or
+    // generate a new screen when nothing is selected (including "make it
+    // dark" or a question with no screen chosen).
     if (classified.requestType === "variations") {
       const sourceId = effectiveTargets.find((target) => target.targetScreenId)?.targetScreenId ?? undefined;
       const optimistic: DesignAgentTurn = {
@@ -548,6 +553,9 @@ export function ScreenComposer({
             </VStack>
           }
         />
+        {notice ? (
+          <Text type="supporting" color="secondary" role="status" data-testid="composer-notice">{notice}</Text>
+        ) : null}
         {distillation.status === "failed" && distillation.message ? (
           <Text type="supporting" color="secondary">{distillation.message}</Text>
         ) : null}

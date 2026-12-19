@@ -400,14 +400,22 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
     };
   }
   if (context.kind === "design_screen_generate") {
+    const variations = context.designRequest?.requestType === "variations"
+      ? context.designRequest.variationCount ?? 3
+      : null;
     return {
       ...TASK_CONFIG.design_screen_generate,
       systemPrompt: buildDesignScreenSystemPrompt(context),
+      // Variations ask for exactly N screens, so "3 options" never becomes 2.
+      ...(variations ? { responseSchema: () => variationsResponseSchema(variations) } : {}),
       parseResult: (result: unknown, context: AIContextPackage) => {
         const batch = substituteBatchIcons(
           DesignScreenBatchSchema.parse(canvasFilesAsRecords(result)),
           lucideIconResolver,
         );
+        if (variations && batch.screens.length !== variations) {
+          throw new TaskExecutionError("malformed_output", `Expected ${variations} options, got ${batch.screens.length}.`);
+        }
         const source = context.designScreen?.currentVersion;
         if (context.designRequest?.requestType === "edit_full" && source?.sourceKind &&
             source.sourceKind !== "legacy" && !batch.screens[0]?.files) {
@@ -421,6 +429,14 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
     };
   }
   return TASK_CONFIG[context.kind as ExecutableTaskKind];
+}
+
+function variationsResponseSchema(count: number): Readonly<Record<string, unknown>> {
+  const base = DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA as { properties: { screens: Record<string, unknown> } };
+  return {
+    ...base,
+    properties: { ...base.properties, screens: { ...base.properties.screens, minItems: count, maxItems: count } },
+  };
 }
 
 export class TaskExecutionError extends Error {

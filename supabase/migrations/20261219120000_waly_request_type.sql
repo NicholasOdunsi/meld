@@ -244,6 +244,7 @@ declare
   layout_version public.design_layout_versions;
   layout_id_val uuid;
   keep_source boolean := false;
+  is_variations boolean := false;
   source_x double precision;
   source_y double precision;
   source_version public.design_screen_versions;
@@ -310,9 +311,12 @@ begin
   from public.rooms as room
   where room.id = generation.room_id;
 
-  -- Variations never rewrite the source screen. Every returned screen is
-  -- inserted beside it, even when the source is still empty.
-  keep_source := coalesce(generation.request_type, '') = 'variations';
+  -- Variations never rewrite a built source screen; every returned screen is
+  -- inserted beside it. With no source version (nothing was selected, so the
+  -- request made a fresh screen) the first variation fills that screen, so no
+  -- empty placeholder is left behind.
+  is_variations := coalesce(generation.request_type, '') = 'variations';
+  keep_source := is_variations and generation.base_version_id is not null;
   if keep_source then
     select screen.canvas_x, screen.canvas_y
       into source_x, source_y
@@ -347,7 +351,7 @@ begin
     end;
     target_screen := null;
 
-    if keep_source then
+    if is_variations and (keep_source or idx > 0) then
       -- Variations always become NEW screens. They never land on the source
       -- or on any other existing screen, even if a result reused its key. A
       -- key another live screen already holds is dropped, not claimed.

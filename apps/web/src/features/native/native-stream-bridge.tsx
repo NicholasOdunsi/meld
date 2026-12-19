@@ -319,6 +319,12 @@ export function NativeStreamBridge({
           return { status: "error", message: "The design couldn’t be finished. Check your connected agent and try again." };
         }
         const result = await getDesignScreenGeneration(input.taskId);
+        if (result && !result.versionId && task.status === "completed") {
+          // Versions are written in the same transaction that completes the
+          // task, so a completed task with none produced nothing usable (an
+          // all-skipped batch, or a markup-only rewrite of a Canvas screen).
+          return { status: "error", message: "The design finished without a usable screen. Try again." };
+        }
         if (!result?.versionId) return { status: "pending" };
         await refreshScreens();
         return { status: "ready", screenId: result.screenId, promoted: result.promoted === true, versionId: result.versionId };

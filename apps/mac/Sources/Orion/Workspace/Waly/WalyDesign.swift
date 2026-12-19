@@ -27,13 +27,17 @@ enum WalyDesign {
         return found.count == 1 ? found[0] : nil
     }
 
-    /// A document request must write a doc, never screens.
+    /// Only a clear "write a doc" request, with no screen or flow words, is a new
+    /// document. "update the document…" is an edit, and "design the onboarding
+    /// flow based on the plan" is a flow that reads the doc.
     static func wantsDocument(_ request: String) -> Bool {
         let lowered = request.lowercased()
-        let doc = lowered.range(of: #"\b(docs?|documents?|prd|plan|plans|explanation|explain(?:ing)?|notes)\b"#, options: .regularExpression) != nil
-        let screens = lowered.range(of: #"\b(screen|screens|flow|mockup|prototype)\b"#, options: .regularExpression) != nil
-        let mixed = lowered.contains(" then ") || lowered.contains(", then")
-        return doc && !(mixed && screens)
+        let ask = lowered.range(
+            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*(docs?|documents?|prd|write-?up|spec)\b"#,
+            options: .regularExpression) != nil
+        let builds = lowered.range(of: #"\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?)\b"#,
+                                   options: .regularExpression) != nil
+        return ask && !builds
     }
 
     /// Words that point at the open doc: "based on these documents", "from the plan".
@@ -349,7 +353,7 @@ enum WalyDesign {
 
     /// Broad restyles rewrite the whole screen. Local changes stay scoped.
     static func isBroadRestyle(_ text: String) -> Bool {
-        text.range(of: #"\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)|dark mode|light mode|new look|full redesign)\b"#,
+        text.range(of: #"\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 

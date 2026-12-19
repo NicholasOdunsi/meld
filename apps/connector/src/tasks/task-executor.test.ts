@@ -759,6 +759,19 @@ describe("task executor", () => {
     expect(request.systemPrompt).not.toMatch(/polish|depth|9j/);
   });
 
+  it("asks for exactly N variations and rejects a batch with a different count", async () => {
+    const codex = recordingAdapter("codex", [{ type: "completed", result: { screens: [SCREEN_RESULT, { ...SCREEN_RESULT, screenKey: "home-b" }] } }]);
+    const { executor, created } = executorWith({ codex });
+    const context = roomContext({
+      kind: "design_screen_generate",
+      designRequest: { requestType: "variations", variationCount: 3 },
+    });
+    await expect(executor.execute({ ...payload(), context }, undefined, () => {}))
+      .rejects.toMatchObject({ code: "malformed_output" });
+    const schema = created[0]?.contents.responseSchema as { properties: { screens: { minItems: number; maxItems: number } } };
+    expect(schema.properties.screens).toMatchObject({ minItems: 3, maxItems: 3 });
+  });
+
   describe("request types on a Canvas screen", () => {
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const canvasScreen = {

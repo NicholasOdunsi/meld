@@ -131,6 +131,18 @@ describe("Waly step contract", () => {
     }).success).toBe(false);
   });
 
+  it("accepts a mixed doc-then-screens plan labelled document", () => {
+    expect(WalyStepResultSchema.safeParse({
+      say: "I'll write the doc, then design the screens.",
+      requestType: "document",
+      steps: [
+        { tool: "write_doc", brief: "Explain the app.", title: "App" },
+        { tool: "design_flow", brief: "The app.", title: "App", docIds: [], reuseKeys: [], endOn: null },
+      ],
+      done: true,
+    }).success).toBe(true);
+  });
+
   it("accepts the recorded plans and matches their tools in order", () => {
     expect(WALY_STEP_FIXTURES.map((fixture) => fixture.id)).toEqual([
       "colours-and-fonts",

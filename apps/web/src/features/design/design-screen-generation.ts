@@ -49,11 +49,12 @@ export async function generateDesignScreen(
 ): Promise<GenerateDesignScreenResult> {
   const parsed = GenerateInput.safeParse(input);
   if (!parsed.success || (parsed.data.editContext && !parsed.data.screenId)) return { status: "error", message: GENERATION_ERROR };
-  // Documents and answers never build screens; edits and variations need
-  // the existing screen they start from.
+  // Documents and answers never build screens; edits need the screen they
+  // change. Variations without a source start from a new screen, which the
+  // first variation fills (no empty placeholder is left behind).
   const kind = parsed.data.requestType;
   if (kind === "document" || kind === "answer" ||
-      ((kind === "edit_scoped" || kind === "edit_full" || kind === "variations") && !parsed.data.screenId)) {
+      ((kind === "edit_scoped" || kind === "edit_full") && !parsed.data.screenId)) {
     return { status: "error", message: GENERATION_ERROR };
   }
   const layoutBlock = parsed.data.layout ? formatSketchLayoutForPrompt(parsed.data.layout) : "";

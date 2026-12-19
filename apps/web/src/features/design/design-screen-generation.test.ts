@@ -187,11 +187,27 @@ describe("design screen generation actions", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
-  it("refuses variations without a source screen", async () => {
+  it("starts variations with nothing selected from a new screen", async () => {
+    const rpc = vi.fn(async (name: string, _args?: unknown) => {
+      if (name === "create_design_screen") return { data: [{ id: screenId }], error: null };
+      if (name === "create_design_screen_request_task") return { data: { id: taskId }, error: null };
+      if (name === "set_design_generation_user_prompt") return { data: null, error: null };
+      throw new Error(`unexpected rpc ${name}`);
+    });
+    mocks.createClient.mockResolvedValue({ rpc });
+    await expect(
+      generateDesignScreen({ roomId, instruction: "3 designs for a login page", requestType: "variations", variationCount: 3 }),
+    ).resolves.toEqual({ status: "queued", taskId, screenId });
+    expect(rpc).toHaveBeenCalledWith("create_design_screen_request_task", expect.objectContaining({
+      target_screen_id: screenId, target_request_type: "variations", target_variation_count: 3,
+    }));
+  });
+
+  it("refuses an edit without a screen", async () => {
     const rpc = vi.fn();
     mocks.createClient.mockResolvedValue({ rpc });
     await expect(
-      generateDesignScreen({ roomId, instruction: "give me 3 options", requestType: "variations", variationCount: 3 }),
+      generateDesignScreen({ roomId, instruction: "make it dark", requestType: "edit_full" }),
     ).resolves.toMatchObject({ status: "error" });
     expect(rpc).not.toHaveBeenCalled();
   });

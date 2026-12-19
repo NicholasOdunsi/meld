@@ -24,13 +24,29 @@ export interface WalyClassifiedRequest {
   mixed: boolean;
 }
 
-const DOC_RE = /\b(docs?|documents?|prd|plan|plans|write[- ]?up|explanation|explain(?:ing)?|notes)\b/i;
-const VARIATION_RE = /\b(\d+)\s+(options?|variations?|alternatives?|designs?)\b|\b(options?|variations?|alternatives?)\b|\bdifferent design\b|\bin a separate screen\b|\banother (?:design|version|option)\b/i;
+// Only clearly doc-shaped phrasing is a document: "write a doc about…",
+// "give me a PRD", "update the document". Words like "plan" or "notes" are
+// not enough ("design screens based on the plan", "add a notes field").
+const DOC_NOUN = String.raw`(?:docs?|documents?|prd|write-?up|spec)`;
+const DOC_ASK_RE = new RegExp(
+  String.raw`\b(?:write|draft|create|make|give|start|prepare|put together)\s+(?:me\s+|us\s+)?(?:up\s+)?(?:a|an|the|my|our|this|that)?\s*(?:short|quick|brief|new|full|one-page|product|design)?\s*${DOC_NOUN}\b`,
+  "i",
+);
+const DOC_EDIT_RE = new RegExp(
+  String.raw`\b(?:update|edit|revise|change|rewrite|fix|format|shorten|expand)\s+(?:the|my|our|this|that)\s+(?:open\s+)?${DOC_NOUN}\b`,
+  "i",
+);
+const VARIATION_RE = /\b(\d+)\s+(options?|variations?|alternatives?|designs?|versions?)\b|\b(options?|variations?|alternatives?)\b|\bdifferent design\b|\bin a separate screen\b|\banother (?:design|version|option)\b/i;
 const FLOW_RE = /\b(flow|onboarding|journey|walkthrough|multi[- ]screen)\b/i;
-const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|make (?:this|it|the)|rewrite the screen)\b/i;
-const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)|dark mode|light mode|new look|full redesign)\b/i;
-const SCREEN_RE = /\b(screen|screens|mockup|prototype|design)\b/i;
-const ANSWER_RE = /^(what|why|how|when|who|where|can|could|should|is|are|do|does)\b|\?$/i;
+const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|add|remove|delete|move|replace|rename|make (?:this|it|the)|rewrite the screen)\b/i;
+const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b/i;
+const SCREEN_RE = /\b(screens?|pages?|mockups?|prototypes?|designs?|ui)\b/i;
+const QUESTION_RE = /^(what|why|how|when|who|where|which|is|are|does|do)\b.*\?$|^(what|why|how|when|who|where|which)\b/i;
+
+/** True only for clearly doc-shaped phrasing, never for a stray "plan" or "notes". */
+export function isDocumentRequest(text: string): boolean {
+  return DOC_ASK_RE.test(text) || DOC_EDIT_RE.test(text);
+}
 
 /** Broad restyles rewrite the whole screen. They are not patch edits. */
 export function isBroadRestyle(text: string): boolean {
@@ -63,15 +79,15 @@ function hasSeveralParts(text: string): boolean {
 
 /**
  * Deterministic reading of a request. Models still classify, but this is the
- * safety net that keeps a document request from becoming screens.
+ * safety net that keeps a document request from becoming screens. Anything
+ * without a clear signal is a screen request, never dropped as an answer.
  */
 export function classifyWalyRequest(text: string): WalyClassifiedRequest {
   const request = text.trim();
   const mixed = hasSeveralParts(request);
   const variationCount = countFrom(request);
-  const wantsDoc = DOC_RE.test(request);
   const wantsScreens = SCREEN_RE.test(request) || FLOW_RE.test(request) || variationCount != null;
-  if (wantsDoc && !(mixed && wantsScreens)) {
+  if (isDocumentRequest(request) && !(mixed && wantsScreens)) {
     return { requestType: "document", variationCount: null, mixed };
   }
   if (variationCount != null) {
@@ -86,18 +102,18 @@ export function classifyWalyRequest(text: string): WalyClassifiedRequest {
   if (EDIT_RE.test(request)) {
     return { requestType: "edit_scoped", variationCount: null, mixed };
   }
-  if (SCREEN_RE.test(request)) {
-    return { requestType: "create_screen", variationCount: null, mixed };
-  }
-  if (ANSWER_RE.test(request) || request.length < 80) {
+  if (QUESTION_RE.test(request) && !SCREEN_RE.test(request)) {
     return { requestType: "answer", variationCount: null, mixed };
   }
-  return { requestType: "answer", variationCount: null, mixed };
+  return { requestType: "create_screen", variationCount: null, mixed };
 }
 
 export function requestTypeBuildsScreens(type: WalyRequestType): boolean {
   return type === "edit_scoped" || type === "edit_full" || type === "variations" || type === "create_screen" || type === "create_flow";
 }
+
+const DOC_TOOLS = new Set(["write_doc", "edit_doc"]);
+const BUILD_TOOLS = new Set(["create_screen", "design_flow", "variations", "make_board"]);
 
 /** Steps a plan may take for this request type. Navigation and questions stay allowed. */
 export function requestTypeAllowsTool(type: WalyRequestType, tool: string): boolean {
@@ -105,7 +121,7 @@ export function requestTypeAllowsTool(type: WalyRequestType, tool: string): bool
   if (always.has(tool)) return true;
   switch (type) {
     case "document":
-      return tool === "write_doc" || tool === "edit_doc";
+      return DOC_TOOLS.has(tool);
     case "edit_scoped":
       return tool === "edit_screen" || tool === "edit_element";
     case "edit_full":
@@ -113,10 +129,23 @@ export function requestTypeAllowsTool(type: WalyRequestType, tool: string): bool
     case "variations":
       return tool === "variations";
     case "create_screen":
-      return tool === "create_screen" || tool === "make_board" || tool === "write_doc" || tool === "edit_doc";
+      return tool === "create_screen" || tool === "make_board" || DOC_TOOLS.has(tool);
     case "create_flow":
-      return tool === "design_flow" || tool === "create_screen" || tool === "write_doc" || tool === "edit_doc";
+      return tool === "design_flow" || tool === "create_screen" || DOC_TOOLS.has(tool);
     case "answer":
       return tool === "show_site" || tool === "draw";
   }
+}
+
+/**
+ * A whole plan stays inside its type. A mixed "doc, then screens" request may
+ * be labelled document: once a doc step has run, later build steps are allowed.
+ */
+export function planStaysInRequestType(type: WalyRequestType, tools: readonly string[]): boolean {
+  let wroteDoc = false;
+  return tools.every((tool) => {
+    if (DOC_TOOLS.has(tool)) wroteDoc = true;
+    if (requestTypeAllowsTool(type, tool)) return true;
+    return type === "document" && wroteDoc && BUILD_TOOLS.has(tool);
+  });
 }

@@ -4,7 +4,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(16);
 
 select has_column(
   'public'::name, 'design_screen_generations'::name, 'request_type'::name,
@@ -40,11 +40,6 @@ values ('aa000000-0000-4000-8000-000000000011','af000000-0000-4000-8000-00000000
 insert into public.ai_user_preferences (user_id, default_device_id, default_provider)
 values ('aa000000-0000-4000-8000-000000000011','af000000-0000-4000-8000-000000000011','codex');
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
-select public.create_design_screen_request_task('ae000000-0000-4000-8000-000000000011', null, 'Design it', null, null, 'variations', 2);
-
-reset role;
 insert into public.design_screen_versions (
   id, screen_id, room_id, markup, styles, actions_json, created_by, promoted
 )
@@ -58,6 +53,11 @@ values (
 update public.design_screens
 set current_version_id = 'b1000000-0000-4000-8000-000000000011', screen_key = 'home'
 where id = 'ae000000-0000-4000-8000-000000000011';
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
+select public.create_design_screen_request_task('ae000000-0000-4000-8000-000000000011', null, 'Design it', null, null, 'variations', 2);
+reset role;
 
 create temporary table task_ref as
 select task_id from public.design_screen_generations
@@ -150,6 +150,36 @@ select is(
     where handoff.message_id = 'be000000-0000-4000-8000-000000000011'),
   'edit_scoped',
   'the chat edit keeps its request type'
+);
+
+-- Variations with nothing selected start from a fresh screen. The first
+-- variation fills it, so there are N screens and no empty placeholder.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
+create temporary table fresh as
+select (public.create_design_screen('ad000000-0000-4000-8000-000000000011', 'Screen')).id as screen_id;
+create temporary table fresh_task as
+select public.create_design_screen_request_task(
+  (select screen_id from fresh), null, '3 designs for a login page', null, null, 'variations', 3
+) ->> 'id' as task_id;
+reset role;
+update public.ai_tasks
+set status = 'completed',
+    result_json = jsonb_build_object('kind', 'design_screen_generate', 'partial', false,
+      'payload', jsonb_build_object('screens', jsonb_build_array(
+        jsonb_build_object('screenKey', 'login-a', 'name', 'Login A', 'markup', '<main>A</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb),
+        jsonb_build_object('screenKey', 'login-b', 'name', 'Login B', 'markup', '<main>B</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb),
+        jsonb_build_object('screenKey', 'login-c', 'name', 'Login C', 'markup', '<main>C</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb))))
+where id = (select task_id::uuid from fresh_task);
+select is(
+  (select count(distinct screen_id)::integer from public.design_screen_versions
+    where originating_task_id = (select task_id::uuid from fresh_task)),
+  3,
+  'variations with nothing selected make N screens'
+);
+select ok(
+  (select current_version_id is not null and name = 'Login A' from public.design_screens where id = (select screen_id from fresh)),
+  'the first variation fills the fresh screen instead of leaving an empty placeholder'
 );
 
 -- A document request never builds screens, even if a worker returns some.

@@ -214,11 +214,6 @@ struct WorkspaceScreen: View {
                                                 docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
                                                 previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
                                                 stagedLink: model.stagedLink, pointedAt: pointed?.circle)
-                    if WalyDesign.wantsDocument(spoken) {
-                        await WalyDocuments.write(spoken, edit: false, roomID: roomID, frame: frame,
-                                                  model: model, waly: controller, session: session)
-                        return
-                    }
                     if WalyAgentFlag.isOn() {
                         let handled = await WalyAgent.run(
                             request: transcript, session: session, roomID: roomID, projectID: project.id,
@@ -226,24 +221,17 @@ struct WorkspaceScreen: View {
                             pointedAt: pointed?.circle, marks: marks)
                         guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                               frame.currentProject?.id == project.id else { return }
+                        // The planner chose, finished, or asked its own question about
+                        // this request. If it failed or timed out, the chooser below
+                        // takes the request instead of a vague catch-all offer.
                         if handled { return }
-                        // The planner failed or timed out. Ask instead of guessing a flow.
-                        Self.offer(.init(
-                            message: "I wasn't sure what you wanted. Should I write a doc, design a screen, or change an existing one?",
-                            button: "Write a doc",
-                            accept: { [weak controller, weak model] nextSession in
-                                guard let controller, let model else { return }
-                                await WalyDocuments.write(spoken, edit: false, roomID: roomID, frame: frame,
-                                                          model: model, waly: controller, session: nextSession)
-                            },
-                            answer: { await send($0, true) }
-                        ), model: model, waly: controller, session: session)
-                        return
                     }
                     let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
                     guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                           frame.currentProject?.id == project.id else { return }
-                    if WalyDesign.wantsDocument(spoken) {
+                    // Safety net for a clear "write a doc" request the chooser read as
+                    // screens. Editing the open doc stays the chooser's call.
+                    if choice.buildsScreens, WalyDesign.wantsDocument(spoken) {
                         await WalyDocuments.write(spoken, edit: false, roomID: roomID, frame: frame,
                                                   model: model, waly: controller, session: session)
                         return

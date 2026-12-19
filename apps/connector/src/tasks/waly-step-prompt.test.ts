@@ -17,6 +17,9 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("Ask only for deletions, true ambiguity, or an unclear request type.");
     expect(prompt).toContain("first give me a doc explaining the app");
     expect(prompt).toContain("requestType");
+    expect(prompt).toContain("create_screen and make_board are create_screen");
+    expect(prompt).toContain("show_site, draw, and plain answers are answer");
+    expect(prompt).toContain("plan the doc step first, then the screens");
     expect(prompt).toContain("Keep say to one short sentence in the owner's language");
     expect(prompt).toContain("Do not use tools");
     expect(prompt).not.toContain("show our colours and fonts on canvas");

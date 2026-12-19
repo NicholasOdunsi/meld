@@ -29,6 +29,14 @@ enum WalyActionChoice {
     case document(edit: Bool, confirm: Bool)
     case draw(confirm: Bool)
 
+    /// Choices that build Canvas screens or a flow.
+    var buildsScreens: Bool {
+        switch self {
+        case .createScreen, .createFlow, .variations: return true
+        default: return false
+        }
+    }
+
     static func parse(_ value: Any?) -> Self {
         switch value as? String {
         case "site_to_canvas": return .siteToCanvas
