@@ -49,6 +49,13 @@ export async function generateDesignScreen(
 ): Promise<GenerateDesignScreenResult> {
   const parsed = GenerateInput.safeParse(input);
   if (!parsed.success || (parsed.data.editContext && !parsed.data.screenId)) return { status: "error", message: GENERATION_ERROR };
+  // Documents and answers never build screens; edits and variations need
+  // the existing screen they start from.
+  const kind = parsed.data.requestType;
+  if (kind === "document" || kind === "answer" ||
+      ((kind === "edit_scoped" || kind === "edit_full" || kind === "variations") && !parsed.data.screenId)) {
+    return { status: "error", message: GENERATION_ERROR };
+  }
   const layoutBlock = parsed.data.layout ? formatSketchLayoutForPrompt(parsed.data.layout) : "";
   const contextBlock = parsed.data.context
     ? formatScreenGenerationContext(parsed.data.context)
@@ -73,7 +80,14 @@ export async function generateDesignScreen(
     }
     const supabase = await createClient(new Headers());
     let taskInstruction = parsed.data.instruction;
-    if (!parsed.data.screenId) {
+    // Taste shapes new or rewritten designs. A scoped edit changes one part
+    // in place, so it never gets taste (nor does an untyped edit, which the
+    // database treats as scoped).
+    const requestType = parsed.data.requestType;
+    const wantsTaste = requestType
+      ? requestType !== "edit_scoped" && requestType !== "document" && requestType !== "answer"
+      : !parsed.data.screenId;
+    if (wantsTaste) {
       // Best-effort: both loaders return empty on any problem. composeInstruction
       // keeps the owner's words whole and drops inspiration before taste.
       const [board, picks] = await Promise.all([
@@ -127,7 +141,17 @@ export async function generateDesignScreen(
       target_instruction: taskInstruction,
     };
     if (parsed.data.model) rpcParams.target_model = parsed.data.model;
-    const { data, error } = parsed.data.editContext
+    // A typed request is queued and typed in one transaction so a worker can
+    // never claim it untyped (which would patch the source as a scoped edit).
+    const { data, error } = requestType
+      ? await supabase.rpc("create_design_screen_request_task", {
+          ...rpcParams,
+          target_model: parsed.data.model ?? null,
+          target_edit_context: requestType === "edit_scoped" ? parsed.data.editContext ?? null : null,
+          target_request_type: requestType,
+          target_variation_count: requestType === "variations" ? parsed.data.variationCount ?? null : null,
+        })
+      : parsed.data.editContext
       ? await supabase.rpc("create_design_screen_edit_task", {
           ...rpcParams,
           target_model: parsed.data.model ?? null,
@@ -147,14 +171,6 @@ export async function generateDesignScreen(
         target_prompt: parsed.data.instruction,
       })
       .then(undefined, () => undefined);
-    if (parsed.data.requestType) {
-      const saved = await supabase.rpc("set_design_generation_request", {
-        target_task_id: task.data.id,
-        target_request_type: parsed.data.requestType,
-        target_variation_count: parsed.data.variationCount ?? null,
-      });
-      if (saved.error) return { status: "error", message: GENERATION_ERROR };
-    }
     return { status: "queued", taskId: task.data.id, screenId };
   } catch {
     return { status: "error", message: GENERATION_ERROR };

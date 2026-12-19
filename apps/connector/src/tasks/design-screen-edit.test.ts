@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editPrompt, prepareScreenEdit } from "./design-screen-edit";
+import { editPrompt, prepareScreenEdit, shouldUsePatchEdit } from "./design-screen-edit";
 
 const applyScreenEdits = (base: Parameters<typeof prepareScreenEdit>[0], result: unknown) =>
   prepareScreenEdit(base)(result);
@@ -88,5 +88,24 @@ describe("scoped edits", () => {
       expect(() => applyScreenEdits(screen, result)).toThrow();
     }
     expect(() => applyScreenEdits({ ...screen, baseVersionId: "other" }, patch("Save"))).toThrow();
+  });
+});
+
+describe("shouldUsePatchEdit", () => {
+  const task = (requestType?: string) => ({
+    designScreen: screen,
+    ...(requestType ? { designRequest: { requestType, variationCount: requestType === "variations" ? 3 : null } } : {}),
+  }) as unknown as Parameters<typeof shouldUsePatchEdit>[0];
+
+  it("patches only scoped edits, treating an untyped task as scoped like design_generation_uses_patch", () => {
+    expect(shouldUsePatchEdit(task())).toBe(true);
+    expect(shouldUsePatchEdit(task("edit_scoped"))).toBe(true);
+    for (const type of ["edit_full", "variations", "create_screen", "create_flow"]) {
+      expect(shouldUsePatchEdit(task(type))).toBe(false);
+    }
+  });
+
+  it("never patches without a pinned version", () => {
+    expect(shouldUsePatchEdit({ designScreen: { ...screen, currentVersion: null } } as never)).toBe(false);
   });
 });

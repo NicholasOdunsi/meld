@@ -48,9 +48,52 @@ begin
     and public.can_edit_room(generation.room_id);
 end;
 $$;
+-- Internal only. Callers record the type in the same transaction that queues
+-- the task, so a worker can never claim it untyped.
 revoke all on function public.set_design_generation_request(uuid, text, integer)
   from public, anon, authenticated, service_role;
-grant execute on function public.set_design_generation_request(uuid, text, integer)
+
+-- Queue a typed generation atomically. Only edit_scoped keeps the circle
+-- context (20261219091938's patch path); other types rewrite or add screens.
+create function public.create_design_screen_request_task(
+  target_screen_id uuid,
+  target_provider public.ai_provider,
+  target_instruction text,
+  target_model text,
+  target_edit_context jsonb,
+  target_request_type text,
+  target_variation_count integer
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  queued jsonb;
+begin
+  if target_request_type is null
+    or target_request_type not in ('edit_scoped', 'edit_full', 'variations', 'create_screen', 'create_flow')
+  then
+    raise exception 'Invalid request type' using errcode = 'P0001';
+  end if;
+  if target_request_type = 'edit_scoped' and target_edit_context is not null then
+    queued := public.create_design_screen_edit_task(
+      target_screen_id, target_provider, target_instruction, target_model, target_edit_context
+    );
+  else
+    queued := public.create_design_screen_generate_task(
+      target_screen_id, target_provider, target_instruction, target_model
+    );
+  end if;
+  perform public.set_design_generation_request(
+    (queued ->> 'id')::uuid, target_request_type, target_variation_count
+  );
+  return queued;
+end;
+$$;
+revoke all on function public.create_design_screen_request_task(uuid, public.ai_provider, text, text, jsonb, text, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.create_design_screen_request_task(uuid, public.ai_provider, text, text, jsonb, text, integer)
   to authenticated;
 
 
@@ -87,6 +130,91 @@ as $$
     and public.is_room_participant(generation.room_id);
 $$;
 
+-- Write a Canvas version from a generate task. The trigger has no auth.uid(),
+-- so this mirrors insert_and_promote_screen_version with source files.
+create function public.insert_and_promote_canvas_screen_version(
+  target_screen_id uuid,
+  new_kind text,
+  new_files jsonb,
+  new_entry text,
+  base_version uuid,
+  profile_version uuid,
+  task_id uuid,
+  author uuid
+) returns public.design_screen_versions
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  screen public.design_screens;
+  inserted public.design_screen_versions;
+  promoted_count integer;
+begin
+  select * into screen
+  from public.design_screens
+  where id = target_screen_id
+  for update;
+
+  if screen.id is null then
+    raise exception 'design_screen_not_found' using errcode = 'P0001';
+  end if;
+  if new_kind is null or new_kind not in ('html', 'react')
+    or not public.canvas_screen_files_valid(new_files, new_entry)
+  then
+    raise exception 'invalid_canvas_screen' using errcode = 'P0001';
+  end if;
+
+  -- A rewrite keeps the base's outgoing links; a new screen starts empty.
+  insert into public.design_screen_versions (
+    screen_id, room_id, markup, styles, script, actions_json,
+    source_kind, files, entry, links, base_version_id, profile_version_id,
+    originating_task_id, created_by
+  ) values (
+    target_screen_id, screen.room_id, '', '', null, '[]'::jsonb,
+    new_kind, new_files, new_entry,
+    coalesce((select v.links from public.design_screen_versions v where v.id = base_version), '{}'),
+    base_version, profile_version, task_id, author
+  )
+  returning * into inserted;
+
+  update public.design_screens
+  set current_version_id = inserted.id,
+      state = 'built',
+      updating = false,
+      updated_at = now()
+  where id = target_screen_id
+    and current_version_id is not distinct from base_version;
+
+  get diagnostics promoted_count = row_count;
+
+  if promoted_count > 0 then
+    update public.design_screen_versions
+    set promoted = true
+    where id = inserted.id;
+    inserted.promoted := true;
+  else
+    update public.design_screens
+    set updating = false,
+        updated_at = now()
+    where id = target_screen_id;
+  end if;
+
+  return inserted;
+end;
+$$;
+
+revoke all on function public.insert_and_promote_canvas_screen_version(
+  uuid, text, jsonb, text, uuid, uuid, uuid, uuid
+) from public, anon, authenticated, service_role;
+grant execute on function public.insert_and_promote_canvas_screen_version(
+  uuid, text, jsonb, text, uuid, uuid, uuid, uuid
+) to service_role;
+
+-- Rebuilt from 20261219091938 (keeps its Canvas-sibling skip and patch path;
+-- release-on-failure stays in release_design_screen_generation). Adds request
+-- types: variations insert new screens beside the source, documents and
+-- answers build nothing, and a Canvas screen keeps its files on a rewrite.
 create or replace function public.materialize_design_screen_generate()
 returns trigger
 language plpgsql
@@ -118,6 +246,13 @@ declare
   keep_source boolean := false;
   source_x double precision;
   source_y double precision;
+  source_version public.design_screen_versions;
+  target_version public.design_screen_versions;
+  canvas_kind text;
+  canvas_entry text;
+  canvas_files jsonb;
+  write_canvas boolean := false;
+  patch_edit boolean := false;
 begin
   if new.kind <> 'design_screen_generate'
     or new.status <> 'completed'
@@ -131,7 +266,10 @@ begin
   from public.design_screen_generations
   where task_id = new.id;
 
-  if generation.task_id is null then
+  -- Documents and answers are not screens. Never build one from them.
+  if generation.task_id is null
+    or coalesce(generation.request_type, '') in ('document', 'answer')
+  then
     return new;
   end if;
 
@@ -176,16 +314,24 @@ begin
   -- inserted beside it, even when the source is still empty.
   keep_source := coalesce(generation.request_type, '') = 'variations';
   if keep_source then
-    select screen.canvas_x, screen.canvas_y into source_x, source_y
+    select screen.canvas_x, screen.canvas_y
+      into source_x, source_y
     from public.design_screens as screen
     where screen.id = generation.screen_id;
   end if;
 
+  select * into source_version
+  from public.design_screen_versions
+  where id = generation.base_version_id;
+
   for elem in select * from jsonb_array_elements(screens)
   loop
     if jsonb_typeof(elem) <> 'object'
-      or jsonb_typeof(elem -> 'markup') <> 'string'
       or jsonb_typeof(elem -> 'actions') <> 'array'
+      or (
+        jsonb_typeof(elem -> 'markup') <> 'string'
+        and jsonb_typeof(elem -> 'files') <> 'object'
+      )
     then
       idx := idx + 1;
       continue;
@@ -201,7 +347,19 @@ begin
     end;
     target_screen := null;
 
-    if idx = 0 and not keep_source then
+    if keep_source then
+      -- Variations always become NEW screens. They never land on the source
+      -- or on any other existing screen, even if a result reused its key. A
+      -- key another live screen already holds is dropped, not claimed.
+      if screen_key_val is not null and exists (
+        select 1 from public.design_screens as screen
+        where screen.room_id = generation.room_id
+          and screen.screen_key = screen_key_val
+          and screen.deleted_at is null
+      ) then
+        screen_key_val := null;
+      end if;
+    elsif idx = 0 then
       -- The task's originating screen keeps working exactly as before,
       -- regardless of what key it names itself.
       select * into target_screen
@@ -213,6 +371,16 @@ begin
       where room_id = generation.room_id
         and screen_key = screen_key_val
         and deleted_at is null;
+    end if;
+
+    -- Later items are key lookups, not edits against a pinned source.
+    -- Keep an existing Canvas sibling as the navigation target.
+    if idx > 0 and target_screen.id is not null and exists (
+      select 1 from public.design_screen_versions v
+      where v.id = target_screen.current_version_id and v.source_kind <> 'legacy'
+    ) then
+      idx := idx + 1;
+      continue;
     end if;
 
     if target_screen.id is null then
@@ -360,17 +528,70 @@ begin
       else target_screen.current_version_id
     end;
 
-    version := public.insert_and_promote_screen_version(
-      target_screen.id,
-      elem ->> 'markup',
-      coalesce(elem ->> 'styles', ''),
-      elem ->> 'script',
-      elem -> 'actions',
-      base_version,
-      generation.profile_version_id,
-      new.id,
-      new.initiating_user_id
+    -- The version this element replaces: the pinned base for the task's own
+    -- screen, otherwise the target's current version (none for new screens).
+    target_version := null;
+    select * into target_version
+    from public.design_screen_versions
+    where id = base_version;
+
+    canvas_files := elem -> 'files';
+    canvas_kind := coalesce(
+      nullif(elem ->> 'sourceKind', ''),
+      nullif(target_version.source_kind, 'legacy'),
+      case when keep_source then nullif(source_version.source_kind, 'legacy') end
     );
+    canvas_entry := coalesce(
+      nullif(elem ->> 'entry', ''),
+      target_version.entry,
+      case when keep_source then source_version.entry end
+    );
+    write_canvas := jsonb_typeof(canvas_files) = 'object'
+      and canvas_kind in ('html', 'react')
+      and public.canvas_screen_files_valid(canvas_files, canvas_entry);
+    -- 20261219091938's scoped edits arrive as markup-shaped rows; the
+    -- apply_screen_file_edits trigger swaps in the patched Canvas files.
+    patch_edit := idx = 0 and not keep_source
+      and public.design_generation_uses_patch(generation);
+
+    -- A Canvas screen keeps its files. A markup-only full rewrite must not
+    -- convert it back to legacy storage.
+    if (
+      (coalesce(target_version.source_kind, 'legacy') <> 'legacy' and not write_canvas and not patch_edit)
+      or (not write_canvas and jsonb_typeof(elem -> 'markup') <> 'string')
+    ) then
+      update public.design_screens
+      set updating = false,
+          updated_at = now()
+      where id = target_screen.id;
+      idx := idx + 1;
+      continue;
+    end if;
+
+    if write_canvas then
+      version := public.insert_and_promote_canvas_screen_version(
+        target_screen.id,
+        canvas_kind,
+        canvas_files,
+        canvas_entry,
+        base_version,
+        generation.profile_version_id,
+        new.id,
+        new.initiating_user_id
+      );
+    else
+      version := public.insert_and_promote_screen_version(
+        target_screen.id,
+        elem ->> 'markup',
+        coalesce(elem ->> 'styles', ''),
+        elem ->> 'script',
+        elem -> 'actions',
+        base_version,
+        generation.profile_version_id,
+        new.id,
+        new.initiating_user_id
+      );
+    end if;
 
     if layout_id_val is not null then
       update public.design_screens
@@ -596,6 +817,122 @@ begin
 end;
 $$;
 
+-- 20261219091938's design layer, plus the task's request type. Added before
+-- the 512 KiB check so the limit still covers the whole context.
+create or replace function public.hydrate_authorized_room_context_pre_user_flow_assist(
+  target_task_id uuid,
+  target_attempt_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  hydrated_result jsonb;
+  hydrated_context jsonb;
+  profile_context jsonb;
+  screen_context jsonb;
+  request_context jsonb;
+  target_device_id uuid;
+begin
+  hydrated_result := public.hydrate_authorized_room_context_pre_design(
+    target_task_id,
+    target_attempt_id
+  );
+
+  if hydrated_result ->> 'status' <> 'ready'
+    or hydrated_result #>> '{context,kind}' <> 'design_screen_generate'
+  then
+    return hydrated_result;
+  end if;
+
+  select case
+      when version.id is null then null
+      else jsonb_build_object(
+        'versionId', version.id,
+        'profile', version.profile_json,
+        'tokenCss', version.token_css
+      )
+    end
+  into profile_context
+  from public.design_screen_generations as generation
+  left join public.design_system_profile_versions as version
+    on version.id = generation.profile_version_id
+  where generation.task_id = target_task_id;
+
+  select jsonb_build_object(
+    'screenId', screen.id,
+    'flowNodeId', screen.flow_node_id,
+    'baseVersionId', generation.base_version_id,
+    'currentVersion', case
+      when version.id is null then null
+      else jsonb_build_object(
+        'id', version.id,
+        'sourceKind', version.source_kind,
+        'files', version.files,
+        'entry', version.entry,
+        'markup', version.markup,
+        'styles', version.styles,
+        'actions', version.actions_json
+      ) || case when screen.screen_key is null then '{}'::jsonb
+        else jsonb_build_object('screenKey', screen.screen_key) end
+    end
+  ) || case when edit.selection is null then '{}'::jsonb
+    else jsonb_build_object('editContext', edit.selection) end
+  into screen_context
+  from public.design_screen_generations as generation
+  left join public.design_screen_edit_contexts as edit on edit.task_id = generation.task_id
+  join public.design_screens as screen on screen.id = generation.screen_id
+  left join public.design_screen_versions as version
+    on version.id = generation.base_version_id
+  where generation.task_id = target_task_id;
+
+  hydrated_context := hydrated_result -> 'context';
+  hydrated_context := hydrated_context
+    || jsonb_build_object(
+      'designProfile', profile_context,
+      'designScreen', screen_context
+    );
+
+  select jsonb_build_object(
+    'requestType', generation.request_type,
+    'variationCount', generation.variation_count
+  )
+  into request_context
+  from public.design_screen_generations as generation
+  where generation.task_id = target_task_id
+    and generation.request_type is not null;
+  if request_context is not null then
+    hydrated_context := hydrated_context || jsonb_build_object('designRequest', request_context);
+  end if;
+
+  if octet_length(hydrated_context::text) > 524288 then
+    select task.device_id into target_device_id
+    from public.ai_tasks as task
+    where task.id = target_task_id;
+
+    perform public.settle_ai_task(
+      target_task_id,
+      target_device_id,
+      target_attempt_id,
+      'fail',
+      'unknown',
+      'Hydrated AI task context exceeds 512 KiB.',
+      null,
+      false
+    );
+    return jsonb_build_object(
+      'status', 'rejected',
+      'reason', 'context_too_large'
+    );
+  end if;
+
+  return jsonb_set(hydrated_result, '{context}', hydrated_context);
+end;
+$$;
+
+-- The room screen list lets a chat reply target an existing screen.
 alter function public.hydrate_authorized_room_context(uuid, uuid)
   rename to hydrate_authorized_room_context_pre_waly_request;
 
@@ -615,53 +952,34 @@ set search_path = ''
 as $$
 declare
   hydrated_result jsonb;
-  hydrated_context jsonb;
   screens jsonb;
-  request_type text;
-  variation_count integer;
-  task_kind text;
-  task_room uuid;
 begin
   hydrated_result := public.hydrate_authorized_room_context_pre_waly_request(
     target_task_id, target_attempt_id
   );
-  if hydrated_result ->> 'status' <> 'ready' then
+  if hydrated_result ->> 'status' <> 'ready'
+    or hydrated_result #>> '{context,kind}' <> 'room_reply'
+  then
     return hydrated_result;
   end if;
 
-  task_kind := hydrated_result #>> '{context,kind}';
-  hydrated_context := hydrated_result -> 'context';
-  task_room := (hydrated_context ->> 'roomId')::uuid;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', screen.id,
+    'name', screen.name,
+    'screenKey', screen.screen_key
+  ) order by screen.created_at, screen.id), '[]'::jsonb)
+  into screens
+  from (
+    select s.id, s.name, s.screen_key, s.created_at
+    from public.design_screens as s
+    where s.room_id = (hydrated_result #>> '{context,roomId}')::uuid
+      and s.deleted_at is null
+    -- The newest 80, matching AIContextPackage.roomScreens' max.
+    order by s.created_at desc, s.id desc
+    limit 80
+  ) as screen;
 
-  if task_kind = 'room_reply' then
-    select coalesce(jsonb_agg(jsonb_build_object(
-      'id', screen.id,
-      'name', screen.name,
-      'screenKey', screen.screen_key
-    ) order by screen.created_at, screen.id), '[]'::jsonb)
-    into screens
-    from public.design_screens as screen
-    where screen.room_id = task_room
-      and screen.deleted_at is null;
-    hydrated_context := hydrated_context || jsonb_build_object('roomScreens', screens);
-  end if;
-
-  if task_kind = 'design_screen_generate' then
-    select generation.request_type, generation.variation_count
-      into request_type, variation_count
-    from public.design_screen_generations as generation
-    where generation.task_id = target_task_id;
-    if request_type is not null then
-      hydrated_context := hydrated_context || jsonb_build_object(
-        'designRequest', jsonb_build_object(
-          'requestType', request_type,
-          'variationCount', variation_count
-        )
-      );
-    end if;
-  end if;
-
-  return jsonb_build_object('status', 'ready', 'context', hydrated_context);
+  return jsonb_set(hydrated_result, '{context,roomScreens}', screens);
 end;
 $$;
 

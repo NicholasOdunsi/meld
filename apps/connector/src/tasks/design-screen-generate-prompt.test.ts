@@ -17,7 +17,7 @@ import {
 describe("design screen generate prompt", () => {
   it("is versioned", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v9",
+      "design-screen-generate-v10",
     );
   });
 
@@ -81,12 +81,15 @@ describe("design screen generate prompt", () => {
     expect(Object.keys(item.properties).sort()).toEqual(
       [
         "actions",
+        "entry",
+        "files",
         "formFactor",
         "layout",
         "markup",
         "name",
         "screenKey",
         "script",
+        "sourceKind",
         "styles",
       ].sort(),
     );
@@ -124,7 +127,12 @@ describe("design screen generate prompt", () => {
       "script",
       "actions",
       "layout",
+      "sourceKind",
+      "entry",
+      "files",
     ]);
+    // Strict output schemas: every property is required.
+    expect([...screenItem.required].sort()).toEqual(Object.keys(screenItem.properties).sort());
     expect(screenItem.properties.formFactor).toEqual({
       type: "string",
       enum: ["mobile", "tablet", "desktop"],
@@ -352,6 +360,42 @@ describe("design screen generate prompt", () => {
     expect(prompt).not.toContain("return the whole updated screen");
   });
 
+  it("asks Canvas variations and restyles to return source files", () => {
+    const canvasVersion = {
+      id: "22222222-2222-4222-8222-222222222222",
+      markup: "",
+      styles: "",
+      actions: [] as [],
+      sourceKind: "react" as const,
+      files: { "App.tsx": "export default function App(){return <main>Home</main>}" },
+      entry: "App.tsx",
+    };
+    const variations = buildDesignScreenSystemPrompt({
+      designScreen: {
+        screenId: "11111111-1111-4111-8111-111111111111",
+        flowNodeId: null,
+        baseVersionId: canvasVersion.id,
+        currentVersion: canvasVersion,
+      },
+      designRequest: { requestType: "variations", variationCount: 3 },
+    } as unknown as AIContextPackage);
+    const restyle = buildDesignScreenSystemPrompt({
+      designScreen: {
+        screenId: "11111111-1111-4111-8111-111111111111",
+        flowNodeId: null,
+        baseVersionId: canvasVersion.id,
+        currentVersion: canvasVersion,
+      },
+      designRequest: { requestType: "edit_full", variationCount: null },
+    } as unknown as AIContextPackage);
+
+    expect(variations).toContain("App.tsx");
+    expect(variations).toContain("Return sourceKind, entry, and files");
+    expect(variations).toContain("Do not convert the screen to legacy markup");
+    expect(restyle).toContain("Rewrite the whole screen");
+    expect(restyle).toContain("Return sourceKind, entry, and files");
+  });
+
   it.each([
     {},
     { designProfile: null, designScreen: null },
@@ -491,7 +535,7 @@ describe("design screen generate prompt", () => {
 describe("design screen generate prompt — icons", () => {
   it("is bumped to v4", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v9",
+      "design-screen-generate-v10",
     );
   });
 

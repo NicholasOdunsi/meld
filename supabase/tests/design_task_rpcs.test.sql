@@ -565,11 +565,15 @@ select is((
     '{"partial":false,"payload":{"screens":[{"markup":"<main>Full edit</main>","actions":[]}]}}', false)
   from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000004'
 ), 'completed'::public.ai_task_status, 'a full edit settles successfully on a Canvas base');
+-- Product rule: a full rewrite of a Canvas screen keeps its files. A
+-- markup-only result is dropped rather than converting the screen to legacy.
 select ok((
-  select v.source_kind = 'legacy' and v.markup = '<main>Full edit</main>' and v.files is null
+  select v.source_kind = 'react' and v.entry = 'App.tsx'
+    and v.files = '{"App.tsx":"<button>Send</button>","theme.css":"/* keep */"}'::jsonb
+    and not s.updating
   from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
   where s.id = '94000000-0000-4000-8000-000000000001'
-), 'the file patch trigger leaves an explicit full rewrite intact');
+), 'a markup-only full rewrite leaves the Canvas screen and its files intact');
 
 select * from finish();
 rollback;

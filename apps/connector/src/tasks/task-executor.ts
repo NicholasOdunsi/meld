@@ -34,6 +34,7 @@ import {
   compileComponentCss,
   compileTokenCss,
   DesignScreenBatchSchema,
+  canvasFilesAsRecords,
   substituteBatchIcons,
   type DesignScreenBatch,
 } from "@meld/prototype";
@@ -404,9 +405,15 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
       systemPrompt: buildDesignScreenSystemPrompt(context),
       parseResult: (result: unknown, context: AIContextPackage) => {
         const batch = substituteBatchIcons(
-          DesignScreenBatchSchema.parse(result),
+          DesignScreenBatchSchema.parse(canvasFilesAsRecords(result)),
           lucideIconResolver,
         );
+        const source = context.designScreen?.currentVersion;
+        if (context.designRequest?.requestType === "edit_full" && source?.sourceKind &&
+            source.sourceKind !== "legacy" && !batch.screens[0]?.files) {
+          // A Canvas screen keeps its files; a markup-only rewrite would be dropped.
+          throw new TaskExecutionError("malformed_output", "The restyle did not return the screen's source files.");
+        }
         return isBoardGenerationInstruction(context.instruction)
           ? withBoardScreenKeys(batch)
           : batch;

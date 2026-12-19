@@ -172,6 +172,28 @@ describe("provider task result validation", () => {
     ).toMatchObject({ ok: false, code: "malformed_output" });
   });
 
+  it("accepts the strict schema's nullable Canvas fields and stores files as a map", () => {
+    const legacy = { ...SCREEN_RESULT, sourceKind: null, entry: null, files: null };
+    expect(validateTaskResult(screenBatch(legacy), MANIFEST, "design_screen_generate"))
+      .toEqual({ ok: true, result: screenBatch() });
+    const canvas = {
+      ...SCREEN_RESULT, markup: "", styles: "", actions: [],
+      sourceKind: "react", entry: "App.tsx", files: [{ path: "App.tsx", content: "export default () => null" }],
+    };
+    expect(validateTaskResult(screenBatch(canvas), MANIFEST, "design_screen_generate")).toMatchObject({
+      ok: true,
+      result: { screens: [{ sourceKind: "react", entry: "App.tsx", files: { "App.tsx": "export default () => null" } }] },
+    });
+    for (const files of [
+      [{ path: "App.tsx", content: "a" }, { path: "App.tsx", content: "b" }],
+      [{ path: "../App.tsx", content: "a" }],
+      [{ path: "Other.tsx", content: "a" }],
+    ]) {
+      expect(validateTaskResult(screenBatch({ ...canvas, files }), MANIFEST, "design_screen_generate"))
+        .toMatchObject({ ok: false, code: "malformed_output" });
+    }
+  });
+
   it("rejects schema-valid design screens with safety violations", () => {
     expect(
       validateTaskResult(

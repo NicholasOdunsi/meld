@@ -82,7 +82,7 @@ export const WALY_STEP_RESPONSE_SCHEMA = {
   required: ["say", "steps", "done", "requestType"],
   properties: {
     say: textOrNull(200),
-    requestType: { type: "string", enum: ["edit_scoped", "variations", "create_screen", "create_flow", "document", "answer"] },
+    requestType: { type: "string", enum: ["edit_scoped", "edit_full", "variations", "create_screen", "create_flow", "document", "answer"] },
     steps: {
       type: "array",
       maxItems: 12,

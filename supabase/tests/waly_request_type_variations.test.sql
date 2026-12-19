@@ -4,13 +4,18 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(6);
+select plan(14);
 
 select has_column(
   'public'::name, 'design_screen_generations'::name, 'request_type'::name,
   'design_screen_generations.request_type exists'::text
 );
-select has_function('public', 'set_design_generation_request', array['uuid', 'text', 'integer']);
+select has_function('public', 'create_design_screen_request_task',
+  array['uuid', 'ai_provider', 'text', 'text', 'jsonb', 'text', 'integer']);
+select ok(
+  not has_function_privilege('authenticated', 'public.set_design_generation_request(uuid, text, integer)', 'execute'),
+  'the request type can only be set in the transaction that queues the task'
+);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -37,7 +42,7 @@ values ('aa000000-0000-4000-8000-000000000011','af000000-0000-4000-8000-00000000
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
-select public.create_design_screen_generate_task('ae000000-0000-4000-8000-000000000011');
+select public.create_design_screen_request_task('ae000000-0000-4000-8000-000000000011', null, 'Design it', null, null, 'variations', 2);
 
 reset role;
 insert into public.design_screen_versions (
@@ -51,7 +56,7 @@ values (
   'aa000000-0000-4000-8000-000000000011', true
 );
 update public.design_screens
-set current_version_id = 'b1000000-0000-4000-8000-000000000011'
+set current_version_id = 'b1000000-0000-4000-8000-000000000011', screen_key = 'home'
 where id = 'ae000000-0000-4000-8000-000000000011';
 
 create temporary table task_ref as
@@ -59,10 +64,13 @@ select task_id from public.design_screen_generations
 where screen_id = 'ae000000-0000-4000-8000-000000000011';
 grant select on task_ref to authenticated;
 
-set local role authenticated;
-select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
-select public.set_design_generation_request((select task_id from task_ref), 'variations', 2);
-reset role;
+select is(
+  (select request_type || ':' || variation_count from public.design_screen_generations
+    where task_id = (select task_id from task_ref)),
+  'variations:2',
+  'the task is typed as soon as it is queued'
+);
+
 
 update public.ai_tasks
 set status = 'completed',
@@ -72,7 +80,7 @@ set status = 'completed',
       'payload', jsonb_build_object(
         'screens', jsonb_build_array(
           jsonb_build_object('screenKey', 'home-a', 'name', 'Home A', 'formFactor', 'mobile', 'markup', '<main>A</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb),
-          jsonb_build_object('screenKey', 'home-b', 'name', 'Home B', 'formFactor', 'mobile', 'markup', '<main>B</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb)
+          jsonb_build_object('screenKey', 'home', 'name', 'Home B', 'formFactor', 'mobile', 'markup', '<main>B</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb)
         )
       )
     )
@@ -88,6 +96,18 @@ select is(
     where room_id = 'ad000000-0000-4000-8000-000000000011' and deleted_at is null),
   3,
   'variations insert the new screens beside the source'
+);
+select is(
+  (select screen_key from public.design_screens where id = 'ae000000-0000-4000-8000-000000000011'),
+  'home',
+  'a variation that reuses the source key becomes a new screen and the source keeps its key'
+);
+select is(
+  (select count(*)::integer from public.design_screen_versions
+    where originating_task_id = (select task_id from task_ref)
+      and screen_id <> 'ae000000-0000-4000-8000-000000000011'),
+  2,
+  'every variation is a new screen version'
 );
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
@@ -124,6 +144,48 @@ select is(
   'a chat edit targets the existing screen'
 );
 reset role;
+select is(
+  (select generation.request_type from public.design_proposal_handoffs as handoff
+    join public.design_screen_generations as generation on generation.task_id = handoff.task_id
+    where handoff.message_id = 'be000000-0000-4000-8000-000000000011'),
+  'edit_scoped',
+  'the chat edit keeps its request type'
+);
+
+-- A document request never builds screens, even if a worker returns some.
+update public.ai_tasks set status = 'cancelled'
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run','running');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'aa000000-0000-4000-8000-000000000011', true);
+select throws_ok(
+  $$select public.create_design_screen_request_task('ae000000-0000-4000-8000-000000000011', null, 'Write a doc', null, null, 'document', null)$$,
+  'P0001', 'Invalid request type', 'a document request cannot queue screen work'
+);
+create temporary table doc_task as
+select public.create_design_screen_request_task(
+  'ae000000-0000-4000-8000-000000000011', null, 'Write a doc', null, null, 'create_screen', null
+) ->> 'id' as task_id;
+reset role;
+update public.design_screen_generations set request_type = 'document'
+where task_id = (select task_id::uuid from doc_task);
+create temporary table screens_before as
+select count(*)::integer as n from public.design_screens where room_id = 'ad000000-0000-4000-8000-000000000011';
+update public.ai_tasks
+set status = 'completed',
+    result_json = jsonb_build_object('kind', 'design_screen_generate', 'partial', false,
+      'payload', jsonb_build_object('screens', jsonb_build_array(
+        jsonb_build_object('screenKey', 'doc', 'name', 'Doc', 'markup', '<main>Doc</main>', 'styles', '', 'script', null, 'actions', '[]'::jsonb))))
+where id = (select task_id::uuid from doc_task);
+select is(
+  (select count(*)::integer from public.design_screen_versions where originating_task_id = (select task_id::uuid from doc_task)),
+  0,
+  'a document request produces no screen versions'
+);
+select is(
+  (select count(*)::integer from public.design_screens where room_id = 'ad000000-0000-4000-8000-000000000011'),
+  (select n from screens_before),
+  'a document request produces no screens'
+);
 
 select * from finish();
 rollback;

@@ -16,10 +16,11 @@ export const EDIT_SCHEMA = z.toJSONSchema(ScreenEdits, { target: "draft-7" });
 type Screen = NonNullable<AIContextPackage["designScreen"]>;
 type Version = NonNullable<Screen["currentVersion"]>;
 
-// Until the connector receives request types, every pinned version uses patches.
-// Keep this fallback aligned with design_generation_uses_patch in Supabase.
+// Only a scoped edit of a pinned version uses patches. An untyped task counts
+// as edit_scoped. Keep this aligned with design_generation_uses_patch in Supabase.
 export function shouldUsePatchEdit(task: AIContextPackage): boolean {
-  return Boolean(task.designScreen?.currentVersion);
+  return Boolean(task.designScreen?.currentVersion) &&
+    (task.designRequest?.requestType ?? "edit_scoped") === "edit_scoped";
 }
 
 export function editPrompt(screen: Screen, tokenCss?: string) {

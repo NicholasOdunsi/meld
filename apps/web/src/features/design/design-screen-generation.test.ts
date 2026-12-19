@@ -126,13 +126,13 @@ describe("design screen generation actions", () => {
     });
   });
 
-  it("records variations on the generation so the source screen is not overwritten", async () => {
+  it("queues and types variations in one call, with taste, and drops the circle context", async () => {
+    mocks.loadTasteBoard.mockResolvedValue(BOARD);
     const rpc = vi.fn(async (name: string, _args?: unknown) => {
-      if (name === "create_design_screen_generate_task") {
+      if (name === "create_design_screen_request_task") {
         return { data: { id: taskId }, error: null };
       }
       if (name === "set_design_generation_user_prompt") return { data: null, error: null };
-      if (name === "set_design_generation_request") return { data: null, error: null };
       throw new Error(`unexpected rpc ${name}`);
     });
     mocks.createClient.mockResolvedValue({ rpc });
@@ -144,14 +144,56 @@ describe("design screen generation actions", () => {
         instruction: "give me 5 options",
         requestType: "variations",
         variationCount: 5,
+        editContext: { circles: [] },
       }),
     ).resolves.toEqual({ status: "queued", taskId, screenId });
 
-    expect(rpc).toHaveBeenCalledWith("set_design_generation_request", {
-      target_task_id: taskId,
+    expect(rpc).toHaveBeenCalledWith("create_design_screen_request_task", expect.objectContaining({
+      target_screen_id: screenId,
+      target_edit_context: null,
       target_request_type: "variations",
       target_variation_count: 5,
+      target_instruction: expect.stringContaining("minimal"),
+    }));
+    expect(mocks.loadTasteBoard).toHaveBeenCalled();
+  });
+
+  it("keeps the circle context and skips taste for a typed scoped edit", async () => {
+    const rpc = vi.fn(async (name: string, _args?: unknown) => {
+      if (name === "create_design_screen_request_task") return { data: { id: taskId }, error: null };
+      if (name === "set_design_generation_user_prompt") return { data: null, error: null };
+      throw new Error(`unexpected rpc ${name}`);
     });
+    mocks.createClient.mockResolvedValue({ rpc });
+    const editContext = { circles: [{ elements: [], jpeg: "/9j/AA==" }] };
+
+    await generateDesignScreen({ roomId, screenId, instruction: "Make the button blue", editContext, requestType: "edit_scoped" });
+
+    expect(rpc).toHaveBeenCalledWith("create_design_screen_request_task", expect.objectContaining({
+      target_edit_context: editContext,
+      target_request_type: "edit_scoped",
+      target_variation_count: null,
+    }));
+    expect(mocks.loadTasteBoard).not.toHaveBeenCalled();
+  });
+
+  it.each(["document", "answer"] as const)("never queues a screen for a %s request", async (requestType) => {
+    const rpc = vi.fn();
+    mocks.createClient.mockResolvedValue({ rpc });
+
+    await expect(
+      generateDesignScreen({ roomId, instruction: "first give me a doc explaining the app", requestType }),
+    ).resolves.toEqual({ status: "error", message: "We could not start screen generation." });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("refuses variations without a source screen", async () => {
+    const rpc = vi.fn();
+    mocks.createClient.mockResolvedValue({ rpc });
+    await expect(
+      generateDesignScreen({ roomId, instruction: "give me 3 options", requestType: "variations", variationCount: 3 }),
+    ).resolves.toMatchObject({ status: "error" });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("includes target_model only when a model is chosen, resolving the four-argument overload", async () => {
