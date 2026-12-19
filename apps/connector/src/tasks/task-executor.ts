@@ -564,7 +564,7 @@ export class TaskExecutor {
     // conservatively in bytes and leave space for the schema and result.
     if (!supportsImages && context.designScreen?.currentVersion &&
         Buffer.byteLength(config.systemPrompt) + Buffer.byteLength(prompt) > 96 * 1024) {
-      throw new TaskExecutionError("malformed_output", "This screen is too large for the text-only provider.");
+      throw new TaskExecutionError("malformed_output", "The combined screen, instructions and room context exceed the 96 KiB text-only input limit.");
     }
     const workspace = await this.createWorkspace(
       payload.taskId,

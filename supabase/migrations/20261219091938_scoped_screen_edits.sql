@@ -7,14 +7,14 @@ create table public.design_screen_edit_contexts (
 alter table public.design_screen_edit_contexts enable row level security;
 revoke all on table public.design_screen_edit_contexts from public, anon, authenticated, service_role;
 
--- Recover screens stranded by failures before this migration. Do not clear
+-- Recover screens stranded by terminal tasks before this migration. Do not clear
 -- a lock owned by a newer generation.
 update public.design_screens s set updating = false, updated_at = now()
 where s.updating
   and exists (
     select 1 from public.design_screen_generations g join public.ai_tasks t on t.id = g.task_id
     where g.screen_id = s.id and t.status in
-      ('failed', 'cancelled', 'needs_review', 'needs_reauthentication', 'usage_limit_reached')
+      ('completed', 'failed', 'cancelled', 'needs_review', 'needs_reauthentication', 'usage_limit_reached')
   )
   and not exists (
     select 1 from public.design_screen_generations g join public.ai_tasks t on t.id = g.task_id
@@ -204,6 +204,18 @@ begin
 end;
 $$;
 revoke all on function public.patched_canvas_files(public.design_screen_versions, jsonb)
+  from public, anon, authenticated, service_role;
+
+-- The later intent migration adds request_type. Read it via JSON so this
+-- migration also runs independently. Untyped edits (including web requests
+-- without circles) retain the connector's patch-only fallback.
+create function public.design_generation_uses_patch(g public.design_screen_generations)
+returns boolean language sql stable set search_path = ''
+as $$
+  select g.base_version_id is not null
+    and coalesce(to_jsonb(g)->>'request_type', 'edit_scoped') = 'edit_scoped';
+$$;
+revoke all on function public.design_generation_uses_patch(public.design_screen_generations)
   from public, anon, authenticated, service_role;
 
 -- Keep the ordinary settlement fingerprint, lease checks and replay behavior
@@ -460,6 +472,7 @@ begin
       select 1 from public.design_screen_generations g
       join public.design_screen_versions v on v.id = g.base_version_id
       where g.task_id = target_task_id and v.source_kind <> 'legacy'
+        and public.design_generation_uses_patch(g)
         and (target_partial or public.patched_canvas_files(v, target_result->'payload') is null)
     )
   then
@@ -559,8 +572,10 @@ as $$
 declare
   base public.design_screen_versions;
 begin
-  select * into base from public.design_screen_versions
-  where id = new.base_version_id and screen_id = new.screen_id;
+  select v.* into base from public.design_screen_versions v
+  join public.design_screen_generations g on g.base_version_id = v.id and g.screen_id = v.screen_id
+  where v.id = new.base_version_id and v.screen_id = new.screen_id
+    and g.task_id = new.originating_task_id and public.design_generation_uses_patch(g);
   if base.source_kind <> 'legacy' then
     new.source_kind := base.source_kind;
     new.entry := base.entry;
@@ -579,8 +594,32 @@ create trigger apply_screen_file_edits before insert on public.design_screen_ver
 for each row when (new.originating_task_id is not null and new.base_version_id is not null)
 execute function public.apply_screen_file_edits();
 
--- Extend 20261107000002 to release terminal generations and reuse file-backed
--- siblings without touching their code, layout, name or form factor.
+-- Completion can produce no version (empty batch, partial output, etc.).
+-- Release the lock on the terminal transition, independently of materialization.
+create function public.release_design_screen_generation() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.design_screens s set updating = false, updated_at = now()
+    from public.design_screen_generations g
+    where g.task_id = new.id and s.id = g.screen_id and s.updating
+      and not exists (
+        select 1 from public.design_screen_generations other
+        join public.ai_tasks active on active.id = other.task_id
+        where other.screen_id = s.id and active.id <> new.id
+          and active.status in ('queued','waiting_for_device','ready_to_run','running')
+      );
+  return new;
+end;
+$$;
+revoke all on function public.release_design_screen_generation() from public, anon, authenticated, service_role;
+create trigger release_design_screen_generation after update of status on public.ai_tasks
+for each row when (new.kind = 'design_screen_generate' and old.status is distinct from new.status
+  and new.status in ('completed', 'failed', 'cancelled', 'needs_review', 'needs_reauthentication', 'usage_limit_reached'))
+execute function public.release_design_screen_generation();
+
+-- Extend 20261107000002 to reuse file-backed siblings without touching
+-- their code, layout, name or form factor.
 create or replace function public.materialize_design_screen_generate()
 returns trigger
 language plpgsql
@@ -610,21 +649,6 @@ declare
   layout_version public.design_layout_versions;
   layout_id_val uuid;
 begin
-  if new.kind = 'design_screen_generate' and old.status is distinct from new.status
-    and new.status in ('failed', 'cancelled', 'needs_review', 'needs_reauthentication', 'usage_limit_reached')
-  then
-    update public.design_screens s set updating = false, updated_at = now()
-    from public.design_screen_generations g
-    where g.task_id = new.id and s.id = g.screen_id and s.updating
-      and not exists (
-        select 1 from public.design_screen_generations other
-        join public.ai_tasks active on active.id = other.task_id
-        where other.screen_id = s.id and active.id <> new.id
-          and active.status in ('queued','waiting_for_device','ready_to_run','running')
-      );
-    return new;
-  end if;
-
   if new.kind <> 'design_screen_generate'
     or new.status <> 'completed'
     or new.result_json is null

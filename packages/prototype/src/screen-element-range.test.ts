@@ -12,6 +12,18 @@ describe("circle element source offsets", () => {
     }
   });
 
+  it("recovers the entire list from a truncated WebKit serialization", () => {
+    const list = `<ul class='list'>${"<li>Long list item value</li>".repeat(30)}</ul>`;
+    const snippet = list.replace("'list'", '"list"').slice(0, 768);
+    expect(snippet).toHaveLength(768);
+    for (const fragment of [true, false]) {
+      const source = `<main>${list}<p>Keep me</p></main>`;
+      const range = screenElementRange(source, snippet, [0, 0], fragment);
+      expect(range).toEqual({ start: 6, end: 6 + list.length });
+    }
+    expect(screenElementRange(list + list, snippet, [0], true)).toBeNull();
+  });
+
   it("uses the body path for duplicate controls and refuses ambiguous legacy matches", () => {
     const button = "<button>Save</button>";
     const source = button.repeat(2);

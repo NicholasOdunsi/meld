@@ -2,7 +2,10 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(42);
+-- Simulate the later routing migration when running this branch alone.
+alter table public.design_screen_generations add column if not exists request_type text;
+
+select plan(46);
 
 select has_table(
   'public'::name,
@@ -530,6 +533,43 @@ select ok((
   from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
   where s.id = '94000000-0000-4000-8000-000000000001'
 ), 'promotion preserves source kind, entry, links and untouched files');
+
+-- Completion without a version must also release the screen.
+set local role authenticated;
+select public.create_design_screen_generate_task('94000000-0000-4000-8000-000000000001');
+reset role;
+update public.ai_tasks set status = 'completed',
+  result_json = '{"partial":false,"payload":{"screens":[]}}'
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+select is((select updating from public.design_screens where id = '94000000-0000-4000-8000-000000000001'),
+  false, 'an empty completed batch releases its screen');
+
+-- Even with a selection attached, the explicit routing decision takes priority.
+set local role authenticated;
+select public.create_design_screen_edit_task(
+  '94000000-0000-4000-8000-000000000001', null, 'Restyle this screen', null, '{"circles":[]}'
+);
+reset role;
+update public.ai_tasks set status = 'running'
+where kind = 'design_screen_generate' and status in ('queued','waiting_for_device','ready_to_run');
+insert into public.ai_task_attempts(id, task_id, device_id, attempt_no, lease_expires_at)
+select '96000000-0000-4000-8000-000000000004', id, device_id, 1, now() + interval '90 seconds'
+from public.ai_tasks where kind = 'design_screen_generate' and status = 'running';
+update public.design_screen_generations set request_type = 'variations'
+where task_id = (select task_id from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000004');
+select is((select public.design_generation_uses_patch(g) from public.design_screen_generations g
+  where g.request_type = 'variations'), false, 'variations with a pinned Canvas source do not require patches');
+update public.design_screen_generations set request_type = 'edit_full' where request_type = 'variations';
+select is((
+  select public.settle_ai_task(task_id, device_id, id, 'complete', null, null,
+    '{"partial":false,"payload":{"screens":[{"markup":"<main>Full edit</main>","actions":[]}]}}', false)
+  from public.ai_task_attempts where id = '96000000-0000-4000-8000-000000000004'
+), 'completed'::public.ai_task_status, 'a full edit settles successfully on a Canvas base');
+select ok((
+  select v.source_kind = 'legacy' and v.markup = '<main>Full edit</main>' and v.files is null
+  from public.design_screens s join public.design_screen_versions v on v.id = s.current_version_id
+  where s.id = '94000000-0000-4000-8000-000000000001'
+), 'the file patch trigger leaves an explicit full rewrite intact');
 
 select * from finish();
 rollback;

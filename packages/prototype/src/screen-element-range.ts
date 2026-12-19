@@ -28,14 +28,18 @@ export function screenElementRange(
   const normalized = children(parseFragment(snippet))[0];
   if (!normalized) return null;
   const expected = serializeOuter(normalized);
+  const truncated = snippet.length >= 768; // WalyCapture caps outerHTML at 768 UTF-16 units.
   while (candidates.length) {
     const el = candidates.pop()!;
     candidates.push(...children(el));
     const loc = el.sourceCodeLocation;
     if (!loc || el.tagName !== normalized.tagName) continue;
     const raw = source.slice(loc.startOffset, loc.endOffset);
-    if (raw === snippet || (snippet.length >= 768 && raw.startsWith(snippet)) ||
-        serializeOuter(el) === expected) matches.push(el);
+    const serialized = serializeOuter(el);
+    if (raw === snippet || serialized === expected ||
+        (truncated && (raw.startsWith(snippet) || serialized.startsWith(snippet)))) {
+      matches.push(el);
+    }
   }
   let selected = matches.length === 1 ? matches[0] : undefined;
   if (!fragment && matches.length > 1) {
