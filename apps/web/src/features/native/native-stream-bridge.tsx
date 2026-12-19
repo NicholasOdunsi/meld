@@ -89,7 +89,9 @@ export function NativeStreamBridge({
   // The server's Star list only catches up on the next refresh, and until then
   // the message would flash in the main chat before moving into its Star.
   const [localFollowups, setLocalFollowups] = useState<Record<string, { taskId: string; title: string }>>({});
-  const [heldClientIds, setHeldClientIds] = useState<string[]>([]);
+  // Sends still in flight from a Star, by clientId: realtime can deliver the message before
+  // the send returns its id, and it must show inside its Star from the first frame.
+  const [pendingStarSends, setPendingStarSends] = useState<Record<string, { taskId: string; title: string }>>({});
   const [constellations, setConstellations] = useState<RoomConstellation[]>([]);
   const [buildState, setBuildState] = useState<Awaited<ReturnType<typeof readRoomBuilds>> | null>(null);
   const [screenRows, setScreenRows] = useState<ScreenFeedRow[]>([]);
@@ -186,19 +188,15 @@ export function NativeStreamBridge({
 
   const starMetadata = useMemo(() => {
     const byTask = new Map(serverStarMetadata.map((item) => [item.taskId, item]));
-    for (const [messageId, { taskId, title }] of Object.entries(localFollowups)) {
+    const pending = messages.flatMap((m) => pendingStarSends[m.clientId] ? [[m.id, pendingStarSends[m.clientId]] as const] : []);
+    for (const [messageId, { taskId, title }] of [...Object.entries(localFollowups), ...pending]) {
       const item = byTask.get(taskId) ?? { taskId, title, constellation: null, followupMessageIds: [] };
       byTask.set(taskId, item.followupMessageIds.includes(messageId)
         ? item
         : { ...item, followupMessageIds: [...item.followupMessageIds, messageId] });
     }
     return [...byTask.values()];
-  }, [serverStarMetadata, localFollowups]);
-  // A message still being sent from a Star stays out of view until it knows its Star.
-  const visibleMessages = useMemo(
-    () => (heldClientIds.length === 0 ? messages : messages.filter((m) => !heldClientIds.includes(m.clientId))),
-    [messages, heldClientIds],
-  );
+  }, [serverStarMetadata, localFollowups, messages, pendingStarSends]);
 
   const snapshot = useMemo(() => {
     const built = buildStreamSnapshot({
@@ -206,7 +204,7 @@ export function NativeStreamBridge({
         projectId,
         currentUser,
         participants,
-        messages: visibleMessages,
+        messages,
         taskStatuses,
         starMetadata,
         constellations,
@@ -221,7 +219,7 @@ export function NativeStreamBridge({
       ? { ...built, activity: [...built.activity, { taskId: failedDesignProposalId, starId: null, phase: "failed" as const, screenName: null, retryable: true }] }
       : built;
   },
-    [roomId, projectId, currentUser, participants, visibleMessages, taskStatuses, starMetadata, constellations, artifacts, screenRows, flowRows, readiness, failedDesignProposalId, buildState],
+    [roomId, projectId, currentUser, participants, messages, taskStatuses, starMetadata, constellations, artifacts, screenRows, flowRows, readiness, failedDesignProposalId, buildState],
   );
 
   // Screen keys for the live engine's flows, kept current with the stream. A map, not a ref, so the
@@ -401,7 +399,15 @@ export function NativeStreamBridge({
             return { status: "ok" };
           }
           const clientId = crypto.randomUUID();
-          if (input.starTaskId) setHeldClientIds((current) => [...current, clientId]);
+          const dropPending = () => setPendingStarSends((current) => {
+            const next = { ...current };
+            delete next[clientId];
+            return next;
+          });
+          if (input.starTaskId) {
+            const pending = { taskId: input.starTaskId, title: input.starTitle ?? "Earlier request" };
+            setPendingStarSends((current) => ({ ...current, [clientId]: pending }));
+          }
           let result: Awaited<ReturnType<typeof postMessage>>;
           try {
             result = await postMessage({
@@ -417,7 +423,7 @@ export function NativeStreamBridge({
             starFollowupOfTaskId: input.starTaskId,
             });
           } catch (error) {
-            setHeldClientIds((current) => current.filter((id) => id !== clientId));
+            dropPending();
             throw error;
           }
           if (input.starTaskId) {
@@ -426,7 +432,7 @@ export function NativeStreamBridge({
               ...current,
               [result.message.id]: { taskId: starTaskId, title: input.starTitle ?? "Earlier request" },
             }));
-            setHeldClientIds((current) => current.filter((id) => id !== clientId));
+            dropPending();
           }
           reconcile(result.message);
           pollerRef.current?.notifyQueued();
