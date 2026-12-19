@@ -10,6 +10,9 @@ describe("Waly action contract", () => {
   it("names edit_element", () => {
     expect(WalyActionSchema.options).toContain("edit_element");
     expect(WalyActionSchema.options).toContain("board");
+    expect(WalyActionSchema.options).toContain("variations");
+    expect(WalyActionSchema.options).toContain("create_screen");
+    expect(WalyActionSchema.options).not.toContain("prototype");
   });
 
   it("accepts an edit only on edit_element, with the fields that kind needs", () => {
@@ -52,7 +55,7 @@ describe("Waly action contract", () => {
       confidence: 0.9,
       edit: null,
     }).edit).toBeNull();
-    expect(WalyActionResultSchema.parse({ action: "prototype", title: "Settings", confidence: 0.9 }).action).toBe("prototype");
+    expect(WalyActionResultSchema.parse({ action: "create_screen", title: "Settings", confidence: 0.9 }).action).toBe("create_screen");
     expect(WalyActionResultSchema.parse({
       action: "board",
       title: "Design system",
@@ -77,12 +80,14 @@ describe("Waly action contract", () => {
       { action: "edit_element", confidence: 0.9, edit: { kind: "removeClasses", value: null } },
       { action: "edit_element", confidence: 0.9, edit: { kind: "backgroundColor" } },
       { action: "edit_element", confidence: 0.9, edit: { kind: "remove", extra: true } },
-      { action: "prototype", confidence: 0.9, edit: remove },
+      { action: "create_screen", confidence: 0.9, edit: remove },
       { action: "board", confidence: 0.9 },
       { action: "board", confidence: 0.9, brief: null },
       { action: "board", confidence: 0.9, brief: "   " },
       { action: "board", title: "Mood", confidence: 0.9, brief: "x".repeat(1001) },
-      { action: "prototype", confidence: 0.9, brief: "A mood board" },
+      { action: "create_screen", confidence: 0.9, brief: "A mood board" },
+      { action: "variations", confidence: 0.9 },
+      { action: "write_doc", confidence: 0.9, requestType: "create_screen" },
       { action: "draw", confidence: 0.9, brief: "A journey map" },
       { action: "draw", confidence: 0.9, edit: color },
       { action: "answer", confidence: 0.9, edit: remove },

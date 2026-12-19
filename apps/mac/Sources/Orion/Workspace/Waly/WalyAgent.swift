@@ -228,6 +228,25 @@ enum WalyAgent {
                                      session: session, reports: false)
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
                            name: entry.title, focus: .doc(entry.id.uuidString))
+        case .createScreen(let brief, let title):
+            guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
+            await WalyDesign.createScreen(brief, title: title, roomID: roomID, frame: frame, model: model,
+                                          waly: waly, session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: title ?? "", focus: .canvas)
+        case .variations(let id, let brief, let count):
+            guard let screen = screen(id, in: frame.visibleStream?.screens ?? []) else {
+                return .failed("Unknown screen \(id).")
+            }
+            guard await reserve(step, session: session, title: screen.name, waly: waly, stillWanted: stillWanted) else {
+                return .cancelled
+            }
+            await WalyDesign.variations(brief, count: count, screen: screen, roomID: roomID, frame: frame,
+                                        model: model, waly: waly, session: session, reports: false)
+            return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
+                           name: screen.name, focus: .canvas)
         case .designFlow(let brief, let title, let docIds, let reuseKeys, let endOn):
             guard let instruction = flowInstruction(brief, docIds: docIds, reuseKeys: reuseKeys, endOn: endOn,
                                                     frame: frame, model: model) else {

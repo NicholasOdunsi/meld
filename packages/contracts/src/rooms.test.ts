@@ -133,4 +133,19 @@ describe("design_screen proposed action", () => {
     expect(RoomProposedActionSchema.safeParse({ ...base, extra: 1 }).success).toBe(false);
     expect(RoomProposedActionSchema.safeParse({ ...base, screenId: "nope" }).success).toBe(false);
   });
+
+  it("accepts a chat edit of an existing screen", () => {
+    const parsed = RoomProposedActionSchema.parse({
+      kind: "design_screen",
+      instruction: "Make the header smaller",
+      name: "Balance",
+      screenId: "50000000-0000-4000-8000-000000000005",
+      requestType: "edit_scoped",
+      variationCount: null,
+    });
+    expect(parsed.kind).toBe("design_screen");
+    if (parsed.kind === "design_screen") {
+      expect(parsed.screenId).toBe("50000000-0000-4000-8000-000000000005");
+    }
+  });
 });

@@ -495,4 +495,39 @@ describe("ScreenComposer", () => {
       await Promise.resolve();
     });
   });
+
+  it("does not generate screens for a document request", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), "first give me a doc explaining the app");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.startMany).not.toHaveBeenCalled();
+  });
+
+  it("asks for variations as new screens and leaves the source selected", async () => {
+    const user = userEvent.setup();
+    const builtCanvasScreens = [
+      { id: screenId, name: "Login", state: "built" },
+    ] as unknown as CanvasScreen[];
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: builtCanvasScreens,
+    });
+
+    await user.type(screen.getByRole("textbox"), "give me 5 options");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).not.toHaveBeenCalled();
+    expect(mocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instruction: "give me 5 options",
+        screenId,
+        requestType: "variations",
+        variationCount: 5,
+      }),
+    );
+  });
 });

@@ -2952,11 +2952,12 @@ select ok(
     and payload ->> 'status' = 'ready'
     and payload -> 'context' ?& array[
       'taskId', 'initiatingUserId', 'workspaceId', 'roomId',
-      'kind', 'instruction', 'messages', 'attachments', 'evidence', 'decisions'
+      'kind', 'instruction', 'messages', 'attachments', 'evidence', 'decisions',
+      'roomScreens'
     ]
     and (
       select count(*) from jsonb_object_keys(payload -> 'context')
-    ) = 10
+    ) = 11
     from task_4_hydration_results
     where label = 'authorized'
   ),

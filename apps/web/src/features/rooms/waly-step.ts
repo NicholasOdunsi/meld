@@ -22,7 +22,7 @@ const Input = z.object({
 });
 
 // Keep in step with the connector's waly_step timeout and the Mac's bridge race.
-const DEADLINE_MS = 30_000;
+const DEADLINE_MS = 90_000;
 const POLL_MS = 400;
 
 

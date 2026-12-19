@@ -19,7 +19,9 @@ protocol FrameCommanding: AnyObject {
 
 enum WalyActionChoice {
     case siteToCanvas, ask, fallback
-    case prototype(title: String?, confirm: Bool)
+    case createScreen(title: String?, confirm: Bool)
+    case createFlow(title: String?, confirm: Bool)
+    case variations(title: String?, count: Int, confirm: Bool)
     /// One visual to look at on Canvas. `brief` is what the chooser says the board should show.
     case board(title: String?, brief: String, confirm: Bool)
     case editScreen(confirm: Bool)
@@ -35,7 +37,12 @@ enum WalyActionChoice {
         }
         guard let fields = value as? [String: Any], let confidence = fields["confidence"] as? Double else { return .fallback }
         switch fields["action"] as? String {
-        case "prototype": return .prototype(title: fields["title"] as? String, confirm: confidence < 0.7)
+        case "create_screen": return .createScreen(title: fields["title"] as? String, confirm: confidence < 0.7)
+        case "create_flow": return .createFlow(title: fields["title"] as? String, confirm: confidence < 0.7)
+        case "variations":
+            let count = (fields["variationCount"] as? Int) ?? (fields["variationCount"] as? Double).map(Int.init) ?? 3
+            guard (2...12).contains(count) else { return .fallback }
+            return .variations(title: fields["title"] as? String, count: count, confirm: confidence < 0.7)
         case "board":
             // Keep in step with the brief max on WalyActionResultSchema.
             guard let brief = (fields["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),

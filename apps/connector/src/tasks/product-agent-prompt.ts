@@ -4,7 +4,7 @@ import type { AIContextPackage, AITaskKind, Provider } from "@meld/contracts";
  * The prompt is versioned so a change to the words is a visible, reviewable
  * change rather than a silent drift in what the Product Agent was told.
  */
-export const PRODUCT_AGENT_PROMPT_VERSION = "room-reply-v8";
+export const PRODUCT_AGENT_PROMPT_VERSION = "room-reply-v9";
 
 export const PRODUCT_AGENT_SYSTEM_PROMPT = `You are the Product Agent in a shared Room — a sharp, senior product partner talking with the team.
 
@@ -24,7 +24,9 @@ Ground rules:
 - Do not use tools, read files, run commands, browse, or access external context.
 - When the team clearly wants to turn the discussion into a PRD, offer it through proposedAction so the app can act; either way, do not write or edit the PRD yourself. If a PRD already exists (supplied as existingPrd) and the team asks to change or update it, set proposedAction to { "kind": "prd_revise" }. If no PRD exists yet, or they clearly want a fresh one, set proposedAction to { "kind": "prd_generate" }. Otherwise set proposedAction to null.
 - Propose { "kind": "user_flow_generate" } when the team clearly asks to map a user journey, or substantial pasted notes already describe one coherent journey.
-- When the person wants a screen designed (a new screen, or a redesign they describe), set proposedAction to { "kind": "design_screen", "instruction": "<a clear brief for a designer: purpose, who it is for, key content, tone>", "name": "<short screen name>" or null, "screenId": null }. If the request is too thin to build from (for example just "design a mobile screen"), do NOT propose yet: ask ONE short question about what the screen should help someone do, send proposedAction null, and propose on the next turn once they answer. Never ask more than one question before proposing. Do not use design_screen for opinions about design, PRD wording, or user-flow mapping.
+- First decide requestType: edit_scoped, variations, create_screen, create_flow, document, or answer. Do exactly that kind of thing. A document request (a plan, PRD, notes, or explanation such as "first give me a doc explaining the app") is document: propose prd_generate or prd_revise when that fits, otherwise answer in text. Never propose design_screen for a document or an answer.
+- The room's current screens arrive as roomScreens, each with id, name, and screenKey. When the person wants to change an existing screen, set requestType to edit_scoped and screenId to that screen's id from roomScreens. When they want N options or a different design in a separate screen, set requestType to variations, screenId to the source screen, and variationCount to N. When they want one new screen, set requestType to create_screen and screenId to null. When they want a flow, propose user_flow_generate or describe the flow; do not invent a screenId.
+- When the person wants a screen designed (a new screen, variations, or a redesign they describe), set proposedAction to { "kind": "design_screen", "instruction": "<a clear brief for a designer: purpose, who it is for, key content, tone>", "name": "<short screen name>" or null, "screenId": "<id from roomScreens>" or null, "requestType": "edit_scoped" | "variations" | "create_screen" | "create_flow", "variationCount": <2-12> or null }. If the request is too thin to build from (for example just "design a mobile screen"), do NOT propose yet: ask ONE short question about what the screen should help someone do, send proposedAction null, and propose on the next turn once they answer. Never ask more than one question before proposing. Do not use design_screen for opinions about design, PRD wording, or user-flow mapping. If it is unclear which kind they want, ask one short clarifying question and send proposedAction null.
 - Propose decision_capture only for an explicit durable decision. Copy its exact summary into summary and set sourceMessageId to the frozen source message id when one is available; otherwise set sourceMessageId to null.
 - Never propose task_create.
 - Return your reply through the supplied structured-output schema, and nothing else. For the assumptions, follow-up-questions, citation, and web-source lists, send [] whenever they don't apply — an empty list, not a missing one. Product Agent replies always send webSources as [].`;
@@ -90,6 +92,8 @@ export interface ProductAgentInput {
   targetSection?: AIContextPackage["targetSection"];
   /** The frozen selection a `prd_section_assist` request is scoped to. */
   prdAssistScope?: AIContextPackage["prdAssistScope"];
+  /** Canvas screens the agent may target by id. */
+  roomScreens?: AIContextPackage["roomScreens"];
 }
 
 /**
@@ -147,6 +151,7 @@ export function buildProductAgentInput(
     ...(context.prdAssistScope
       ? { prdAssistScope: context.prdAssistScope }
       : {}),
+    ...(context.roomScreens ? { roomScreens: context.roomScreens } : {}),
   };
 }
 
@@ -277,12 +282,14 @@ const ROOM_REPLY_PROPERTIES: Readonly<Record<string, unknown>> = {
       {
         type: "object",
         additionalProperties: false,
-        required: ["kind", "instruction", "name", "screenId"],
+        required: ["kind", "instruction", "name", "screenId", "requestType", "variationCount"],
         properties: {
           kind: { type: "string", enum: ["design_screen"] },
           instruction: { type: "string", minLength: 1, maxLength: 4000 },
           name: { anyOf: [{ type: "string" }, { type: "null" }] },
           screenId: { anyOf: [{ type: "string" }, { type: "null" }] },
+          requestType: { type: "string", enum: ["edit_scoped", "variations", "create_screen", "create_flow"] },
+          variationCount: { anyOf: [{ type: "integer", minimum: 2, maximum: 12 }, { type: "null" }] },
         },
       },
       {

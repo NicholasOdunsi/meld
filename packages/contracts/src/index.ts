@@ -20,5 +20,6 @@ export * from "./taste";
 export * from "./activity";
 export * from "./todos";
 export * from "./waly-action";
+export * from "./waly-request";
 export * from "./waly-step";
 export * from "./waly-step-fixtures";

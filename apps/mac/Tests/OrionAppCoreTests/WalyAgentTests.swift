@@ -126,6 +126,8 @@ struct WalyStepPlanTests {
             (#"{"say":"I'll write a short doc about the colours, then put the design system on the canvas.","steps":[{"tool":"write_doc","brief":"A short doc about the colours.","title":"Colours"},{"tool":"make_board","brief":"Show the design system as one visual board.","title":"Design system"}],"done":true}"#, ["write_doc", "make_board"]),
             (#"{"say":"I'll open the site.","steps":[{"tool":"show_site"}],"done":true}"#, ["show_site"]),
             (##"{"say":"I'll make that red.","steps":[{"tool":"edit_element","edit":{"kind":"color","value":"#ef4444","snippet":null,"position":null}}],"done":true}"##, ["edit_element"]),
+            (#"{"say":"I'll make a settings screen.","requestType":"create_screen","steps":[{"tool":"create_screen","brief":"A settings screen.","title":"Settings"}],"done":true}"#, ["create_screen"]),
+            (#"{"say":"I'll make five options.","requestType":"variations","steps":[{"tool":"variations","id":"home","brief":"Five options.","count":5}],"done":true}"#, ["variations"]),
         ]
         for (json, tools) in plans {
             let plan = try #require(WalyStepPlan.parse(json: json))

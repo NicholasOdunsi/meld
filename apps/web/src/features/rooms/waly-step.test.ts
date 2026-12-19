@@ -86,7 +86,7 @@ it("cancels a task that does not finish", async () => {
       name === "create_ai_task" ? { data: { id: taskId } } : { data: null },
     ));
     const choice = routeWalyStep(input);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     expect(await choice).toBeNull();
     expect(mocks.cancelAITask).toHaveBeenCalledWith({ rpc }, taskId);
   } finally {

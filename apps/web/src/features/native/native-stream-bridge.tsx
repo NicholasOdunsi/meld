@@ -294,8 +294,12 @@ export function NativeStreamBridge({
         if (input.screenId && !(await listRoomDesignScreens(roomId)).some(
           (screen) => screen.id === input.screenId && screen.state === "built",
         )) return { status: "error", message: "That design screen is no longer available in this project." };
-        const { instruction, name, screenId } = input;
-        const result = await generateDesignScreen({ roomId, instruction, name, screenId });
+        const { instruction, name, screenId, requestType, variationCount } = input;
+        const result = await generateDesignScreen({
+          roomId, instruction, name, screenId,
+          ...(requestType ? { requestType: requestType as "edit_scoped" | "variations" | "create_screen" | "create_flow" | "document" | "answer" } : {}),
+          ...(variationCount ? { variationCount } : {}),
+        });
         if (result.status === "queued") {
           pollerRef.current?.notifyQueued();
           void refreshScreens();

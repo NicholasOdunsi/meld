@@ -51,7 +51,7 @@ public enum WalyAgentLoop {
 
     /// Tools that do what the owner asked for. Opening or focusing a pane is not one of them.
     public static let contentTools: Set<String> = [
-        "read_doc", "write_doc", "edit_doc", "design_flow", "edit_screen",
+        "read_doc", "write_doc", "edit_doc", "design_flow", "create_screen", "variations", "edit_screen",
         "make_board", "draw", "edit_element", "show_site", "ask", "say",
     ]
 
