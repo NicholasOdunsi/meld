@@ -3,6 +3,7 @@ import { z } from "zod";
 /** The kind of thing the owner asked for. Downstream work must stay inside this kind. */
 export const WalyRequestTypeSchema = z.enum([
   "edit_scoped",
+  "edit_full",
   "variations",
   "create_screen",
   "create_flow",
@@ -27,8 +28,22 @@ const DOC_RE = /\b(docs?|documents?|prd|plan|plans|write[- ]?up|explanation|expl
 const VARIATION_RE = /\b(\d+)\s+(options?|variations?|alternatives?|designs?)\b|\b(options?|variations?|alternatives?)\b|\bdifferent design\b|\bin a separate screen\b|\banother (?:design|version|option)\b/i;
 const FLOW_RE = /\b(flow|onboarding|journey|walkthrough|multi[- ]screen)\b/i;
 const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|make (?:this|it|the)|rewrite the screen)\b/i;
+const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)|dark mode|light mode|new look|full redesign)\b/i;
 const SCREEN_RE = /\b(screen|screens|mockup|prototype|design)\b/i;
 const ANSWER_RE = /^(what|why|how|when|who|where|can|could|should|is|are|do|does)\b|\?$/i;
+
+/** Broad restyles rewrite the whole screen. They are not patch edits. */
+export function isBroadRestyle(text: string): boolean {
+  return RESTYLE_RE.test(text);
+}
+
+/** Patch edits apply only to scoped changes of an existing screen. */
+export function shouldUsePatchEdit(
+  requestType: WalyRequestType | null | undefined,
+  hasCurrentVersion: boolean,
+): boolean {
+  return hasCurrentVersion && requestType === "edit_scoped";
+}
 
 function countFrom(text: string): number | null {
   const numbered = text.match(/\b(\d+)\s+(?:options?|variations?|alternatives?|designs?)\b/i);
@@ -62,10 +77,13 @@ export function classifyWalyRequest(text: string): WalyClassifiedRequest {
   if (variationCount != null) {
     return { requestType: "variations", variationCount, mixed };
   }
+  if (isBroadRestyle(request)) {
+    return { requestType: "edit_full", variationCount: null, mixed };
+  }
   if (FLOW_RE.test(request) && !EDIT_RE.test(request)) {
     return { requestType: "create_flow", variationCount: null, mixed };
   }
-  if (EDIT_RE.test(request) && SCREEN_RE.test(request)) {
+  if (EDIT_RE.test(request)) {
     return { requestType: "edit_scoped", variationCount: null, mixed };
   }
   if (SCREEN_RE.test(request)) {
@@ -78,7 +96,7 @@ export function classifyWalyRequest(text: string): WalyClassifiedRequest {
 }
 
 export function requestTypeBuildsScreens(type: WalyRequestType): boolean {
-  return type === "edit_scoped" || type === "variations" || type === "create_screen" || type === "create_flow";
+  return type === "edit_scoped" || type === "edit_full" || type === "variations" || type === "create_screen" || type === "create_flow";
 }
 
 /** Steps a plan may take for this request type. Navigation and questions stay allowed. */
@@ -90,6 +108,8 @@ export function requestTypeAllowsTool(type: WalyRequestType, tool: string): bool
       return tool === "write_doc" || tool === "edit_doc";
     case "edit_scoped":
       return tool === "edit_screen" || tool === "edit_element";
+    case "edit_full":
+      return tool === "edit_screen";
     case "variations":
       return tool === "variations";
     case "create_screen":

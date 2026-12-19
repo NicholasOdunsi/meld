@@ -347,6 +347,12 @@ enum WalyDesign {
         fail("The design is taking longer than expected. Check Canvas for the result.")
     }
 
+    /// Broad restyles rewrite the whole screen. Local changes stay scoped.
+    static func isBroadRestyle(_ text: String) -> Bool {
+        text.range(of: #"\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)|dark mode|light mode|new look|full redesign)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Something new becomes a planned flow; a circled screen is updated in place.
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
@@ -407,7 +413,7 @@ enum WalyDesign {
         let start = await frame.startWalyDesign(roomID: roomID, instruction: instruction,
                                                name: nil, screenID: screen.id, versionID: screen.versionID,
                                                brief: brief, circles: selections, stepScoped: stepScoped,
-                                               requestType: "edit_scoped")
+                                               requestType: isBroadRestyle(instruction) ? "edit_full" : "edit_scoped")
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }

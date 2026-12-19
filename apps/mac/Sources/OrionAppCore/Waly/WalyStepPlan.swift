@@ -91,7 +91,7 @@ public struct WalyStepPlan: Equatable, Sendable {
               let done = fields["done"] as? Bool,
               let rawSteps = list(fields["steps"]), rawSteps.count <= 12 else { return nil }
         if let requestType = fields["requestType"] as? String,
-           !["edit_scoped", "variations", "create_screen", "create_flow", "document", "answer"].contains(requestType) {
+           !["edit_scoped", "edit_full", "variations", "create_screen", "create_flow", "document", "answer"].contains(requestType) {
             return nil
         }
         let say: String?

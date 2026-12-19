@@ -507,6 +507,28 @@ describe("ScreenComposer", () => {
     expect(mocks.startMany).not.toHaveBeenCalled();
   });
 
+  it("rewrites a selected screen for a broad restyle", async () => {
+    const user = userEvent.setup();
+    const builtCanvasScreens = [
+      { id: screenId, name: "Login", state: "built" },
+    ] as unknown as CanvasScreen[];
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: builtCanvasScreens,
+    });
+
+    await user.type(screen.getByRole("textbox"), "make it dark");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).toHaveBeenCalledWith([
+      expect.objectContaining({
+        instruction: "make it dark",
+        screenId,
+        requestType: "edit_full",
+      }),
+    ]);
+  });
+
   it("asks for variations as new screens and leaves the source selected", async () => {
     const user = userEvent.setup();
     const builtCanvasScreens = [

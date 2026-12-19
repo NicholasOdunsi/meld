@@ -48,7 +48,7 @@ export const RoomProposedActionSchema = z.discriminatedUnion("kind", [
       instruction: z.string().trim().min(1).max(4_000),
       name: z.string().trim().min(1).max(80).nullable(),
       screenId: z.string().uuid().nullable(),
-      requestType: z.enum(["edit_scoped", "variations", "create_screen", "create_flow"]).optional(),
+      requestType: z.enum(["edit_scoped", "edit_full", "variations", "create_screen", "create_flow"]).optional(),
       variationCount: z.number().int().min(2).max(12).nullable().optional(),
     })
     .strict(),

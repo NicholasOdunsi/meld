@@ -13,7 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { computeDanglingTargets, serializeSketch } from "@meld/prototype";
-import { classifyWalyRequest, type Provider } from "@meld/contracts";
+import { classifyWalyRequest, isBroadRestyle, type Provider } from "@meld/contracts";
 import { useRouter } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -134,7 +134,9 @@ function buildFanOutSubmission(
         ? serializeSketch(t.sketchShapes, t.frame)
         : undefined,
       context: generationContext,
-      requestType: t.targetScreenId ? "edit_scoped" : "create_screen",
+      requestType: t.targetScreenId
+        ? (isBroadRestyle(trimmed) ? "edit_full" : "edit_scoped")
+        : "create_screen",
     });
   });
   return { optimisticTurns, startManyInputs };
@@ -345,6 +347,11 @@ export function ScreenComposer({
     const classified = classifyWalyRequest(trimmed);
 
     if (classified.requestType === "document" || classified.requestType === "answer") {
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (classified.requestType === "edit_full" && effectiveTargets.length === 0) {
       setIsSubmitting(false);
       return;
     }

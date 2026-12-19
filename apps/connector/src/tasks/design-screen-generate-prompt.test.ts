@@ -17,7 +17,7 @@ import {
 describe("design screen generate prompt", () => {
   it("is versioned", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v8",
+      "design-screen-generate-v9",
     );
   });
 
@@ -348,6 +348,7 @@ describe("design screen generate prompt", () => {
 
     expect(prompt).toContain("Return exactly 5 NEW screens");
     expect(prompt).toContain("Do not return the source screen");
+    expect(prompt).toContain("never reuse the source screenKey");
     expect(prompt).not.toContain("return the whole updated screen");
   });
 
@@ -490,7 +491,7 @@ describe("design screen generate prompt", () => {
 describe("design screen generate prompt — icons", () => {
   it("is bumped to v4", () => {
     expect(DESIGN_SCREEN_GENERATE_PROMPT_VERSION).toBe(
-      "design-screen-generate-v8",
+      "design-screen-generate-v9",
     );
   });
 

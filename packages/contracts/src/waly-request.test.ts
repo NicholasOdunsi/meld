@@ -3,13 +3,14 @@ import {
   classifyWalyRequest,
   requestTypeAllowsTool,
   requestTypeBuildsScreens,
+  shouldUsePatchEdit,
   WalyRequestTypeSchema,
 } from "./waly-request";
 
 describe("Waly request type", () => {
   it("names the six kinds", () => {
     expect(WalyRequestTypeSchema.options).toEqual([
-      "edit_scoped", "variations", "create_screen", "create_flow", "document", "answer",
+      "edit_scoped", "edit_full", "variations", "create_screen", "create_flow", "document", "answer",
     ]);
   });
 
@@ -35,6 +36,17 @@ describe("Waly request type", () => {
     });
     expect(requestTypeAllowsTool("variations", "variations")).toBe(true);
     expect(requestTypeAllowsTool("variations", "edit_screen")).toBe(false);
+  });
+
+  it("routes broad restyles to a full rewrite, not a scoped patch", () => {
+    expect(classifyWalyRequest("make it dark")).toMatchObject({ requestType: "edit_full" });
+    expect(classifyWalyRequest("redesign this")).toMatchObject({ requestType: "edit_full" });
+    expect(classifyWalyRequest("change the header")).toMatchObject({ requestType: "edit_scoped" });
+    expect(shouldUsePatchEdit("edit_scoped", true)).toBe(true);
+    expect(shouldUsePatchEdit("edit_full", true)).toBe(false);
+    expect(shouldUsePatchEdit("variations", true)).toBe(false);
+    expect(requestTypeAllowsTool("edit_full", "edit_screen")).toBe(true);
+    expect(requestTypeAllowsTool("edit_full", "edit_element")).toBe(false);
   });
 
   it("keeps a mixed write-then-design request from collapsing to a document", () => {
