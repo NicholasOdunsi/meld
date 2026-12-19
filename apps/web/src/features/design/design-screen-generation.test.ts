@@ -86,6 +86,19 @@ describe("design screen generation actions", () => {
     });
   });
 
+  it("queues the exact request and selection without taste, craft or inspiration", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { id: taskId }, error: null });
+    mocks.createClient.mockResolvedValue({ rpc });
+    const editContext = { brief: "Short summary", circles: [{ elements: [], jpeg: "/9j/AA==" }] };
+    const instruction = "Change only this one";
+    await generateDesignScreen({ roomId, screenId, instruction, editContext });
+    expect(rpc).toHaveBeenCalledWith("create_design_screen_edit_task", expect.objectContaining({
+      target_instruction: instruction, target_edit_context: editContext,
+    }));
+    expect(mocks.loadTasteBoard).not.toHaveBeenCalled();
+    expect(mocks.loadInspirationPicks).not.toHaveBeenCalled();
+  });
+
   it("skips screen creation when screenId is provided", async () => {
     const rpc = vi.fn(async (name: string, _args?: unknown) => {
       if (name === "create_design_screen_generate_task") {
@@ -408,13 +421,14 @@ describe("design screen generation actions", () => {
   it("appends the inspiration block to the task instruction when it fits", async () => {
     mocks.loadInspirationPicks.mockResolvedValueOnce([PICK]);
     const rpc = vi.fn(async (name: string, _args?: unknown) => {
+      if (name === "create_design_screen") return { data: { id: screenId }, error: null };
       if (name === "create_design_screen_generate_task") return { data: { id: taskId }, error: null };
       if (name === "set_design_generation_user_prompt") return { data: null, error: null };
       throw new Error(`unexpected rpc ${name}`);
     });
     mocks.createClient.mockResolvedValue({ rpc });
 
-    await generateDesignScreen({ roomId, screenId, instruction: "Build a login screen" });
+    await generateDesignScreen({ roomId, instruction: "Build a login screen" });
 
     expect(mocks.loadInspirationPicks).toHaveBeenCalledWith(expect.anything(), {
       roomId,
@@ -432,10 +446,10 @@ describe("design screen generation actions", () => {
     mocks.loadInspirationPicks.mockResolvedValueOnce([PICK]);
     const base = "b".repeat(3900);
     const rpc = vi.fn(async (name: string, _args?: unknown) =>
-      name === "create_design_screen_generate_task" ? { data: { id: taskId }, error: null } : { data: null, error: null });
+      name === "create_design_screen" ? { data: { id: screenId }, error: null } : name === "create_design_screen_generate_task" ? { data: { id: taskId }, error: null } : { data: null, error: null });
     mocks.createClient.mockResolvedValue({ rpc });
 
-    await generateDesignScreen({ roomId, screenId, instruction: base });
+    await generateDesignScreen({ roomId, instruction: base });
 
     expect(rpc).toHaveBeenCalledWith("create_design_screen_generate_task", expect.objectContaining({
       target_instruction: base,
@@ -478,13 +492,14 @@ describe("design screen generation actions", () => {
   it("never adds Apple rules, even for an iPhone target", async () => {
     mocks.loadTasteBoard.mockResolvedValue(BOARD);
     const rpc = vi.fn(async (name: string, _args?: unknown) => {
+      if (name === "create_design_screen") return { data: { id: screenId }, error: null };
       if (name === "create_design_screen_generate_task") return { data: { id: taskId }, error: null };
       if (name === "set_design_generation_user_prompt") return { data: null, error: null };
       throw new Error(`unexpected rpc ${name}`);
     });
     mocks.createClient.mockResolvedValue({ rpc });
 
-    await generateDesignScreen({ roomId, screenId, instruction: "an iPhone login screen" });
+    await generateDesignScreen({ roomId, instruction: "an iPhone login screen" });
 
     const instruction = (
       rpc.mock.calls.find(([name]) => name === "create_design_screen_generate_task")?.[1] as

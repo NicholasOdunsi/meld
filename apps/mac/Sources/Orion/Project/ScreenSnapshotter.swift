@@ -42,6 +42,15 @@ extension ScreenSnapshotter {
     /// A picture of a running page. The page's scripts run, so a React or pasted screen shows what
     /// it draws, not its source. Waits for the page's own `ready` message, then lets it settle.
     static func renderLive(document: String, size: CGSize) async -> NSImage? {
+        await withLivePage(document: document, size: size) { view in
+            let snapshot = WKSnapshotConfiguration()
+            snapshot.rect = CGRect(origin: .zero, size: size)
+            return try? await view.takeSnapshot(configuration: snapshot)
+        }
+    }
+
+    static func withLivePage<T>(document: String, size: CGSize,
+                                read: @MainActor (WKWebView) async -> T?) async -> T? {
         let ready = LiveReadyHandler()
         let configuration = WKWebViewConfiguration()
         configuration.preferences.minimumFontSize = 0
@@ -67,9 +76,7 @@ extension ScreenSnapshotter {
         guard await waiter.finished(timeout: .seconds(10)) else { return nil }
         await ready.wait(timeout: .seconds(3))
         try? await Task.sleep(for: .milliseconds(400))
-        let snapshot = WKSnapshotConfiguration()
-        snapshot.rect = CGRect(origin: .zero, size: size)
-        return try? await view.takeSnapshot(configuration: snapshot)
+        return await read(view)
     }
 }
 

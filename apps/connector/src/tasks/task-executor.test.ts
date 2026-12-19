@@ -44,8 +44,6 @@ import {
   USER_FLOW_GENERATE_SYSTEM_PROMPT,
 } from "./user-flow-generate-prompt";
 import {
-  DESIGN_SCREEN_GENERATE_PROMPT_VERSION,
-  DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA,
   buildDesignScreenSystemPrompt,
 } from "./design-screen-generate-prompt";
 import {
@@ -159,7 +157,6 @@ const DISTILL_RESULT = {
   ],
 };
 
-const SCREEN_BATCH_RESULT = { screens: [SCREEN_RESULT] };
 
 function roomContext(
   overrides: Partial<AIContextPackage> = {},
@@ -709,9 +706,61 @@ describe("task executor", () => {
     );
   });
 
-  it("generates a validated design screen batch with the hydrated prompt", async () => {
+  it.each(["stale", "image-only", "oversized"])("rejects %s selections before provider execution", async reason => {
+    const provider = reason === "stale" ? "codex" : "deepseek";
+    const adapter = recordingAdapter(provider, []);
+    const { executor, created } = executorWith({ [provider]: adapter });
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const context = roomContext({
+      kind: "design_screen_generate",
+      designScreen: {
+        screenId: id, baseVersionId: id, flowNodeId: null,
+        currentVersion: {
+          id, markup: "", styles: "", actions: [], sourceKind: "html", entry: "index.html",
+          files: { "index.html": "<p>Saved</p>" + (reason === "oversized" ? "x".repeat(100000) : "") },
+        },
+        editContext: { circles: [{ jpeg: "/9j/AA==", elements: reason === "image-only" ? [] : [{
+          snippet: reason === "stale" ? "<p>Old</p>" : "<p>Saved</p>",
+          path: [0], bounds: { x: 0, y: 0, width: 20, height: 16 },
+        }] }] },
+      },
+    });
+    await expect(executor.execute({ ...payload({ provider }), context }, undefined, () => {}))
+      .rejects.toMatchObject({ code: "malformed_output" });
+    expect(created).toHaveLength(0);
+    expect(adapter.requests).toHaveLength(0);
+  });
+
+  it("hydrates the pinned Canvas source and sends circles as images alongside the verbatim request", async () => {
+    const edits = [{ path: "App.tsx", before: "Save", after: "Send" }];
+    const codex = recordingAdapter("codex", [{ type: "completed", result: { edits } }]);
+    const { executor } = executorWith({ codex });
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const context = roomContext({
+      kind: "design_screen_generate",
+      instruction: "Only change Save to Send",
+      designScreen: {
+        screenId: id, baseVersionId: id, flowNodeId: null,
+        currentVersion: {
+          id, markup: "", styles: "", actions: [], screenKey: "checkout",
+          sourceKind: "react", entry: "App.tsx", files: { "App.tsx": "<button>Save</button>" },
+        },
+        editContext: { brief: "Change label", circles: [{ elements: [], jpeg: "/9j/AA==" }] },
+      },
+    });
+    const result = await executor.execute({ ...payload(), context }, undefined, () => {});
+    expect(result.payload).toMatchObject({ baseVersionId: id, edits, screens: [{ screenKey: "checkout" }] });
+    const request = codex.requests[0];
+    expect(request.images).toEqual(["/9j/AA=="]);
+    expect(request.prompt).toContain(context.instruction);
+    expect(request.systemPrompt).toContain("<button>Save</button>");
+    expect(request.systemPrompt).toContain("Change label");
+    expect(request.systemPrompt).not.toMatch(/polish|depth|9j/);
+  });
+
+  it("patches just the requested legacy markup with the hydrated prompt", async () => {
     const codex = recordingAdapter("codex", [
-      { type: "completed", result: SCREEN_BATCH_RESULT },
+      { type: "completed", result: { edits: [{ path: "markup", before: "Old", after: "New" }] } },
     ]);
     const { executor, created } = executorWith({ codex });
     const context = roomContext({
@@ -751,18 +800,18 @@ describe("task executor", () => {
       executor.execute({ ...payload(), context }, undefined, () => {}),
     ).resolves.toEqual({
       kind: "design_screen_generate",
-      payload: SCREEN_BATCH_RESULT,
+      payload: { screens: [{ markup: "<h1>New screen</h1>", styles: "h1{font-weight:600}", script: null, actions: context.designScreen?.currentVersion?.actions }] },
       partial: false,
     });
     expect(codex.requests[0]).toMatchObject({
       kind: "design_screen_generate",
       systemPrompt: buildDesignScreenSystemPrompt(context),
       prompt: renderRoomContextPrompt(
-        buildProductAgentInput(context, DESIGN_SCREEN_GENERATE_PROMPT_VERSION),
+        buildProductAgentInput(context, "design-screen-edit-v1"),
       ),
     });
     expect(created[0]?.contents.responseSchema).toEqual(
-      DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA,
+      expect.objectContaining({ required: ["edits"] }),
     );
   });
 

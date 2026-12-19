@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { TaskErrorCode } from "@meld/contracts";
 import { taskChildEnvironment } from "../security/child-environment";
 import { ProcessRunError } from "./process-runner";
@@ -38,6 +40,7 @@ const PROVIDER = "codex" as const;
 function codexArguments(
   request: ProviderAdapterRequest,
   fullPrompt: string,
+  images: string[],
 ): string[] {
   return [
     ...(request.webSearch ? ["--search"] : []),
@@ -55,6 +58,9 @@ function codexArguments(
       : RELEASES.providers.codex.defaultModel,
     "--output-schema",
     request.workspace.responseSchemaFile,
+    // --image accepts multiple values. Terminate options before the stdin marker.
+    ...images.map(path => `--image=${path}`),
+    ...(images.length ? ["--"] : []),
     fullPrompt,
   ];
 }
@@ -86,9 +92,17 @@ export function createCodexAdapter(
 
       let result;
       try {
+        const images = await Promise.all((request.images ?? []).map(async (image, index) => {
+          const path = join(request.workspace.directory, `circle-${index}.jpg`);
+          await writeFile(path, Buffer.from(image, "base64"), { mode: 0o600, flag: "wx" });
+          return path;
+        }));
+        // A file-backed screen can exceed the OS argument length limit.
+        const pipe = images.length > 0 || Buffer.byteLength(fullPrompt) > 100_000;
         result = await processRunner.run({
           executable,
-          args: codexArguments(request, fullPrompt),
+          args: codexArguments(request, pipe ? "-" : fullPrompt, images),
+          stdin: pipe ? fullPrompt : undefined,
           cwd: request.workspace.directory,
           env: taskChildEnvironment(
             paths,

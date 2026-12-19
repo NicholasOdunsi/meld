@@ -1,5 +1,5 @@
 "use server";
-import { ProviderSchema } from "@meld/contracts";
+import { ProviderSchema, ScreenEditContextSchema } from "@meld/contracts";
 import {
   SketchLayoutSchema,
   combineInstructionWithBlocks,
@@ -25,6 +25,7 @@ const GenerateInput = z.object({
   roomId: z.string().uuid(),
   proposalMessageId: z.string().uuid().optional(),
   screenId: z.string().uuid().optional(),
+  editContext: ScreenEditContextSchema.optional(),
   name: z.string().trim().min(1).max(120).optional(),
   instruction: z.string().trim().min(1).max(4000),
   provider: ProviderSchema.optional(),
@@ -45,7 +46,7 @@ export async function generateDesignScreen(
   input: z.input<typeof GenerateInput>,
 ): Promise<GenerateDesignScreenResult> {
   const parsed = GenerateInput.safeParse(input);
-  if (!parsed.success) return { status: "error", message: GENERATION_ERROR };
+  if (!parsed.success || (parsed.data.editContext && !parsed.data.screenId)) return { status: "error", message: GENERATION_ERROR };
   const layoutBlock = parsed.data.layout ? formatSketchLayoutForPrompt(parsed.data.layout) : "";
   const contextBlock = parsed.data.context
     ? formatScreenGenerationContext(parsed.data.context)
@@ -69,22 +70,25 @@ export async function generateDesignScreen(
       return await fakeGenerateDesignScreen({ ...parsed.data, instruction });
     }
     const supabase = await createClient(new Headers());
-    // Best-effort: both loaders return empty on any problem. composeInstruction
-    // keeps the owner's words whole and drops inspiration before taste.
-    const [board, picks] = await Promise.all([
-      loadTasteBoard(supabase, parsed.data.roomId),
-      loadInspirationPicks(supabase, {
-        roomId: parsed.data.roomId,
-        instruction: parsed.data.instruction,
-        screenName: parsed.data.name ?? null,
-      }),
-    ]);
-    const taskInstruction = composeInstruction({
-      base: instruction,
-      tasteBlock: formatTasteBlock(board),
-      craftBlock: formatCraftRulesBlock(board),
-      inspiration: picks,
-    });
+    let taskInstruction = parsed.data.instruction;
+    if (!parsed.data.screenId) {
+      // Best-effort: both loaders return empty on any problem. composeInstruction
+      // keeps the owner's words whole and drops inspiration before taste.
+      const [board, picks] = await Promise.all([
+        loadTasteBoard(supabase, parsed.data.roomId),
+        loadInspirationPicks(supabase, {
+          roomId: parsed.data.roomId,
+          instruction: parsed.data.instruction,
+          screenName: parsed.data.name ?? null,
+        }),
+      ]);
+      taskInstruction = composeInstruction({
+        base: instruction,
+        tasteBlock: formatTasteBlock(board),
+        craftBlock: formatCraftRulesBlock(board),
+        inspiration: picks,
+      });
+    }
 
     if (parsed.data.proposalMessageId) {
       const { data, error } = await supabase.rpc("start_design_proposal", {
@@ -121,10 +125,13 @@ export async function generateDesignScreen(
       target_instruction: taskInstruction,
     };
     if (parsed.data.model) rpcParams.target_model = parsed.data.model;
-    const { data, error } = await supabase.rpc(
-      "create_design_screen_generate_task",
-      rpcParams,
-    );
+    const { data, error } = parsed.data.editContext
+      ? await supabase.rpc("create_design_screen_edit_task", {
+          ...rpcParams,
+          target_model: parsed.data.model ?? null,
+          target_edit_context: parsed.data.editContext,
+        })
+      : await supabase.rpc("create_design_screen_generate_task", rpcParams);
     const task = TaskRow.safeParse(data); // jsonb object, not a row array
     if (error || !task.success) return { status: "error", message: GENERATION_ERROR };
     // Persist the user's RAW words (pre layout/context blocks) so the Agents

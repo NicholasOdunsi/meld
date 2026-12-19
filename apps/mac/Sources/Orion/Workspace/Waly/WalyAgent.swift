@@ -16,6 +16,7 @@ enum WalyAgent {
             !Task.isCancelled && !waly.isStopped(session)
                 && frame.visibleStream?.roomID == roomID && frame.currentProject?.id == projectID
         }
+        var multipleSteps = WalyAgentLoop.hasSeveralParts(request)
         let stop = await WalyAgentLoop.run(
             request: request,
             snapshot: { snapshot(roomID: roomID, projectID: projectID, frame: frame, model: model, waly: waly,
@@ -27,14 +28,16 @@ enum WalyAgent {
                 let planned = await frame.routeWalyStep(request: request, snapshot: snapshot,
                                                         historyJSON: historyJSON, roomID: roomID, check: check)
                 if let planned {
+                    multipleSteps = multipleSteps || planned.steps.count > 1 || !history.isEmpty
                     let tools = planned.steps.map(\.tool).joined(separator: ", ")
                     WalyDebugLog.write("agent say=\(planned.say ?? "") steps=\(tools) done=\(planned.done)")
                 }
                 return planned
             },
             perform: { step in
-                await perform(step, request: request, session: session, roomID: roomID, projectID: projectID,
-                              frame: frame, model: model, waly: waly, marks: marks, stillWanted: stillWanted)
+                await perform(step, request: request, multipleSteps: multipleSteps, session: session, roomID: roomID, projectID: projectID,
+                              frame: frame, model: model, waly: waly, circles: circles.isEmpty ? pointedAt.map { [$0] } ?? [] : circles,
+                              marks: marks, stillWanted: stillWanted)
             },
             say: { text in
                 guard !waly.isStopped(session) else { return }
@@ -184,9 +187,9 @@ enum WalyAgent {
         ))
     }
 
-    private static func perform(_ step: WalyAgentStep, request: String, session: Int, roomID: String,
+    private static func perform(_ step: WalyAgentStep, request: String, multipleSteps: Bool, session: Int, roomID: String,
                                 projectID: String, frame: FrameModel, model: WorkspaceModel, waly: WalyController,
-                                marks: [WalyElementEditor.Mark], stillWanted: () -> Bool) async -> WalyStepEffect {
+                                circles: [WalyCircle], marks: [WalyElementEditor.Mark], stillWanted: () -> Bool) async -> WalyStepEffect {
         guard stillWanted() else { return .cancelled }
         let undoBefore = model.walyDocUndo?.applied.id
         switch step {
@@ -247,8 +250,9 @@ enum WalyAgent {
             guard await reserve(step, session: session, title: screen.name, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
-            await WalyDesign.generate(brief, title: nil, screen: screen, roomID: roomID, frame: frame,
-                                      model: model, waly: waly, session: session, reports: false)
+            await WalyDesign.generate(request, title: nil, screen: screen, roomID: roomID, frame: frame,
+                                      model: model, waly: waly, session: session, reports: false,
+                                      brief: brief, circles: circles, stepScoped: multipleSteps)
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
                            name: screen.name, focus: .screen(screen.id))
         case .makeBoard(let brief, let title):

@@ -6,6 +6,7 @@ import WebKit
 /// The rect is in workspace coordinates; each pane converts it to its own.
 struct WalyPaneCapture {
     var screenID: (@MainActor (CGPoint) async -> String?)? = nil
+    var selection: (@MainActor (CGRect, String) async -> ScreenCircle?)? = nil
     let capture: @MainActor (CGRect) async -> (png: Data?, detail: String?)
 }
 
@@ -61,8 +62,14 @@ enum WalyCapture {
             let resolved = screenIDs(of: context.things)
             let ids = resolved.isEmpty ? (screenID.map { [$0] } ?? []) : resolved
             WalyDebugLog.write("circle on \(tool.rawValue): stroke=\(describe(rect)) registered=\(model.captures[tool] != nil) detail=\(captured.detail ?? "none") picture=\(captured.png?.count ?? 0)B")
-            result.append((circle: WalyCircle(tool: tool, detail: captured.detail ?? (ids.isEmpty ? nil : "design screen"),
-                                              screenID: ids.first, screenIDs: ids),
+            var circle = WalyCircle(tool: tool, detail: captured.detail ?? (ids.isEmpty ? nil : "design screen"),
+                                    screenID: ids.first, screenIDs: ids)
+            for id in ids {
+                let hit = await model.captures[tool]?.selection?(rect, id)
+                circle.selections[id.lowercased()] = ScreenCircle(
+                    elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)
+            }
+            result.append((circle: circle,
                            png: captured.png, things: context.things, taskID: context.taskID, live: context.live))
         }
         return result
@@ -83,7 +90,13 @@ enum WalyCapture {
         WalyDebugLog.write("pointer on \(tool.rawValue) at \(Int(point.x)),\(Int(point.y)): detail=\(captured.detail ?? "none")")
         guard captured.detail != nil || captured.png != nil || !ids.isEmpty else { return nil }
         let detail = captured.detail ?? (ids.isEmpty ? nil : "design screen")
-        return (WalyCircle(tool: tool, detail: detail, screenID: ids.first, screenIDs: ids), captured.png)
+        var circle = WalyCircle(tool: tool, detail: detail, screenID: ids.first, screenIDs: ids)
+        for id in ids {
+            let hit = await capture.selection?(pointerArea(around: point), id)
+            circle.selections[id.lowercased()] = ScreenCircle(
+                elements: hit?.elements ?? [], jpeg: captured.png.flatMap(thumbnail) ?? hit?.jpeg)
+        }
+        return (circle, captured.png)
     }
 
     /// A small picture around the wand; its centre is the wand itself.
@@ -204,12 +217,12 @@ enum WalyCapture {
     }
 
     @MainActor
-    private static func board(in frame: FrameModel) -> BoardStore? {
+    static func board(in frame: FrameModel) -> BoardStore? {
         guard let roomID = frame.visibleStream?.roomID else { return nil }
         return frame.boardStore(for: roomID)
     }
 
-    private static func sceneRect(_ view: CGRect, camera: BoardCamera) -> CGRect {
+    static func sceneRect(_ view: CGRect, camera: BoardCamera) -> CGRect {
         let origin = camera.toScene(view.origin)
         let zoom = camera.zoom
         guard zoom > 0 else { return .null }
@@ -217,7 +230,7 @@ enum WalyCapture {
     }
 
     /// View points of `view` with `frame`'s origin removed, then divided by `zoom` (page CSS pixels when `zoom` is the camera zoom).
-    private static func scaled(_ view: CGRect, from frame: CGRect, by zoom: Double) -> CGRect {
+    static func scaled(_ view: CGRect, from frame: CGRect, by zoom: Double) -> CGRect {
         let scale = max(zoom, 0.01)
         return CGRect(
             x: (view.minX - frame.minX) / scale, y: (view.minY - frame.minY) / scale,

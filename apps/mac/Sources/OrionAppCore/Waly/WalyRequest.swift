@@ -1,5 +1,23 @@
 import Foundation
 
+public struct ScreenCircle: Equatable, Sendable, Codable {
+    public struct Element: Equatable, Sendable, Codable {
+        public struct Bounds: Equatable, Sendable, Codable {
+            public let x, y, width, height: Double
+        }
+        public let path: [Int]
+        public let bounds: Bounds
+        public var snippet: String
+        public let src: String?
+    }
+    public let elements: [Element]
+    public let jpeg: String?
+    public init(elements: [Element], jpeg: String?) {
+        self.elements = elements
+        self.jpeg = jpeg
+    }
+}
+
 /// Something the user circled while talking: which pane, and what was under it if known.
 public struct WalyCircle: Equatable, Sendable {
     public let tool: WorkspaceTool
@@ -7,6 +25,7 @@ public struct WalyCircle: Equatable, Sendable {
     public let screenID: String?
     /// Every design screen this circle covers. Empty means `screenID` is the only one, when it is set.
     public let screenIDs: [String]
+    public var selections: [String: ScreenCircle] = [:]
 
     public init(tool: WorkspaceTool, detail: String?, screenID: String? = nil, screenIDs: [String] = []) {
         self.tool = tool
