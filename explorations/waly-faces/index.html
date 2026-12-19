@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="conductor-embed-aspect" content="2:1">
+<meta name="conductor-theme" content="none">
+<title>Waly · Face studies</title>
+<style>
+/* Web pasteTheme, meld-mark.svg and meld-bot.svg, plus native OrionColor. */
+:root {
+  --color-accent:#00e1f3; --color-ink:#1e293b; --color-paper:#f1f0ed;
+  --color-focus:#5151fc; --color-danger:#fc032d; --color-success:#085e55;
+  --color-blush:#ffc0ff; --color-white:#fff; --color-surface:#f9f9f9;
+  --color-muted:color-mix(in srgb,var(--color-ink) 73%,white);
+  --color-line:color-mix(in srgb,var(--color-ink) 14%,white);
+  --spacing-edge:2.5cqw; --radius-pill:99em;
+}
+* {box-sizing:border-box}
+body {margin:0; background:var(--color-paper); color:var(--color-ink); font-family:system-ui,sans-serif;
+  min-height:100svh; display:grid; place-items:center}
+main {width:min(100vw,200svh); container-type:inline-size}
+header,footer,nav {display:flex; align-items:center}
+header,footer {padding-inline:var(--spacing-edge); height:7.5cqw; justify-content:space-between}
+h1 {font-size:3.35cqw; letter-spacing:-.055em; margin:0}
+small {font-size:2.3cqw; font-weight:450; color:var(--color-muted); letter-spacing:-.03em}
+button {background:none; border:0; font:inherit; color:inherit; cursor:pointer; border-radius:var(--radius-pill); padding:0}
+button:hover {background:var(--color-white)}
+button:focus-visible, g[role=button]:focus-visible {outline:.25cqw solid var(--color-focus)}
+#play {background:var(--color-ink); color:white; display:grid; place-items:center; width:4.9cqw; aspect-ratio:1}
+#play svg {width:42%; fill:currentColor}
+nav {justify-content:space-between; flex:1; margin-left:1cqw}
+nav button {font-size:1.94cqw; font-weight:520; padding:.92cqw .9cqw; letter-spacing:-.035em}
+nav button[aria-pressed=true] {background:var(--color-accent)}
+#back {font-size:2cqw; font-weight:550; padding:.6cqw 1.5cqw; background:white}
+#sheet {width:100%; display:block; fill:currentColor; background:var(--color-surface)}
+.ink {fill:var(--color-ink)}
+.cyan {fill:var(--color-accent)}
+.white {fill:white}
+.line {stroke:var(--color-ink);stroke-width:4;stroke-linejoin:round;stroke-linecap:round}
+.pen {fill:none;stroke:currentColor;stroke-width:3.6;stroke-linecap:round;stroke-linejoin:round}
+.name {font-weight:660;letter-spacing:-.04em}
+.number {font-family:ui-monospace,monospace;fill:var(--color-muted)}
+.tile {cursor:pointer}
+.tile:hover .name {fill:var(--color-focus)}
+.tile:hover .wash {opacity:.06}
+.motion,.blink,.gaze,.pupil,.signal,.jelly,.step {transform-box:fill-box;transform-origin:center}
+.idle .motion {animation:float 3.6s ease-in-out infinite}
+.idle .blink,.thinking .blink {animation:blink 3.7s infinite}
+.listening .motion {animation:nod 1.5s ease-in-out infinite}
+.listening .signal {animation:wave .72s ease-in-out infinite alternate}
+.thinking .pupil {animation:look 2.5s ease-in-out infinite}
+.thinking .signal {animation:dot 1.2s infinite}
+.editing .motion {animation:tap .72s ease-in-out infinite}
+.editing .pupil {animation:scan 1.6s infinite}
+.click .motion {animation:press 1.6s infinite}
+.click .signal {animation:ring 1.6s infinite}
+.done .motion {animation:jump 2.2s infinite}
+.asking .motion {animation:tilt 2.6s ease-in-out infinite}
+.error .motion {animation:shake 2.3s infinite}
+.jelly {animation:breathe 2.8s ease-in-out infinite}
+.step {animation:step 2s steps(2) infinite}
+@keyframes step {50% {transform:translateY(-3%)}}
+@keyframes breathe {50% {transform:scale(1.035,.94)}}
+@keyframes float {50% {transform:translateY(-4%)}}
+@keyframes blink {0%,44%,49%,100% {transform:scaleY(1)} 46% {transform:scaleY(.07)}}
+@keyframes nod {50% {transform:rotate(-6deg) translateY(3%)}}
+@keyframes wave {to {transform:scaleY(.45)}}
+@keyframes dot {35% {transform:translateY(-95%);opacity:.5}}
+@keyframes look {35%,65% {transform:translateX(-7%)}}
+@keyframes scan {0%,92%,100% {transform:translateX(-4%)} 80% {transform:translateX(5%)}}
+@keyframes tap {50% {transform:translateY(3%) rotate(-2deg)}}
+@keyframes press {30%,45% {transform:translate(-6%,6%) scale(.94)}}
+@keyframes ring {0%,29% {opacity:0;transform:scale(.2)} 33% {opacity:1} 80%,100% {opacity:0;transform:scale(1.5)}}
+@keyframes jump {15% {transform:scale(1.08,.9)} 32% {transform:translateY(-12%) rotate(6deg)} 48% {transform:translateY(0)}}
+@keyframes tilt {35%,75% {transform:rotate(12deg)}}
+@keyframes shake {5%,15% {transform:translateX(-5%)} 10%,20% {transform:translateX(5%)} 25% {transform:none}}
+.paused * {animation-play-state:paused!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Waly <small id="title"> / Face studies</small></h1><button id="back" hidden>← All faces</button>
+<small id="hint">Select a face to expand ↗</small></header>
+<svg id="sheet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 350" aria-label="Waly expressions and live button edits"></svg>
+<footer><button id="play"></button><nav aria-label="Expression"></nav></footer>
+</main>
+<script>
+const names = ['Pip','Puddle','Fold','Peek']
+const states = ['Idle','Listening','Thinking','Editing','Click','Done','Asking','Error']
+const sheet = document.querySelector('#sheet')
+const nav = document.querySelector('nav')
+const play = document.querySelector('#play')
+const back = document.querySelector('#back')
+let selected = -1, state = 0, elapsed = 0
+let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// Each drawing has a local origin between the eyes. The target sits below left.
+function silhouette(i) {
+  const pin = 'M-42 38 Q-37 24 -42 13 C-56 -24 -26 -36 3 -36 C35 -36 48 -25 47 -2 C46 23 27 31 1 30 Q-15 29 -22 26 Z'
+  return [
+    `<path class="cyan" transform="translate(1 6)" d="${pin}"/><path class="white line" d="${pin}"/>`,
+    `<path class="cyan jelly" d="M-49 2 C-46 -23 -28 -42 -3 -41 C18 -40 24 -25 38 -15 C56 -2 54 26 29 33 C8 39 -4 32 -20 35 C-43 39 -53 23 -49 2Z"/>
+    <path stroke="var(--color-blush)" stroke-width="6" stroke-linecap="round" d="M-31 10h7 M25 10h7"/>`,
+    `<g class="step"><path class="ink" d="M-48 -20h7v-8h9v-7h64v7h9v8h7v40h-7v8h-9v7h-64v-7h-9v-8h-7Z"/>
+    <path class="cyan" d="M-40 -20h8v-7h14v6h-8v6h-7v5h-7Z M40 20h-8v7H18v-6h8v-6h7v-5h7Z"/></g>`,
+    ''
+  ][i]
+}
+
+function expression(i,s) {
+  const pixel = i===2, bare = i===3, big = i===0 || bare
+  const [dx,dy] = [[0,0],[-2,0],[4,-3],[-4,4],[-5,4],[0,0],[2,-2],[0,1]][s]
+  const eyes = [-1,1].map(side=>{
+    const x = side*(bare?20:pixel?15:14)
+    const y = (s===6?side*2:0) - (i===0?3:0)
+    let eye
+    if (bare && s===4 && side===1) {
+      eye = '<path class="pen" style="stroke-width:6" d="M14 -11L-11 1L14 11"/>'
+    } else if (s===5 || (s===4 && side===1)) {
+      eye = `<path class="pen" style="stroke-width:${bare?7:4.5}" d="${pixel?'M-7 1v-6H7v6':bare?'M-13 3Q0 -16 13 3':'M-8 0Q0 -12 8 0'}"/>`
+    } else if (s===7 && !bare) {
+      eye = '<path class="pen" d="M-5 -6L5 4M5 -6L-5 4"/>'
+    } else if (big) {
+      const r = bare?22:11.5
+      eye = `<ellipse class="white line" rx="${r}" ry="${r+(bare?5:1)}"/>
+        <g class="pupil"><circle class="ink" cx="${dx*(bare?1.7:1)}" cy="${dy*(bare?1.7:1)}" r="${bare?11:5.8}"/>
+        ${bare?`<circle fill="var(--color-accent)" cx="${dx*1.7+3}" cy="${dy*1.7-4}" r="3.6"/>`:''}</g>`
+    } else {
+      eye = `<rect class="pupil" x="${dx-5}" y="${dy-10}" width="10" height="${s===3?14:18}" rx="${pixel?0:5}" fill="currentColor"/>`
+    }
+    const brow = [1,2,3,6,7].includes(s) || bare
+    const by = bare?-34:big?-19:pixel?-19:-18
+    const angle = [0,12,0,-22,0,14,24,28][s]*side
+    return `<g transform="translate(${x} ${y})"><g class="blink">${eye}</g>
+      ${brow?`<path class="pen" transform="translate(0 ${by+(s===6?side*4:0)}) rotate(${angle})" d="${pixel?'M-5 0h10':'M-6 0Q0 -3 6 0'}"/>`:''}</g>`
+  }).join('')
+  const mouth = ['M-7 16Q0 22 8 16','M-3 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0','M-7 16l6 -1','M-8 17h9','M-7 14q5 6 12 0','M-10 10Q0 26 10 10Z','M-5 19q4 -5 10 -2','M-9 17q9 -10 18 0'][s]
+  const pixels = ['M-7 12v4H7v-4','M-2 12h4v5h-4Z','M-6 13h6','M-8 15h10','M-6 11v5h11','M-9 9v6H9V9','M-6 16v-4H4','M-7 17v-5H7v5'][s]
+  return `<g style="color:var(--color-${pixel?'white':'ink'})">${eyes}${bare?'':`<path class="pen" d="${pixel?pixels:mouth}"/>`}</g>`
+}
+
+function cue(s) {
+  const bars = [11,23,15].map((h,j)=>`<rect class="signal" x="${j*7}" y="${-h/2}" width="4" height="${h}" rx="2" style="animation-delay:-${j*.23}s"/>`).join('')
+  return ['',`<g transform="translate(-72 -6)" fill="var(--color-focus)">${bars}</g>`,
+    [0,1,2].map(j=>`<circle class="signal" cx="${26+11*j}" cy="-41" r="3.5" fill="var(--color-focus)" style="animation-delay:${j*.16}s"/>`).join(''),
+    '<path stroke="var(--color-focus)" stroke-width="4" stroke-linecap="round" d="M-55 25v15m-10 0h5"/>',
+    '<circle class="signal" cx="-50" cy="39" r="15" fill="none" stroke="var(--color-focus)" stroke-width="3"/><circle cx="-50" cy="39" r="4" fill="var(--color-focus)"/>',
+    '<path class="pen" style="color:var(--color-success);stroke-width:5" d="M40 -32l6 6 12 -14"/>',
+    '<text x="44" y="-22" font-size="30" font-weight="750" fill="var(--color-focus)">?</text>',
+    '<text x="48" y="-19" font-size="32" font-weight="800" fill="var(--color-danger)">!</text>'][s]
+}
+
+function face(i,s,mini=false) {
+  return `<g class="${states[s].toLowerCase()}"><g class="motion">${silhouette(i)}${expression(i,s)}</g>${mini?'':cue(s)}</g>`
+}
+
+// The edit stays visible while the larger samples cycle in sync.
+function edit(i,x,y,scale=1) {
+  return `<g transform="translate(${x} ${y}) scale(${scale})">
+    <rect x="-76" y="-27" width="152" height="54" rx="15" stroke="var(--color-focus)" fill="none" stroke-width="2"/>
+    <rect x="-71" y="-22" width="142" height="44" rx="10" class="ink"/>
+    <text class="white copy" font-size="20" font-weight="550" text-anchor="middle" y="7">Save draft</text>
+    <path class="caret" d="M0 -11v22" stroke="var(--color-accent)" stroke-width="2"/>
+    <g transform="translate(86 -39) scale(.43)">${face(i,3,true)}</g>
+  </g>`
+}
+function render() {
+  const all = selected<0
+  back.hidden = all
+  document.querySelector('#hint').hidden = !all
+  document.querySelector('#title').textContent = ' / '+(all?'Face studies':names[selected])
+  if(all) {
+    sheet.innerHTML = names.map((name,i)=>`
+      <g class="tile" role="button" tabindex="0" aria-label="Expand ${name}" transform="translate(${i*250} 0)">
+      <rect class="wash cyan" width="250" height="350" opacity="0"/>
+      ${i?'<path stroke="var(--color-line)" d="M0 0V350"/>':''}
+      <text x="22" y="40" class="number" font-size="17">0${i+1}</text>
+      <text x="125" y="41" text-anchor="middle" class="name" font-size="25">${name}</text>
+      <g class="sample" transform="translate(125 142) scale(1.36)"></g>
+      ${edit(i,115,289)}
+      </g>`).join('')
+    sheet.querySelectorAll('.tile').forEach((tile,i)=>{
+      tile.onclick = ()=>{ selected=i; render(); back.focus() }
+      tile.onkeydown = e=>{ if(['Enter',' '].includes(e.key)){ e.preventDefault(); tile.onclick() } }
+    })
+  } else {
+    sheet.innerHTML = states.map((label,s)=>`
+      <g transform="translate(${s%4*182+91} ${Math.floor(s/4)*175+78})">
+      <rect class="highlight cyan" x="-85" y="-72" width="170" height="163" rx="18"/>
+      ${face(selected,s)}
+      <text text-anchor="middle" y="72" font-size="20">${label}</text></g>`).join('')+
+      `<path stroke="var(--color-line)" d="M730 0V350"/>
+      <text x="865" y="65" class="name" font-size="25" text-anchor="middle">Live edit</text>
+      ${edit(selected,855,182,1.1)}
+      <text x="865" y="279" font-size="19" text-anchor="middle" fill="var(--color-muted)">Button label</text>`
+  }
+  update()
+  type()
+}
+function update() {
+  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i,state))
+  sheet.querySelectorAll('.highlight').forEach((g,i)=>g.setAttribute('opacity',i===state ? .12 : 0))
+  Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',i===state))
+}
+function type() {
+  const n = Math.floor(elapsed/180)%22
+  const label = 'Save draft'.slice(0, Math.max(4,Math.min(10,n+1)))
+  sheet.querySelectorAll('.copy').forEach(t=>{
+    t.textContent = label
+    const caret = t.nextElementSibling
+    caret.setAttribute('transform',`translate(${t.getComputedTextLength()/2+3} 0)`)
+    caret.setAttribute('opacity',n<10 || n%6<3?1:0)
+  })
+}
+function playback() {
+  document.body.classList.toggle('paused',!playing)
+  play.setAttribute('aria-label',playing?'Pause animations':'Play animations')
+  play.innerHTML = `<svg viewBox="0 0 16 16"><path d="${playing?'M2 1h4v14H2zM10 1h4v14h-4z':'M3 1l12 7-12 7z'}"/></svg>`
+}
+let cycle = true, ticks = 0
+states.forEach((label,i)=>{
+  const b = document.createElement('button')
+  b.textContent=label
+  b.onclick=()=>{cycle=i===state && !cycle;state=i;ticks=0;update()}
+  nav.append(b)
+})
+play.onclick=()=>{playing=!playing;cycle=true;ticks=0;playback()}
+back.onclick=()=>{const i=selected;selected=-1;render();sheet.querySelectorAll('.tile')[i].focus()}
+document.onkeydown=e=>{if(e.key==='Escape' && selected>=0)back.click()}
+render()
+playback()
+setInterval(()=>{
+  if(!playing || document.hidden)return
+  elapsed+=180
+  type()
+  if(cycle && ++ticks===16){ticks=0;state=(state+1)%states.length;update()}
+},180)
+</script>
+</main>
+</body>
+</html>
