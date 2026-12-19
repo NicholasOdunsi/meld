@@ -2,7 +2,9 @@ export type Viewport = { scrollX: number; scrollY: number; zoom: number; width: 
 export type Point = { x: number; y: number };
 type Bounds = { x: number; y: number; width: number; height: number };
 
-const MIN_ZOOM = 0.1;
+// 1%, so a big board can be pulled all the way out. Excalidraw's own floor is
+// patched to match (patches/@excalidraw__excalidraw@0.18.1.patch).
+export const MIN_ZOOM = 0.01;
 const MAX_ZOOM = 30;
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
@@ -31,14 +33,15 @@ export function zoomAnchor(frames: readonly (Bounds | null | undefined)[], view:
   return x >= 0 && x <= view.width && y >= 0 && y <= view.height ? { x, y } : undefined;
 }
 
-// Excalidraw 0.18's ctrl+wheel step (App.handleWheel), so a pinch over a live screen zooms
-// exactly as it does over empty board.
+// Excalidraw 0.18's ctrl+wheel step (App.handleWheel, as patched), so a pinch over a live screen
+// zooms exactly as it does over empty board. Below 100% the step is a share of the zoom rather than a
+// fixed 10 points, so zooming out stays smooth all the way down instead of jumping to the floor.
 const WHEEL_MAX_STEP = 10;
 export function wheelZoom(zoom: number, deltaY: number): number {
   const sign = Math.sign(deltaY);
   const absDelta = Math.abs(deltaY);
   const delta = absDelta > WHEEL_MAX_STEP ? WHEEL_MAX_STEP * sign : deltaY;
-  const next = zoom - delta / 100 + Math.log10(Math.max(1, zoom)) * -sign * Math.min(1, absDelta / 20);
+  const next = zoom - (delta / 100) * Math.min(1, zoom) + Math.log10(Math.max(1, zoom)) * -sign * Math.min(1, absDelta / 20);
   return clampZoom(Math.round(next * 1e6) / 1e6);
 }
 
