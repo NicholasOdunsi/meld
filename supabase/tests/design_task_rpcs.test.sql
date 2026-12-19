@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(37);
+select plan(38);
 
 select has_table(
   'public'::name,
@@ -450,6 +450,9 @@ select is(
   0,
   'an outsider cannot read the narrow profile result'
 );
+
+select ok(not has_table_privilege('authenticated', 'public.design_screen_edit_contexts', 'select'),
+  'room participants cannot read circle captures through the Data API');
 
 -- Exercise the same hydration and promotion chain with a hand-edited base.
 select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000002', true);

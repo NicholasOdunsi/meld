@@ -1,6 +1,11 @@
 -- Keep images off the room-readable generation log. Queue and attach in one
 -- transaction so a worker cannot claim an edit without its selection.
-alter table public.ai_tasks add column screen_edit_context jsonb;
+create table public.design_screen_edit_contexts (
+  task_id uuid primary key references public.design_screen_generations(task_id) on delete cascade,
+  selection jsonb not null
+);
+alter table public.design_screen_edit_contexts enable row level security;
+revoke all on table public.design_screen_edit_contexts from public, anon, authenticated, service_role;
 
 create function public.create_design_screen_edit_task(
   target_screen_id uuid, target_provider public.ai_provider, target_instruction text,
@@ -26,9 +31,9 @@ begin
   queued := public.create_design_screen_generate_task(
     target_screen_id, target_provider, target_instruction, target_model
   );
-  update public.ai_tasks set screen_edit_context = target_edit_context
-  where id = (queued->>'id')::uuid and initiating_user_id = auth.uid()
-    and screen_edit_context is null;
+  insert into public.design_screen_edit_contexts(task_id, selection)
+  select id, target_edit_context from public.ai_tasks
+  where id = (queued->>'id')::uuid and initiating_user_id = auth.uid();
   if not found then raise exception 'screen_edit_conflict'; end if;
   return queued;
 end;
@@ -98,11 +103,11 @@ begin
         'actions', version.actions_json
       )
     end
-  ) || case when task.screen_edit_context is null then '{}'::jsonb
-    else jsonb_build_object('editContext', task.screen_edit_context) end
+  ) || case when edit.selection is null then '{}'::jsonb
+    else jsonb_build_object('editContext', edit.selection) end
   into screen_context
   from public.design_screen_generations as generation
-  join public.ai_tasks as task on task.id = generation.task_id
+  left join public.design_screen_edit_contexts as edit on edit.task_id = generation.task_id
   join public.design_screens as screen on screen.id = generation.screen_id
   left join public.design_screen_versions as version
     on version.id = generation.base_version_id
