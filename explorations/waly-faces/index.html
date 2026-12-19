@@ -32,7 +32,7 @@ button:focus-visible, g[role=button]:focus-visible {outline:.25cqw solid var(--c
 nav {justify-content:space-between; flex:1; margin-left:1cqw}
 nav button {font-size:1.94cqw; font-weight:520; padding:.92cqw .9cqw; letter-spacing:-.035em}
 nav button[aria-pressed=true] {background:var(--color-accent)}
-#back {font-size:2cqw; font-weight:550; padding:.6cqw 1.5cqw; background:white}
+#back,#switch {font-size:2cqw; font-weight:550; padding:.6cqw 1.5cqw; background:white}
 #sheet {width:100%; display:block; fill:currentColor; background:var(--color-surface)}
 .ink {fill:var(--color-ink)}
 .cyan {fill:var(--color-accent)}
@@ -81,12 +81,15 @@ nav button[aria-pressed=true] {background:var(--color-accent)}
 <body>
 <main>
 <header><h1>Waly <small id="title"> / Face studies</small></h1><button id="back" hidden>← All faces</button>
-<small id="hint">Select a face to expand ↗</small></header>
+<button id="switch">Original four →</button></header>
 <svg id="sheet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 350" aria-label="Waly expressions and live button edits"></svg>
 <footer><button id="play"></button><nav aria-label="Expression"></nav></footer>
 </main>
 <script>
-const names = ['Pip','Puddle','Fold','Peek']
+const names = ['Pip','Puddle','Fold','Peek','Perch','Caret','Wink']
+const switcher = document.querySelector('#switch')
+let attached = true
+switcher.onclick = ()=>{ attached=!attached; render() }
 const states = ['Idle','Listening','Thinking','Editing','Click','Done','Asking','Error']
 const sheet = document.querySelector('#sheet')
 const nav = document.querySelector('nav')
@@ -108,7 +111,7 @@ function silhouette(i) {
   ][i]
 }
 
-function expression(i,s) {
+function expression(i,s,hideMouth=false) {
   const pixel = i===2, bare = i===3, big = i===0 || bare
   const [dx,dy] = [[0,0],[-2,0],[4,-3],[-4,4],[-5,4],[0,0],[2,-2],[0,1]][s]
   const eyes = [-1,1].map(side=>{
@@ -137,7 +140,7 @@ function expression(i,s) {
   }).join('')
   const mouth = ['M-7 16Q0 22 8 16','M-3 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0','M-7 16l6 -1','M-8 17h9','M-7 14q5 6 12 0','M-10 10Q0 26 10 10Z','M-5 19q4 -5 10 -2','M-9 17q9 -10 18 0'][s]
   const pixels = ['M-7 12v4H7v-4','M-2 12h4v5h-4Z','M-6 13h6','M-8 15h10','M-6 11v5h11','M-9 9v6H9V9','M-6 16v-4H4','M-7 17v-5H7v5'][s]
-  return `<g style="color:var(--color-${pixel?'white':'ink'})">${eyes}${bare?'':`<path class="pen" d="${pixel?pixels:mouth}"/>`}</g>`
+  return `<g style="color:var(--color-${pixel?'white':'ink'})">${eyes}${bare||hideMouth?'':`<path class="pen" d="${pixel?pixels:mouth}"/>`}</g>`
 }
 
 function cue(s) {
@@ -151,7 +154,28 @@ function cue(s) {
     '<text x="48" y="-19" font-size="32" font-weight="800" fill="var(--color-danger)">!</text>'][s]
 }
 
+// Keep the anchor fixed as the expression reacts.
+function attachedFace(i,s,mini) {
+  const mood = states[s].toLowerCase()
+  const eyes = expression(1,s)
+  const line = 'stroke="var(--color-focus)" stroke-linecap="round" fill="none"'
+  const arch = '<path class="cyan" d="M-66 25C-38 25 -48 -35 0 -35S38 25 66 25Z"/>'
+  const poses = {
+    4: `${arch}<g class="motion">${eyes}</g>
+        <path ${line} stroke-width="4" d="M-66 25H66"/>
+        <path class="white line" d="M-40 26v-4a7 7 0 0 1 14 0v4a7 7 0 0 1 -14 0ZM26 26v-4a7 7 0 0 1 14 0v4a7 7 0 0 1 -14 0Z"/>`,
+    5: `<path ${line} stroke-width="5" d="M-40 ${mini?56:42}V-13"/>
+        <path fill="var(--color-focus)" d="M-42.5 23V-16Q-42.5 -33 -25 -33H21Q40 -33 40 -14V7Q40 25 21 25H-25L-42.5 39Z"/>
+        <g class="motion" style="color:white">${eyes.replace('var(--color-ink)','white')}</g>`,
+    6: `<g class="motion"><g transform="translate(0 -6)">${expression(1,s,s===0)}</g>
+       <path stroke="var(--color-accent)" stroke-linecap="round" fill="none" stroke-width="8"
+        d="M-62 23H-40C-28 23 -25 39 -16 39S-6 23 0 23S7 39 16 39S28 23 40 23H62"/></g>`
+  }
+  return `<g class="${mood}">${poses[i]}${mini?'':cue(s)}</g>`
+}
+
 function face(i,s,mini=false) {
+  if(i>=4)return attachedFace(i,s,mini)
   return `<g class="${states[s].toLowerCase()}"><g class="motion">${silhouette(i)}${expression(i,s)}</g>${mini?'':cue(s)}</g>`
 }
 
@@ -162,26 +186,32 @@ function edit(i,x,y,scale=1) {
     <rect x="-71" y="-22" width="142" height="44" rx="10" class="ink"/>
     <text class="white copy" font-size="20" font-weight="550" text-anchor="middle" y="7">Save draft</text>
     <path class="caret" d="M0 -11v22" stroke="var(--color-accent)" stroke-width="2"/>
-    <g transform="translate(86 -39) scale(.43)">${face(i,3,true)}</g>
+    ${i===5 ? `<g class="flag"><g transform="translate(18 -36) scale(.45)">${face(i,3,true)}</g></g>`
+      : i===4 ? `<g transform="translate(0 -40) scale(.52)">${face(i,3,true)}</g>`
+      : i===6 ? `<g transform="translate(0 42) scale(.49)">${face(i,3,true)}</g>`
+      : `<g transform="translate(86 -39) scale(.43)">${face(i,3,true)}</g>`}
   </g>`
 }
 function render() {
   const all = selected<0
   back.hidden = all
-  document.querySelector('#hint').hidden = !all
-  document.querySelector('#title').textContent = ' / '+(all?'Face studies':names[selected])
+  switcher.hidden = !all
+  switcher.textContent = attached?'Original four →':'Attached faces →'
+  const start = attached?4:0
+  const width = 1000/(attached?3:4)
+  document.querySelector('#title').textContent = ' / '+(all?(attached?'On the element':'Face studies'):names[selected])
   if(all) {
-    sheet.innerHTML = names.map((name,i)=>`
-      <g class="tile" role="button" tabindex="0" aria-label="Expand ${name}" transform="translate(${i*250} 0)">
-      <rect class="wash cyan" width="250" height="350" opacity="0"/>
+    sheet.innerHTML = names.slice(start,attached?7:4).map((name,i)=>`
+      <g class="tile" role="button" tabindex="0" aria-label="Expand ${name}" transform="translate(${i*width} 0)">
+      <rect class="wash cyan" width="${width}" height="350" opacity="0"/>
       ${i?'<path stroke="var(--color-line)" d="M0 0V350"/>':''}
-      <text x="22" y="40" class="number" font-size="17">0${i+1}</text>
-      <text x="125" y="41" text-anchor="middle" class="name" font-size="25">${name}</text>
-      <g class="sample" transform="translate(125 142) scale(1.36)"></g>
-      ${edit(i,115,289)}
+      <text x="22" y="40" class="number" font-size="17">0${start+i+1}</text>
+      <text x="${width/2}" y="41" text-anchor="middle" class="name" font-size="25">${name}</text>
+      <g class="sample" transform="translate(${width/2} 134) scale(1.36)"></g>
+      ${edit(start+i,width/2-(attached?0:10),attached?276:289,attached?1.16:1)}
       </g>`).join('')
     sheet.querySelectorAll('.tile').forEach((tile,i)=>{
-      tile.onclick = ()=>{ selected=i; render(); back.focus() }
+      tile.onclick = ()=>{ selected=start+i; render(); back.focus() }
       tile.onkeydown = e=>{ if(['Enter',' '].includes(e.key)){ e.preventDefault(); tile.onclick() } }
     })
   } else {
@@ -199,7 +229,7 @@ function render() {
   type()
 }
 function update() {
-  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i,state))
+  sheet.querySelectorAll('.sample').forEach((g,i)=>g.innerHTML=face(i+(attached?4:0),state))
   sheet.querySelectorAll('.highlight').forEach((g,i)=>g.setAttribute('opacity',i===state ? .12 : 0))
   Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',i===state))
 }
@@ -210,6 +240,8 @@ function type() {
     t.textContent = label
     const caret = t.nextElementSibling
     caret.setAttribute('transform',`translate(${t.getComputedTextLength()/2+3} 0)`)
+    const flag = caret.nextElementSibling
+    if(flag?.matches('.flag'))flag.setAttribute('transform',caret.getAttribute('transform'))
     caret.setAttribute('opacity',n<10 || n%6<3?1:0)
   })
 }
@@ -226,7 +258,7 @@ states.forEach((label,i)=>{
   nav.append(b)
 })
 play.onclick=()=>{playing=!playing;cycle=true;ticks=0;playback()}
-back.onclick=()=>{const i=selected;selected=-1;render();sheet.querySelectorAll('.tile')[i].focus()}
+back.onclick=()=>{const i=selected-(attached?4:0);selected=-1;render();sheet.querySelectorAll('.tile')[i].focus()}
 document.onkeydown=e=>{if(e.key==='Escape' && selected>=0)back.click()}
 render()
 playback()
