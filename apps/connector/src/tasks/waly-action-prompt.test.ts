@@ -4,8 +4,8 @@ import { WALY_ACTION_RESPONSE_SCHEMA, WALY_ACTION_SYSTEM_PROMPT } from "./waly-a
 
 const unchanged = [
   "Use site_to_canvas when the user wants to display the project's existing website or live preview on Orion's Canvas.",
-  "Use prototype when the user wants a new prototype, mockup, or design screen on Canvas. Give it a short title.",
-  "Use edit_screen when the user wants to change an existing Canvas design screen, especially when a circled Canvas screen is in the workspace context.",
+  "Use create_screen when requestType is create_screen. Give it a short title.",
+  "Use edit_screen when requestType is edit_scoped, especially when a circled Canvas screen is in the workspace context.",
   "Use write_doc when the user asks to write a new document, plan, or notes for Orion Docs. Give it a short title when useful.",
   "Use edit_doc for revisions AND formatting of the open draft.",
   "A formatting request explicitly targeting a Canvas design or website belongs to that surface.",
@@ -39,7 +39,7 @@ describe("waly action prompt", () => {
     const schema = WALY_ACTION_RESPONSE_SCHEMA;
 
     expect(schema.additionalProperties).toBe(false);
-    expect(schema.required).toEqual(["action", "confidence", "title", "brief", "edit"]);
+    expect(schema.required).toEqual(["action", "confidence", "title", "brief", "edit", "requestType", "variationCount"]);
     expect(schema.properties.action.enum).toContain("edit_element");
 
     const edit = schema.properties.edit.anyOf[0];
@@ -60,6 +60,8 @@ describe("waly action prompt", () => {
       confidence: 0.91,
       title: null,
       edit: { kind: "color", value: "#ef4444", snippet: null, position: null },
+      requestType: "edit_scoped",
+      variationCount: null,
     };
     expect(WalyActionResultSchema.parse(sample).edit).toEqual({ kind: "color", value: "#ef4444", snippet: null, position: null });
   });
@@ -69,13 +71,14 @@ describe("waly action prompt", () => {
   it("routes a visual board to board and clickable screens to prototype", () => {
     const prompt = WALY_ACTION_SYSTEM_PROMPT;
     expect(prompt).toContain("Use board when");
-    expect(prompt).toContain("never prototype");
+    expect(prompt).toContain("never create_screen or create_flow");
     expect(prompt).toContain("\"show our colours and fonts on canvas\" is board");
     expect(prompt).toContain("\"make a style guide\" is board");
     expect(prompt).toContain("\"show our design system\" is board");
     expect(prompt).toContain("\"make a mood board\" is board");
     expect(prompt).toContain("\"lay out the user journey\" is board");
-    expect(prompt).toContain("\"design the onboarding screens\" is prototype");
+    expect(prompt).toContain("\"design the onboarding screens\" is create_flow");
+    expect(prompt).toContain("\"first give me a doc explaining the app\" is document");
     expect(prompt).toContain("A journey map or mood board is board, not draw");
     expect(prompt).toContain("Set brief to null unless the action is board");
 
@@ -89,6 +92,8 @@ describe("waly action prompt", () => {
       title: "Design system",
       brief: "Show the colours and fonts.",
       edit: null,
+      requestType: "create_screen",
+      variationCount: null,
     }).brief).toBe("Show the colours and fonts.");
   });
 });

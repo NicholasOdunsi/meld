@@ -181,7 +181,7 @@ export type StreamHandlers = {
   live?: LiveEngineHandlers;
   walyDoc?: (input: { roomId: string; request: string; project: string; current?: { title: string; markdown: string; html?: string } }) => Promise<WalyDocStatus>;
   walyDocStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDocStatus>;
-  designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string; editContext?: import("@meld/contracts").ScreenEditContext }) => Promise<WalyDesignStatus>;
+  designScreen?: (input: { roomId: string; instruction: string; name?: string; screenId?: string; editContext?: import("@meld/contracts").ScreenEditContext; requestType?: string; variationCount?: number }) => Promise<WalyDesignStatus>;
   designStatus?: (input: { roomId: string; taskId: string }) => Promise<WalyDesignStatus>;
   designVersions?: (input: { roomId: string }) => Promise<{ id: string; versionId: string }[]>;
   designFlow?: (input: { roomId: string; instruction: string; docTitle?: string; docText?: string }) => Promise<DesignFlowStart>;

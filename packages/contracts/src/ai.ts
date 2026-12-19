@@ -309,6 +309,24 @@ export const AIContextPackageSchema = z
       .strict()
       .nullable()
       .optional(),
+    designRequest: z
+      .object({
+        requestType: z.enum(["edit_scoped", "variations", "create_screen", "create_flow", "document", "answer"]),
+        variationCount: z.number().int().min(2).max(12).nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    roomScreens: z
+      .array(
+        z.object({
+          id: z.string().uuid(),
+          name: z.string(),
+          screenKey: z.string().nullable(),
+        }).strict(),
+      )
+      .max(80)
+      .optional(),
     designSystemSource: z
       .object({
         text: z.string().max(100_000),

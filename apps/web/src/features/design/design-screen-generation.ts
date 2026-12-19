@@ -1,5 +1,5 @@
 "use server";
-import { ProviderSchema, ScreenEditContextSchema } from "@meld/contracts";
+import { ProviderSchema, ScreenEditContextSchema, WalyRequestTypeSchema, WalyVariationCountSchema } from "@meld/contracts";
 import {
   SketchLayoutSchema,
   combineInstructionWithBlocks,
@@ -32,6 +32,8 @@ const GenerateInput = z.object({
   model: z.string().trim().min(1).max(100).optional(),
   layout: SketchLayoutSchema.optional(),
   context: ScreenGenerationContextSchema.optional(),
+  requestType: WalyRequestTypeSchema.optional(),
+  variationCount: WalyVariationCountSchema.optional(),
 }).strict();
 
 export type GenerateDesignScreenResult =
@@ -145,6 +147,14 @@ export async function generateDesignScreen(
         target_prompt: parsed.data.instruction,
       })
       .then(undefined, () => undefined);
+    if (parsed.data.requestType) {
+      const saved = await supabase.rpc("set_design_generation_request", {
+        target_task_id: task.data.id,
+        target_request_type: parsed.data.requestType,
+        target_variation_count: parsed.data.variationCount ?? null,
+      });
+      if (saved.error) return { status: "error", message: GENERATION_ERROR };
+    }
     return { status: "queued", taskId: task.data.id, screenId };
   } catch {
     return { status: "error", message: GENERATION_ERROR };

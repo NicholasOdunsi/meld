@@ -9,6 +9,8 @@ public enum WalyAgentStep: Equatable, Sendable {
     case writeDoc(brief: String, title: String?)
     case editDoc(id: String, brief: String)
     case designFlow(brief: String, title: String?, docIds: [String], reuseKeys: [String], endOn: String?)
+    case createScreen(brief: String, title: String?)
+    case variations(id: String, brief: String, count: Int)
     case editScreen(id: String, brief: String)
     case makeBoard(brief: String, title: String?)
     case draw(brief: String)
@@ -26,6 +28,8 @@ public enum WalyAgentStep: Equatable, Sendable {
         case .writeDoc: "write_doc"
         case .editDoc: "edit_doc"
         case .designFlow: "design_flow"
+        case .createScreen: "create_screen"
+        case .variations: "variations"
         case .editScreen: "edit_screen"
         case .makeBoard: "make_board"
         case .draw: "draw"
@@ -43,6 +47,10 @@ public enum WalyAgentStep: Equatable, Sendable {
             return (tool: "write_doc", title: Self.jobTitle(title, fallback: "your doc"), targets: [])
         case .editDoc(let id, _):
             return (tool: "edit_doc", title: "that doc", targets: [WalyJobTarget(kind: .doc, id: id)])
+        case .createScreen(_, let title):
+            return (tool: "create_screen", title: Self.jobTitle(title, fallback: "your screen"), targets: [])
+        case .variations(let id, _, _):
+            return (tool: "variations", title: "options", targets: [WalyJobTarget(kind: .screen, id: id)])
         case .designFlow(_, let title, let docIds, let reuseKeys, let endOn):
             var targets = docIds.map { WalyJobTarget(kind: .doc, id: $0) }
             targets += reuseKeys.map { WalyJobTarget(kind: .screen, id: $0) }
@@ -79,9 +87,13 @@ public struct WalyStepPlan: Equatable, Sendable {
 
     /// Nil when the value is not a plan the contract would accept.
     public static func parse(_ value: Any?) -> WalyStepPlan? {
-        guard let fields = object(value), Set(fields.keys).isSubset(of: ["say", "steps", "done"]),
+        guard let fields = object(value), Set(fields.keys).isSubset(of: ["say", "steps", "done", "requestType"]),
               let done = fields["done"] as? Bool,
               let rawSteps = list(fields["steps"]), rawSteps.count <= 12 else { return nil }
+        if let requestType = fields["requestType"] as? String,
+           !["edit_scoped", "variations", "create_screen", "create_flow", "document", "answer"].contains(requestType) {
+            return nil
+        }
         let say: String?
         if fields["say"] is NSNull {
             say = nil
@@ -137,6 +149,15 @@ public struct WalyStepPlan: Equatable, Sendable {
                   let reuseKeys = texts(fields["reuseKeys"], maxCount: 12, maxItem: 80),
                   let endOn = optional(fields["endOn"], max: 80) else { return nil }
             return .designFlow(brief: brief, title: title, docIds: docIds, reuseKeys: reuseKeys, endOn: endOn)
+        case "create_screen":
+            guard keys(fields, ["tool", "brief", "title"]), let brief = text(fields["brief"], max: 1_000),
+                  let title = optional(fields["title"], max: 120) else { return nil }
+            return .createScreen(brief: brief, title: title)
+        case "variations":
+            guard keys(fields, ["tool", "id", "brief", "count"]), let id = text(fields["id"], max: 200),
+                  let brief = text(fields["brief"], max: 1_000),
+                  let count = fields["count"] as? Int, (2...12).contains(count) else { return nil }
+            return .variations(id: id, brief: brief, count: count)
         case "edit_screen":
             guard keys(fields, ["tool", "id", "brief"]), let id = text(fields["id"], max: 200),
                   let brief = text(fields["brief"], max: 1_000) else { return nil }

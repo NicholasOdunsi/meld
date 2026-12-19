@@ -126,6 +126,34 @@ describe("design screen generation actions", () => {
     });
   });
 
+  it("records variations on the generation so the source screen is not overwritten", async () => {
+    const rpc = vi.fn(async (name: string, _args?: unknown) => {
+      if (name === "create_design_screen_generate_task") {
+        return { data: { id: taskId }, error: null };
+      }
+      if (name === "set_design_generation_user_prompt") return { data: null, error: null };
+      if (name === "set_design_generation_request") return { data: null, error: null };
+      throw new Error(`unexpected rpc ${name}`);
+    });
+    mocks.createClient.mockResolvedValue({ rpc });
+
+    await expect(
+      generateDesignScreen({
+        roomId,
+        screenId,
+        instruction: "give me 5 options",
+        requestType: "variations",
+        variationCount: 5,
+      }),
+    ).resolves.toEqual({ status: "queued", taskId, screenId });
+
+    expect(rpc).toHaveBeenCalledWith("set_design_generation_request", {
+      target_task_id: taskId,
+      target_request_type: "variations",
+      target_variation_count: 5,
+    });
+  });
+
   it("includes target_model only when a model is chosen, resolving the four-argument overload", async () => {
     const rpc = vi.fn(async (name: string, _args?: unknown) => {
       if (name === "create_design_screen_generate_task") {

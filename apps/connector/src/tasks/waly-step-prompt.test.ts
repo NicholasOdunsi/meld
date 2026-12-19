@@ -13,8 +13,10 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("Running jobs listed in the snapshot are already happening.");
     expect(prompt).toContain("When check is present, answer only that question.");
     expect(prompt).toContain("When check is present, return only the steps that are still missing");
-    expect(prompt).toContain("Prefer acting over asking.");
-    expect(prompt).toContain("Ask only for deletions or true ambiguity.");
+    expect(prompt).toContain("Prefer acting over asking, except when the request type is unclear");
+    expect(prompt).toContain("Ask only for deletions, true ambiguity, or an unclear request type.");
+    expect(prompt).toContain("first give me a doc explaining the app");
+    expect(prompt).toContain("requestType");
     expect(prompt).toContain("Keep say to one short sentence in the owner's language");
     expect(prompt).toContain("Do not use tools");
     expect(prompt).not.toContain("show our colours and fonts on canvas");
@@ -25,7 +27,7 @@ describe("waly step prompt", () => {
 
   it("lists every tool in the response schema and accepts the recorded plans", () => {
     expect(WALY_STEP_RESPONSE_SCHEMA.additionalProperties).toBe(false);
-    expect(WALY_STEP_RESPONSE_SCHEMA.required).toEqual(["say", "steps", "done"]);
+    expect(WALY_STEP_RESPONSE_SCHEMA.required).toEqual(["say", "steps", "done", "requestType"]);
     const branches = WALY_STEP_RESPONSE_SCHEMA.properties.steps.items.anyOf;
     const tools = branches.map((branch) => branch.properties.tool.enum[0]);
     expect(tools).toEqual([...WALY_STEP_TOOLS]);

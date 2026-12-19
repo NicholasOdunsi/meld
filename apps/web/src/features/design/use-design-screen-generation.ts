@@ -41,6 +41,8 @@ export type StartInput = {
     danglingTargets: string[];
     existingLayouts?: { key: string; name: string }[];
   };
+  requestType?: "edit_scoped" | "variations" | "create_screen" | "create_flow" | "document" | "answer";
+  variationCount?: number;
 };
 
 export function aggregateStatus(
