@@ -22,7 +22,7 @@ describe("Waly step contract", () => {
   it("names every tool and the task kind", () => {
     expect(WALY_STEP_TOOLS).toEqual([
       "open", "close", "focus", "read_doc", "write_doc", "edit_doc", "design_flow",
-      "edit_screen", "make_board", "draw", "edit_element", "show_site", "ask", "say",
+      "create_screen", "variations", "edit_screen", "make_board", "draw", "edit_element", "show_site", "ask", "say",
     ]);
     expect(AITaskKindSchema.parse("waly_step")).toBe("waly_step");
   });
@@ -98,6 +98,49 @@ describe("Waly step contract", () => {
       steps: [{ tool: "design_flow", brief: "Onboarding." }],
       done: true,
     }).success).toBe(false);
+  });
+
+  it("allows a full rewrite of an existing screen", () => {
+    expect(WalyStepResultSchema.parse({
+      say: "I'll restyle that screen.",
+      requestType: "edit_full",
+      steps: [{ tool: "edit_screen", id: "home", brief: "Make it dark." }],
+      done: true,
+    }).requestType).toBe("edit_full");
+  });
+
+  it("rejects screen tools on a document plan", () => {
+    expect(WalyStepResultSchema.safeParse({
+      say: "I'll write that up.",
+      requestType: "document",
+      steps: [{ tool: "write_doc", brief: "Explain the app.", title: "App" }],
+      done: true,
+    }).success).toBe(true);
+    expect(WalyStepResultSchema.safeParse({
+      say: "I'll design it.",
+      requestType: "document",
+      steps: [{
+        tool: "design_flow",
+        brief: "The app.",
+        title: "App",
+        docIds: [],
+        reuseKeys: [],
+        endOn: null,
+      }],
+      done: true,
+    }).success).toBe(false);
+  });
+
+  it("accepts a mixed doc-then-screens plan labelled document", () => {
+    expect(WalyStepResultSchema.safeParse({
+      say: "I'll write the doc, then design the screens.",
+      requestType: "document",
+      steps: [
+        { tool: "write_doc", brief: "Explain the app.", title: "App" },
+        { tool: "design_flow", brief: "The app.", title: "App", docIds: [], reuseKeys: [], endOn: null },
+      ],
+      done: true,
+    }).success).toBe(true);
   });
 
   it("accepts the recorded plans and matches their tools in order", () => {

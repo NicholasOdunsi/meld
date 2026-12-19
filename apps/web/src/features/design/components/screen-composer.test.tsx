@@ -495,4 +495,119 @@ describe("ScreenComposer", () => {
       await Promise.resolve();
     });
   });
+
+  it("does not generate screens for a document request", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), "first give me a doc explaining the app");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.startMany).not.toHaveBeenCalled();
+    // Never dropped silently: the words stay and a note says why.
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("first give me a doc explaining the app"));
+    expect(screen.getByTestId("composer-notice")).toHaveTextContent(/designs screens/);
+  });
+
+  it.each([
+    "add a search bar at the top",
+    "remove the footer",
+    "a login page with Google sign-in",
+    "use a dark theme",
+    "design screens based on the plan",
+    "update the pricing plan card",
+    "add a notes field to the form",
+    "make it dark",
+  ])("generates a screen for %j with nothing selected", async (phrase) => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), phrase);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({ instruction: phrase }));
+    expect(mocks.start.mock.calls[0]![0].requestType).toMatch(/^create_(screen|flow)$/);
+    expect(screen.queryByTestId("composer-notice")).toBeNull();
+  });
+
+  it.each([
+    ["add a search bar at the top", "edit_scoped"],
+    ["remove the footer", "edit_scoped"],
+    ["update the pricing plan card", "edit_scoped"],
+    ["add a notes field to the form", "edit_scoped"],
+    ["use a dark theme", "edit_full"],
+    ["make it darker", "edit_full"],
+  ])("edits the selected screen for %j", async (phrase, requestType) => {
+    const user = userEvent.setup();
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: [{ id: screenId, name: "Login", state: "built" }] as unknown as CanvasScreen[],
+    });
+
+    await user.type(screen.getByRole("textbox"), phrase);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).toHaveBeenCalledWith([
+      expect.objectContaining({ instruction: phrase, screenId, requestType }),
+    ]);
+  });
+
+  it("makes N new screens for variations with nothing selected", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), "3 designs for a login page");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
+      screenId: undefined, requestType: "variations", variationCount: 3,
+    }));
+  });
+
+  it("rewrites a selected screen for a broad restyle", async () => {
+    const user = userEvent.setup();
+    const builtCanvasScreens = [
+      { id: screenId, name: "Login", state: "built" },
+    ] as unknown as CanvasScreen[];
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: builtCanvasScreens,
+    });
+
+    await user.type(screen.getByRole("textbox"), "make it dark");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).toHaveBeenCalledWith([
+      expect.objectContaining({
+        instruction: "make it dark",
+        screenId,
+        requestType: "edit_full",
+      }),
+    ]);
+  });
+
+  it("asks for variations as new screens and leaves the source selected", async () => {
+    const user = userEvent.setup();
+    const builtCanvasScreens = [
+      { id: screenId, name: "Login", state: "built" },
+    ] as unknown as CanvasScreen[];
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: builtCanvasScreens,
+    });
+
+    await user.type(screen.getByRole("textbox"), "give me 5 options");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.startMany).not.toHaveBeenCalled();
+    expect(mocks.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instruction: "give me 5 options",
+        screenId,
+        requestType: "variations",
+        variationCount: 5,
+      }),
+    );
+  });
 });

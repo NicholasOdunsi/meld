@@ -44,6 +44,7 @@ import {
   USER_FLOW_GENERATE_SYSTEM_PROMPT,
 } from "./user-flow-generate-prompt";
 import {
+  DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA,
   buildDesignScreenSystemPrompt,
 } from "./design-screen-generate-prompt";
 import {
@@ -756,6 +757,85 @@ describe("task executor", () => {
     expect(request.systemPrompt).toContain("<button>Save</button>");
     expect(request.systemPrompt).toContain("Change label");
     expect(request.systemPrompt).not.toMatch(/polish|depth|9j/);
+  });
+
+  it("asks for exactly N variations and rejects a batch with a different count", async () => {
+    const codex = recordingAdapter("codex", [{ type: "completed", result: { screens: [SCREEN_RESULT, { ...SCREEN_RESULT, screenKey: "home-b" }] } }]);
+    const { executor, created } = executorWith({ codex });
+    const context = roomContext({
+      kind: "design_screen_generate",
+      designRequest: { requestType: "variations", variationCount: 3 },
+    });
+    await expect(executor.execute({ ...payload(), context }, undefined, () => {}))
+      .rejects.toMatchObject({ code: "malformed_output" });
+    const schema = created[0]?.contents.responseSchema as { properties: { screens: { minItems: number; maxItems: number } } };
+    expect(schema.properties.screens).toMatchObject({ minItems: 3, maxItems: 3 });
+  });
+
+  describe("request types on a Canvas screen", () => {
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const canvasScreen = {
+      screenId: id, baseVersionId: id, flowNodeId: null,
+      currentVersion: {
+        id, markup: "", styles: "", actions: [], screenKey: "home",
+        sourceKind: "react" as const, entry: "App.tsx", files: { "App.tsx": "export default () => <main>Home</main>" },
+      },
+    };
+    const canvasResult = (key: string, body: string) => ({
+      ...SCREEN_RESULT, screenKey: key, markup: "", styles: "", actions: [], layout: null,
+      sourceKind: "react", entry: "App.tsx", files: [{ path: "App.tsx", content: body }],
+    });
+
+    it("rewrites the whole screen for edit_full and keeps it as files", async () => {
+      const codex = recordingAdapter("codex", [
+        { type: "completed", result: { screens: [canvasResult("home", "export default () => <main className='dark'/>")] } },
+      ]);
+      const { executor, created } = executorWith({ codex });
+      const context = roomContext({
+        kind: "design_screen_generate",
+        designScreen: canvasScreen,
+        designRequest: { requestType: "edit_full", variationCount: null },
+      });
+      const result = await executor.execute({ ...payload(), context }, undefined, () => {});
+      expect(result.payload).toMatchObject({ screens: [{
+        sourceKind: "react", entry: "App.tsx", files: { "App.tsx": "export default () => <main className='dark'/>" },
+      }] });
+      expect(created[0]?.contents.responseSchema).toEqual(DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA);
+      expect(codex.requests[0]?.systemPrompt).toContain("Rewrite the whole screen");
+    });
+
+    it("rejects an edit_full that would turn a Canvas screen into plain markup", async () => {
+      const codex = recordingAdapter("codex", [{ type: "completed", result: { screens: [SCREEN_RESULT] } }]);
+      const { executor } = executorWith({ codex });
+      const context = roomContext({
+        kind: "design_screen_generate",
+        designScreen: canvasScreen,
+        designRequest: { requestType: "edit_full", variationCount: null },
+      });
+      await expect(executor.execute({ ...payload(), context }, undefined, () => {}))
+        .rejects.toMatchObject({ code: "malformed_output" });
+    });
+
+    it("asks for N new file-based screens for variations, from the source files", async () => {
+      const codex = recordingAdapter("codex", [
+        { type: "completed", result: { screens: [canvasResult("home-a", "a"), canvasResult("home-b", "b")] } },
+      ]);
+      const { executor } = executorWith({ codex });
+      const context = roomContext({
+        kind: "design_screen_generate",
+        designScreen: canvasScreen,
+        designRequest: { requestType: "variations", variationCount: 2 },
+      });
+      const result = await executor.execute({ ...payload(), context }, undefined, () => {});
+      expect(result.payload).toMatchObject({ screens: [
+        { screenKey: "home-a", files: { "App.tsx": "a" } },
+        { screenKey: "home-b", files: { "App.tsx": "b" } },
+      ] });
+      const prompt = codex.requests[0]?.systemPrompt ?? "";
+      expect(prompt).toContain("Return exactly 2 NEW screens");
+      expect(prompt).toContain("<main>Home</main>");
+      expect(prompt).toContain("Return sourceKind, entry, and files");
+    });
   });
 
   it("patches just the requested legacy markup with the hydrated prompt", async () => {

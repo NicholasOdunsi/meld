@@ -32,6 +32,7 @@ import {
 } from "@meld/contracts";
 import {
   DesignScreenBatchSchema,
+  canvasFilesAsRecords,
   findScreenSafetyViolations,
   type DesignScreenBatch,
 } from "@meld/prototype";
@@ -599,7 +600,7 @@ export function validateTaskResult(
   if (kind === "design_screen_generate") {
     const patches = ScreenEdits.safeParse(value);
     if (patches.success) return { ok: true, result: patches.data };
-    const parsed = DesignScreenBatchSchema.safeParse(value);
+    const parsed = DesignScreenBatchSchema.safeParse(canvasFilesAsRecords(value));
     if (!parsed.success) {
       return {
         ok: false,

@@ -219,7 +219,8 @@ final class FrameModel {
 
     func startWalyDesign(roomID: String, instruction: String, name: String?, screenID: String?,
                          versionID: String? = nil, brief: String? = nil, circles: [ScreenCircle] = [],
-                         stepScoped: Bool = false) async -> WalyDesignStatus {
+                         stepScoped: Bool = false, requestType: String? = nil,
+                         variationCount: Int? = nil) async -> WalyDesignStatus {
         guard visibleStream?.roomID == roomID, let commander else { return .parse(nil) }
         guard let data = try? JSONEncoder().encode(circles),
               let selections = String(data: data, encoding: .utf8) else { return .parse(nil) }
@@ -228,11 +229,13 @@ final class FrameModel {
             return await window.__orionStream?.designScreen?.({
               roomId, instruction, name: name ?? undefined, screenId: screenId ?? undefined,
               editContext: screenId ? { versionId: versionId ?? undefined, brief: brief ?? undefined,
-                                        stepScoped, circles: JSON.parse(selections) } : undefined
+                                        stepScoped, circles: JSON.parse(selections) } : undefined,
+              requestType: requestType ?? undefined, variationCount: variationCount ?? undefined
             });
             """,
             arguments: ["roomId": roomID, "instruction": instruction, "name": name ?? NSNull(), "screenId": screenID ?? NSNull(),
-                        "versionId": versionID ?? NSNull(), "brief": brief ?? NSNull(), "selections": selections, "stepScoped": stepScoped]
+                        "versionId": versionID ?? NSNull(), "brief": brief ?? NSNull(), "selections": selections, "stepScoped": stepScoped,
+                        "requestType": requestType ?? NSNull(), "variationCount": variationCount ?? NSNull()]
         )
     }
 
@@ -780,7 +783,7 @@ final class FrameModel {
     }
 
     /// One plan from the step task. Nil when the page, the task, or the plan can't be read,
-    /// which sends the request down the older chooser.
+    /// which asks the owner instead of guessing.
     func routeWalyStep(request: String, snapshot: String, historyJSON: String, roomID: String,
                        check: String? = nil) async -> WalyStepPlan? {
         guard visibleStream?.roomID == roomID, let commander else { return nil }
@@ -795,7 +798,7 @@ final class FrameModel {
             try {
               return await Promise.race([
                 stream.walyStep({roomId, request, snapshot, history, check}),
-                new Promise(resolve => { timer = setTimeout(() => resolve(null), 31000); }),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), 91000); }),
               ]);
             } finally {
               clearTimeout(timer);

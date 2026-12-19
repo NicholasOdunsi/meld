@@ -27,6 +27,19 @@ enum WalyDesign {
         return found.count == 1 ? found[0] : nil
     }
 
+    /// Only a clear "write a doc" request, with no screen or flow words, is a new
+    /// document. "update the document…" is an edit, and "design the onboarding
+    /// flow based on the plan" is a flow that reads the doc.
+    static func wantsDocument(_ request: String) -> Bool {
+        let lowered = request.lowercased()
+        let ask = lowered.range(
+            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*(docs?|documents?|prd|write-?up|spec)\b"#,
+            options: .regularExpression) != nil
+        let builds = lowered.range(of: #"\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?)\b"#,
+                                   options: .regularExpression) != nil
+        return ask && !builds
+    }
+
     /// Words that point at the open doc: "based on these documents", "from the plan".
     private static let docWords = ["document", "documents", "doc", "docs", "plan", "brief", "spec", "notes", "based on"]
 
@@ -202,6 +215,150 @@ enum WalyDesign {
         }
     }
 
+    /// One new screen. Not a flow, not a board, and not an overwrite of an existing screen.
+    static func createScreen(_ instruction: String, title: String?, roomID: String,
+                             frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
+                             poll: Duration = .seconds(2), reports: Bool = true) async {
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
+        func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
+        func fail(_ text: String) {
+            waly.noteJobFailure(session: session, text)
+            guard reports, current() else { return }
+            waly.say(.init(text: text, style: .bubble))
+            waly.showFailure()
+        }
+
+        guard wanted() else { return }
+        model.dismissWalyActions()
+        guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
+            fail("Close a pane to make room for Canvas.")
+            return
+        }
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Screen"
+        let action = "Designing \(name)…"
+        let started = ContinuousClock.now
+        func progress() -> String { WalyProgress.text(action, elapsed: .now - started, typical: "3–6 minutes") }
+        if !waly.jobs.running.contains(where: { $0.session == session }) {
+            waly.beginJob(session: session, title: name, tool: "create_screen", targets: [], progress: progress())
+        }
+        if owns() { waly.apply(.working) }
+        waly.noteJobProgress(session: session, progress(), speak: true)
+        let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
+                                               name: name, screenID: nil, requestType: "create_screen")
+        guard wanted() else { return }
+        guard case .queued(let taskID) = start else {
+            if case .failed(let message) = start { fail(message) }
+            else { fail("The design couldn’t be started. Try again.") }
+            return
+        }
+
+        let deadline = ContinuousClock.now + .seconds(600)
+        while wanted(), ContinuousClock.now < deadline {
+            let status = await frame.walyDesignStatus(roomID: roomID, taskID: taskID)
+            guard wanted() else { return }
+            switch status {
+            case .ready(let screenID, let promoted, let versionID):
+                if owns() { waly.target = .screen(id: screenID, circle: nil) }
+                guard promoted else {
+                    fail("I saved a version, but another update took priority. You can find it in the screen’s version history.")
+                    return
+                }
+                let resolved: String?
+                if let versionID {
+                    resolved = versionID
+                } else {
+                    resolved = await frame.designVersions(roomID: roomID)[screenID.lowercased()]
+                }
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: false)
+                }
+                let pill = "Added \(name) to Canvas"
+                guard owns() else {
+                    if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
+                    return
+                }
+                model.request(.canvas)
+                guard model.panes.tools.contains(.canvas) else {
+                    fail("Your design is saved. Close a pane to make room for Canvas.")
+                    return
+                }
+                if let resolved {
+                    frame.notePromotedDesign(screenID: screenID, versionID: resolved, roomID: roomID, reveal: true)
+                } else {
+                    frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                }
+                if reports {
+                    waly.say(.pill(pill))
+                    waly.apply(.done)
+                }
+                return
+            case .failed(let message):
+                fail(message)
+                return
+            case .queued, .pending:
+                try? await Task.sleep(for: poll)
+                waly.noteJobProgress(session: session, progress(), speak: false)
+            }
+        }
+        fail("The design is taking longer than expected. Check Canvas for the result.")
+    }
+
+    /// N new screens next to `screen`. The source is left as it is.
+    static func variations(_ instruction: String, count: Int, screen: StreamScreen, roomID: String,
+                           frame: FrameModel, model: WorkspaceModel, waly: WalyController, session: Int,
+                           poll: Duration = .seconds(2), reports: Bool = true) async {
+        func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
+        func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
+        func current() -> Bool { wanted() && owns() }
+        defer { waly.endJob(session: session) }
+        func fail(_ text: String) {
+            waly.noteJobFailure(session: session, text)
+            guard reports, current() else { return }
+            waly.say(.init(text: text, style: .bubble))
+            waly.showFailure()
+        }
+        guard wanted() else { return }
+        model.dismissWalyActions()
+        if owns() { waly.target = .screen(id: screen.id, circle: nil) }
+        let start = await frame.startWalyDesign(
+            roomID: roomID, instruction: String(instruction.prefix(4_000)),
+            name: nil, screenID: screen.id, requestType: "variations", variationCount: count)
+        guard wanted() else { return }
+        guard case .queued(let taskID) = start else {
+            if case .failed(let message) = start { fail(message) }
+            else { fail("The design couldn’t be started. Try again.") }
+            return
+        }
+        let deadline = ContinuousClock.now + .seconds(600)
+        while wanted(), ContinuousClock.now < deadline {
+            let status = await frame.walyDesignStatus(roomID: roomID, taskID: taskID)
+            guard wanted() else { return }
+            switch status {
+            case .ready(let screenID, _, _):
+                if reports, owns() {
+                    waly.say(.pill("Added \(count) options next to \(screen.name)"))
+                    waly.apply(.done)
+                    frame.focusWorkspaceScreen(screenID, roomID: roomID)
+                }
+                return
+            case .failed(let message):
+                fail(message)
+                return
+            case .queued, .pending:
+                try? await Task.sleep(for: poll)
+            }
+        }
+        fail("The design is taking longer than expected. Check Canvas for the result.")
+    }
+
+    /// Broad restyles rewrite the whole screen. Local changes stay scoped.
+    static func isBroadRestyle(_ text: String) -> Bool {
+        text.range(of: #"\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Something new becomes a planned flow; a circled screen is updated in place.
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
@@ -261,7 +418,8 @@ enum WalyDesign {
         }
         let start = await frame.startWalyDesign(roomID: roomID, instruction: instruction,
                                                name: nil, screenID: screen.id, versionID: screen.versionID,
-                                               brief: brief, circles: selections, stepScoped: stepScoped)
+                                               brief: brief, circles: selections, stepScoped: stepScoped,
+                                               requestType: isBroadRestyle(instruction) ? "edit_full" : "edit_scoped")
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }
@@ -461,7 +619,7 @@ enum WalyDesign {
         let instruction = boardInstruction(request, brief: brief, docTitle: open?.title, docText: open?.body,
                                           docsFocused: model.focused == .docs && model.droppedFile == nil)
         let start = await frame.startWalyDesign(roomID: roomID, instruction: String(instruction.prefix(4_000)),
-                                               name: boardLabel(title), screenID: nil)
+                                               name: boardLabel(title), screenID: nil, requestType: "create_screen")
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }

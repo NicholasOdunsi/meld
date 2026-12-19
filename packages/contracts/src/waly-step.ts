@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { planStaysInRequestType, WalyRequestTypeSchema, WalyVariationCountSchema } from "./waly-request";
 
 /** Tools Waly may plan. The connector stays tool-less; Orion runs these. */
 export const WALY_STEP_TOOLS = [
@@ -9,6 +10,8 @@ export const WALY_STEP_TOOLS = [
   "write_doc",
   "edit_doc",
   "design_flow",
+  "create_screen",
+  "variations",
   "edit_screen",
   "make_board",
   "draw",
@@ -80,6 +83,13 @@ export const WalyStepSchema = z.discriminatedUnion("tool", [
     reuseKeys: z.array(key).max(12),
     endOn: key.nullable(),
   }).strict(),
+  z.object({ tool: z.literal("create_screen"), brief, title }).strict(),
+  z.object({
+    tool: z.literal("variations"),
+    id,
+    brief,
+    count: WalyVariationCountSchema,
+  }).strict(),
   z.object({ tool: z.literal("edit_screen"), id, brief }).strict(),
   z.object({ tool: z.literal("make_board"), brief, title }).strict(),
   z.object({ tool: z.literal("draw"), brief }).strict(),
@@ -99,9 +109,12 @@ export const WalyStepResultSchema = z.object({
   say: z.string().trim().min(1).max(200).nullable(),
   steps: z.array(WalyStepSchema).max(12),
   done: z.boolean(),
+  requestType: WalyRequestTypeSchema.optional(),
 }).strict().refine((result) => result.steps.every((step) => (
   step.tool !== "edit_element" || editIsComplete(step.edit)
-)), "edit is missing a field its kind needs. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
+)), "edit is missing a field its kind needs. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.")
+  .refine((result) => !result.requestType || planStaysInRequestType(result.requestType, result.steps.map((step) => step.tool)),
+    "steps must stay inside the request type");
 
 export type WalyStepResult = z.infer<typeof WalyStepResultSchema>;
 

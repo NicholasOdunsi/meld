@@ -37,6 +37,7 @@ Preview running: no`,
     tools: ["make_board"],
     output: {
       say: "I'll put your colours and fonts on the canvas.",
+      requestType: "create_screen",
       steps: [{
         tool: "make_board",
         brief: "Show the project's colours and fonts as one visual board.",
@@ -52,6 +53,7 @@ Preview running: no`,
     tools: ["design_flow"],
     output: {
       say: "I'll plan onboarding from the Pocket Picnic doc, reuse Choose Your Vibe, and end on Home.",
+      requestType: "create_flow",
       steps: [{
         tool: "design_flow",
         brief: "A proper onboarding flow from the Pocket Picnic plan.",
@@ -76,6 +78,7 @@ Preview running: no`,
     tools: ["write_doc", "design_flow"],
     output: {
       say: "I'll write the plan, then design the flow.",
+      requestType: "create_flow",
       steps: [
         {
           tool: "write_doc",
@@ -107,6 +110,7 @@ Preview running: no`,
     tools: ["write_doc", "make_board"],
     output: {
       say: "I'll write a short doc about the colours, then put the design system on the canvas.",
+      requestType: "create_screen",
       steps: [
         {
           tool: "write_doc",
@@ -133,6 +137,7 @@ Preview running: yes`,
     tools: ["show_site"],
     output: {
       say: "I'll open the site on the canvas.",
+      requestType: "answer",
       steps: [{ tool: "show_site" }],
       done: true,
     },
@@ -149,6 +154,7 @@ Linked site: pocket/picnic`,
     tools: ["edit_element"],
     output: {
       say: "I'll make that red.",
+      requestType: "edit_scoped",
       steps: [{
         tool: "edit_element",
         edit: { kind: "color", value: "#ef4444", snippet: null, position: null },

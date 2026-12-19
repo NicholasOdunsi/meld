@@ -146,7 +146,7 @@ public enum WalyResultSummary {
     private static func failureVerb(_ tool: String) -> String {
         switch tool {
         case "edit_screen", "edit_doc", "edit_element": "update"
-        case "write_doc", "make_board", "design_flow", "draw": "add"
+        case "write_doc", "make_board", "design_flow", "draw", "create_screen", "variations": "add"
         case "show_site": "show"
         case "open", "focus": "open"
         case "close": "close"
@@ -163,6 +163,8 @@ public enum WalyResultSummary {
         case "edit_element": return "the circled element"
         case "write_doc": return "a doc"
         case "make_board": return "a board"
+        case "create_screen": return "a screen"
+        case "variations": return "options"
         case "design_flow": return "a flow"
         case "draw": return "your drawing"
         case "show_site": return "the site"
@@ -186,6 +188,10 @@ public enum WalyResultSummary {
             return (id, gist(brief), .doc(id))
         case .designFlow(let brief, let title, _, _, _):
             return (clean(title), gist(brief), .canvas)
+        case .createScreen(let brief, let title):
+            return (clean(title), gist(brief), .canvas)
+        case .variations(let id, let brief, _):
+            return (id, gist(brief), .screen(id))
         case .editScreen(let id, let brief):
             return (id, gist(brief), .screen(id))
         case .makeBoard(let brief, let title):

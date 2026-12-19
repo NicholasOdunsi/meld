@@ -34,6 +34,7 @@ import {
   compileComponentCss,
   compileTokenCss,
   DesignScreenBatchSchema,
+  canvasFilesAsRecords,
   substituteBatchIcons,
   type DesignScreenBatch,
 } from "@meld/prototype";
@@ -225,7 +226,7 @@ const TASK_CONFIG = {
     timeoutMs: 120_000,
   },
   waly_action: {
-    promptVersion: "waly-action-v3",
+    promptVersion: "waly-action-v5",
     systemPrompt: WALY_ACTION_SYSTEM_PROMPT,
     responseSchema: () => WALY_ACTION_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyActionResultSchema.parse(result),
@@ -239,8 +240,8 @@ const TASK_CONFIG = {
     responseSchema: () => WALY_STEP_RESPONSE_SCHEMA,
     parseResult: (result: unknown) => WalyStepResultSchema.parse(result),
     envelopeKind: "waly_step" as const,
-    // Same wait as the chooser: one plan is one short structured answer.
-    timeoutMs: 30_000,
+    // Planning needs longer than the chooser; a 30s wait cancelled real plans.
+    timeoutMs: 90_000,
   },
   star_route: {
     promptVersion: STAR_ROUTE_PROMPT_VERSION,
@@ -399,14 +400,28 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
     };
   }
   if (context.kind === "design_screen_generate") {
+    const variations = context.designRequest?.requestType === "variations"
+      ? context.designRequest.variationCount ?? 3
+      : null;
     return {
       ...TASK_CONFIG.design_screen_generate,
       systemPrompt: buildDesignScreenSystemPrompt(context),
+      // Variations ask for exactly N screens, so "3 options" never becomes 2.
+      ...(variations ? { responseSchema: () => variationsResponseSchema(variations) } : {}),
       parseResult: (result: unknown, context: AIContextPackage) => {
         const batch = substituteBatchIcons(
-          DesignScreenBatchSchema.parse(result),
+          DesignScreenBatchSchema.parse(canvasFilesAsRecords(result)),
           lucideIconResolver,
         );
+        if (variations && batch.screens.length !== variations) {
+          throw new TaskExecutionError("malformed_output", `Expected ${variations} options, got ${batch.screens.length}.`);
+        }
+        const source = context.designScreen?.currentVersion;
+        if (context.designRequest?.requestType === "edit_full" && source?.sourceKind &&
+            source.sourceKind !== "legacy" && !batch.screens[0]?.files) {
+          // A Canvas screen keeps its files; a markup-only rewrite would be dropped.
+          throw new TaskExecutionError("malformed_output", "The restyle did not return the screen's source files.");
+        }
         return isBoardGenerationInstruction(context.instruction)
           ? withBoardScreenKeys(batch)
           : batch;
@@ -414,6 +429,14 @@ function taskConfigFor(context: AIContextPackage): TaskKindConfig {
     };
   }
   return TASK_CONFIG[context.kind as ExecutableTaskKind];
+}
+
+function variationsResponseSchema(count: number): Readonly<Record<string, unknown>> {
+  const base = DESIGN_SCREEN_GENERATE_RESPONSE_SCHEMA as { properties: { screens: Record<string, unknown> } };
+  return {
+    ...base,
+    properties: { ...base.properties, screens: { ...base.properties.screens, minItems: count, maxItems: count } },
+  };
 }
 
 export class TaskExecutionError extends Error {

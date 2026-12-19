@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   setRoomStarConstellation: vi.fn(),
   renameRoomConstellation: vi.fn(),
   generateDesignScreen: vi.fn(),
+  getDesignScreenGeneration: vi.fn(),
   generateDesignFlow: vi.fn(),
   getDesignFlowStatus: vi.fn(),
   listRoomFlowFeed: vi.fn(),
@@ -25,7 +26,10 @@ const mocks = vi.hoisted(() => ({
   onMessage: undefined as ((message: unknown) => void) | undefined,
   unsubscribe: vi.fn(),
 }));
-vi.mock("@/features/design/design-screen-generation", () => ({ generateDesignScreen: mocks.generateDesignScreen }));
+vi.mock("@/features/design/design-screen-generation", () => ({
+  generateDesignScreen: mocks.generateDesignScreen,
+  getDesignScreenGeneration: mocks.getDesignScreenGeneration,
+}));
 vi.mock("@/features/rooms/proposals", () => ({ dismissMessageProposal: mocks.dismissMessageProposal }));
 vi.mock("./screen-feed", () => ({ listRoomScreenFeed: mocks.listRoomScreenFeed }));
 vi.mock("@/features/design/design-flow-generation", () => ({
@@ -415,6 +419,19 @@ describe("NativeStreamBridge", () => {
     expect(result).toEqual({ status: "ok" });
     expect(mocks.generateDesignScreen).toHaveBeenCalledWith({ roomId: "r1", instruction: "a login screen" });
     expect(mocks.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("reports a completed design task that produced no screen as an error, not pending", async () => {
+    mocks.listRoomTaskStatuses.mockResolvedValue([
+      { taskId: "d1", kind: "design_screen_generate", status: "completed", updatedAt: "2026-11-15T10:00:00.000Z" },
+    ]);
+    mocks.getDesignScreenGeneration.mockResolvedValue({ taskId: "d1", screenId: "s1", versionId: null, promoted: null });
+    render(<NativeStreamBridge {...props} />);
+    await act(async () => {});
+    await act(async () => {});
+    let result: unknown;
+    await act(async () => { result = await (window as TestWindow).__orionStream!.designStatus!({ roomId: "r1", taskId: "d1" }); });
+    expect(result).toMatchObject({ status: "error" });
   });
 
   it("sends a built screen document once per version", async () => {

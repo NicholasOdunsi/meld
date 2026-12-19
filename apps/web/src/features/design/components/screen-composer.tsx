@@ -13,7 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { computeDanglingTargets, serializeSketch } from "@meld/prototype";
-import type { Provider } from "@meld/contracts";
+import { classifyWalyRequest, isBroadRestyle, type Provider } from "@meld/contracts";
 import { useRouter } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -134,6 +134,9 @@ function buildFanOutSubmission(
         ? serializeSketch(t.sketchShapes, t.frame)
         : undefined,
       context: generationContext,
+      requestType: t.targetScreenId
+        ? (isBroadRestyle(trimmed) ? "edit_full" : "edit_scoped")
+        : "create_screen",
     });
   });
   return { optimisticTurns, startManyInputs };
@@ -189,6 +192,9 @@ export function ScreenComposer({
 }) {
   const router = useRouter();
   const [value, setValue] = useState("");
+  // Shown when a request is not something this panel builds, so input is
+  // never dropped without a word.
+  const [notice, setNotice] = useState<string | null>(null);
   const inputHandleRef = useRef<ChatComposerInputHandle>(null);
   const designSystemInputRef = useRef<HTMLInputElement>(null);
   const [turns, setTurns] = useState<DesignAgentTurn[]>([]);
@@ -332,6 +338,16 @@ export function ScreenComposer({
     // busy, but this keeps a stray Enter-key or double-click from re-running
     // submit even if one of those controls' own disabled handling has a gap.
     if (!trimmed || busy) return;
+    const classified = classifyWalyRequest(trimmed);
+    if (classified.requestType === "document") {
+      // Keep the words in the box; this panel designs screens, docs live in Docs.
+      setNotice("This panel designs screens. Ask Waly to write that doc, or describe the screen you want.");
+      // The chat input clears itself right after onSubmit; restore the words
+      // once it has, so the request is never lost.
+      setTimeout(() => setValue(trimmed), 0);
+      return;
+    }
+    setNotice(null);
     // Set synchronously, before any await/promise chain -- this is what
     // closes the double-submit window between the click and
     // generation.start/startMany's queue call actually resolving (see
@@ -341,6 +357,38 @@ export function ScreenComposer({
 
     const provider = routing?.provider;
     const model = routing?.model;
+
+    // Anything else falls back to the old behaviour: edit the selection, or
+    // generate a new screen when nothing is selected (including "make it
+    // dark" or a question with no screen chosen).
+    if (classified.requestType === "variations") {
+      const sourceId = effectiveTargets.find((target) => target.targetScreenId)?.targetScreenId ?? undefined;
+      const optimistic: DesignAgentTurn = {
+        taskId: `optimistic-${Date.now()}`,
+        screenId: sourceId ?? "",
+        screenName: sourceId ? (screenNameById.get(sourceId) ?? "Screen") : "Variations",
+        userPrompt: trimmed,
+        initiatedBy: currentUserId,
+        taskStatus: "queued",
+        screenState: "empty",
+        currentVersionId: null,
+        createdAt: new Date().toISOString(),
+      };
+      setTurns((prev) => [...prev, optimistic]);
+      void generation
+        .start({
+          instruction: trimmed,
+          provider,
+          model,
+          context: generationContext,
+          screenId: sourceId,
+          requestType: "variations",
+          variationCount: classified.variationCount ?? 3,
+        })
+        .then(() => void refreshTurns())
+        .finally(() => setIsSubmitting(false));
+      return;
+    }
 
     if (effectiveTargets.length === 0) {
       // Optimistic turn so the user's own words appear instantly; the next
@@ -360,7 +408,13 @@ export function ScreenComposer({
       };
       setTurns((prev) => [...prev, optimistic]);
       void generation
-        .start({ instruction: trimmed, provider, model, context: generationContext })
+        .start({
+          instruction: trimmed,
+          provider,
+          model,
+          context: generationContext,
+          requestType: classified.requestType === "create_flow" ? "create_flow" : "create_screen",
+        })
         .then(() => void refreshTurns())
         .finally(() => setIsSubmitting(false));
       return;
@@ -499,6 +553,9 @@ export function ScreenComposer({
             </VStack>
           }
         />
+        {notice ? (
+          <Text type="supporting" color="secondary" role="status" data-testid="composer-notice">{notice}</Text>
+        ) : null}
         {distillation.status === "failed" && distillation.message ? (
           <Text type="supporting" color="secondary">{distillation.message}</Text>
         ) : null}

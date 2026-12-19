@@ -28,6 +28,20 @@ describe("DesignScreenPayloadSchema", () => {
     expect(DesignScreenPayloadSchema.parse(payload).actions).toHaveLength(1);
   });
 
+  it("keeps Canvas source files on a generated screen", () => {
+    const parsed = DesignScreenPayloadSchema.parse({
+      markup: "",
+      styles: "",
+      script: null,
+      actions: [],
+      sourceKind: "react",
+      entry: "App.tsx",
+      files: { "App.tsx": "export default function App(){return <main/>}" },
+    });
+    expect(parsed.files?.["App.tsx"]).toContain("export default");
+    expect(parsed.sourceKind).toBe("react");
+  });
+
   it("keeps legacy string scripts structurally parseable", () => {
     const parsed = DesignScreenPayloadSchema.parse({
       markup: "<p>Legacy</p>",

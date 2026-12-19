@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { WalyRequestTypeSchema, WalyVariationCountSchema } from "./waly-request";
 
 export const WalyActionSchema = z.enum([
-  "site_to_canvas", "prototype", "board", "edit_screen", "write_doc", "edit_doc", "draw", "edit_element", "answer",
+  "site_to_canvas", "create_screen", "create_flow", "variations", "board", "edit_screen", "write_doc", "edit_doc", "draw", "edit_element", "answer",
 ]);
 
 const WalyElementEditSchema = z.object({
@@ -20,16 +21,27 @@ export const WalyActionResultSchema = z.object({
   brief: z.string().trim().min(1).max(1_000).nullish(),
   confidence: z.number().min(0).max(1),
   edit: WalyElementEditSchema.nullish(),
+  requestType: WalyRequestTypeSchema.optional(),
+  variationCount: WalyVariationCountSchema.nullish(),
 }).strict().refine((result) => {
   const edit = result.edit;
   if ((result.action === "edit_element") !== (edit != null)) return false;
   if ((result.action === "board") !== (result.brief != null)) return false;
+  if ((result.action === "variations") !== (result.variationCount != null)) return false;
+  if (result.requestType) {
+    if (result.action === "edit_screen" && result.requestType !== "edit_scoped" && result.requestType !== "edit_full") return false;
+    if (result.action === "variations" && result.requestType !== "variations") return false;
+    if (result.action === "create_screen" && result.requestType !== "create_screen") return false;
+    if (result.action === "create_flow" && result.requestType !== "create_flow") return false;
+    if ((result.action === "write_doc" || result.action === "edit_doc") && result.requestType !== "document") return false;
+    if (result.action === "answer" && result.requestType !== "answer") return false;
+  }
   if (!edit) return true;
   if (edit.kind === "move") return edit.position != null;
   if (edit.kind === "insert") return edit.snippet != null;
   if (kindsNeedingValue.has(edit.kind)) return edit.value != null;
   return true;
-}, "edit is present exactly when action is edit_element. brief is present exactly when action is board. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
+}, "edit is present exactly when action is edit_element. brief is present exactly when action is board. variationCount is present exactly when action is variations. requestType must match the action. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.");
 export type WalyActionResult = z.infer<typeof WalyActionResultSchema>;
 
 export const WalyDocResultSchema = z.object({

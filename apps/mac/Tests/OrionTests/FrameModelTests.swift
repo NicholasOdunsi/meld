@@ -200,6 +200,35 @@ struct FrameModelTests {
         #expect(model.walyDocUndo == nil)
     }
 
+    @Test func failedVariationsAndNewScreensShowTheErrorFaceOnTheScreen() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        let screen = StreamScreen(id: "settings", name: "Settings", state: .built, versionID: "first",
+                                  formFactor: "desktop", createdAt: .now, updating: false)
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.designReplies = [.queued("options"), .failed("The design finished without a usable screen. Try again.")]
+        await WalyDesign.variations("3 options", count: 3, screen: screen, roomID: "main", frame: frame,
+                                    model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(waly.expression == .error)
+        #expect(waly.target == .screen(id: screen.id, elementID: nil, selection: nil))
+
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.designReplies = [.failed("Waly couldn’t reach the screen generator. Try again.")]
+        await WalyDesign.createScreen("A login page", title: "Login", roomID: "main", frame: frame,
+                                      model: model, waly: waly, session: waly.session, poll: .zero)
+        #expect(waly.expression == .error)
+    }
+
     @Test func walyDesignQueuesAPrototypeAndRevisesOnlyTheCircledScreen() async throws {
         let frame = FrameModel()
         let commander = FakeFrameCommander()

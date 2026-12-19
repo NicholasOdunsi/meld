@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SketchLayout } from "@meld/prototype";
-import type { Provider } from "@meld/contracts";
+import type { Provider, WalyRequestType } from "@meld/contracts";
 import { isTerminalTaskStatus } from "@/features/ai/room-task-status";
 import { useRoomTaskStatus } from "@/features/prd/components/room-task-status-provider";
 import {
@@ -41,6 +41,8 @@ export type StartInput = {
     danglingTargets: string[];
     existingLayouts?: { key: string; name: string }[];
   };
+  requestType?: WalyRequestType;
+  variationCount?: number;
 };
 
 export function aggregateStatus(
