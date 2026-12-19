@@ -24,6 +24,7 @@ enum WalyAgent {
             plan: { request, snapshot, history, check in
                 guard stillWanted() else { return nil }
                 waly.beginPlanning(session: session, request: request)
+                defer { waly.endPlanning(session: session) }
                 let historyJSON = json(history)
                 let planned = await frame.routeWalyStep(request: request, snapshot: snapshot,
                                                         historyJSON: historyJSON, roomID: roomID, check: check)
@@ -113,7 +114,8 @@ enum WalyAgent {
             return
         }
         // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
-        waly.finishRequest(session: session, result: message, allowDone: owns && !undo)
+        waly.finishRequest(session: session, result: message, allowDone: owns && !undo,
+                           failed: WalyResultSummary.containsFailure(history))
     }
 
     private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {

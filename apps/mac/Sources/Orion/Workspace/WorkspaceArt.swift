@@ -4,7 +4,7 @@ import OrionAppCore
 /// The user's pixel art (assets/brand/workspace), shipped as SVG and loaded the
 /// same way provider marks are (see ProviderMark.swift).
 enum WorkspaceArt: String {
-    case wand = "waly-wand", docs = "tool-docs", canvas = "tool-canvas", browser = "tool-browser", terminal = "tool-terminal"
+    case docs = "tool-docs", canvas = "tool-canvas", browser = "tool-browser", terminal = "tool-terminal"
 
     static func tool(_ tool: WorkspaceTool) -> WorkspaceArt {
         switch tool {

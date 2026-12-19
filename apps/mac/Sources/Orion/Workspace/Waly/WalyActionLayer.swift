@@ -13,7 +13,6 @@ struct WalyActionLayer: View {
 
     private let bubbleWidth: CGFloat = 320
     private let inset = OrionSpacing.sm
-    private let gap = OrionSpacing.xs
 
     private var setupStar: StreamStar? {
         guard model.setupRoomID == frame.visibleStream?.roomID else { return nil }
@@ -22,10 +21,28 @@ struct WalyActionLayer: View {
 
     private var editStar: StreamStar? { model.websiteBuild?.star(in: frame.visibleStream) }
 
+    private var expression: Bloom.Expression {
+        if model.approvalError != nil { return .error }
+        if case .failed = model.developmentSetup { return .error }
+        if model.walyQuestion != nil { return .asking }
+        if model.walyDocUndo != nil || isExplained { return .done }
+        if let editStar {
+            if editStar.build?.approval != nil { return .asking }
+            switch editStar.status {
+            case .working: return .working
+            case .needs_you: return .asking
+            case .done: return .done
+            case .stuck: return .error
+            }
+        }
+        return waly.state.isVisible ? waly.expression : .asking
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: gap) {
-            WalyFigure(state: waly.state.isVisible ? waly.state : .needsYou, level: waly.listener.level)
-                .allowsHitTesting(false)
+        let origin = WalyFigure.origin(at: waly.anchor, in: bounds)
+        ZStack(alignment: .topLeading) {
+            WalyFigure(expression: expression)
+                .offset(x: origin.x, y: origin.y)
             VStack(alignment: .leading, spacing: OrionSpacing.sm) {
                 HStack(alignment: .top, spacing: OrionSpacing.sm) {
                     VStack(alignment: .leading, spacing: OrionSpacing.xxs) {
@@ -55,15 +72,12 @@ struct WalyActionLayer: View {
             .frame(width: bubbleWidth, alignment: .leading)
             .walySpeechBackground()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bubbleHeight = $0 }
+            .offset(x: WalyFigure.bubbleX(from: origin, width: bubbleWidth, in: bounds),
+                    y: min(origin.y, max(inset, bounds.height - bubbleHeight - inset)))
         }
         // Website edits: answer steps that only touch the Build's own copy, or everything after "Approve all".
         // (Setup approvals are answered by WalyDevelopment's wait loop.)
         .task(id: editStar?.build?.approval?.id) { autoApproveEdit() }
-        .offset(
-            x: min(max(inset, waly.anchor.x), max(inset, bounds.width - bubbleWidth - WalyFigure.size.width - gap - inset)),
-            y: min(max(inset, waly.anchor.y - WalyFigure.size.height),
-                   max(inset, bounds.height - max(bubbleHeight, WalyFigure.size.height) - inset))
-        )
     }
 
     /// The pasted link itself opens the page in Browser.

@@ -15,7 +15,7 @@ enum WalyDrawing {
             waly.noteJobFailure(session: session, message)
             guard reports, owns() else { return }
             waly.say(.init(text: message, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
 
         guard wanted() else { return }

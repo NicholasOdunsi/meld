@@ -15,7 +15,7 @@ enum WalyDocuments {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
         guard wanted() else { return }
         model.dismissWalyActions()

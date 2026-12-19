@@ -223,7 +223,7 @@ enum WalyDesign {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
 
         guard wanted() else { return }
@@ -247,6 +247,9 @@ enum WalyDesign {
         if owns() { waly.apply(.working) }
         waly.noteJobProgress(session: session, progress(), speak: true)
         let selections = circles.compactMap { $0.selections[screen.id.lowercased()] }
+        if owns() {
+            waly.target = .screen(id: screen.id, selection: selections.first?.elements.first?.bounds)
+        }
         guard !selections.contains(where: { $0.elements.isEmpty && $0.jpeg == nil }) else {
             fail("I couldn't see that part of the screen. Try circling it again.")
             return
@@ -330,7 +333,7 @@ enum WalyDesign {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
 
         guard wanted() else { return }
@@ -435,7 +438,7 @@ enum WalyDesign {
             waly.noteJobFailure(session: session, text)
             guard reports, current() else { return }
             waly.say(.init(text: text, style: .bubble))
-            waly.apply(.needsYou)
+            waly.showFailure()
         }
 
         guard wanted() else { return }

@@ -84,12 +84,12 @@ enum WalyDevelopment {
         model.dismissWalyActions()
         guard let stream = frame.visibleStream else {
             waly.sayOwned(.init(text: "Wait for this project to load, then try again.", style: .bubble), session: session)
-            waly.applyOwned(.needsYou, session: session)
+            if waly.ownsFigure(session) { waly.showFailure() }
             return
         }
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             waly.sayOwned(.init(text: "Close a pane to make room for Canvas.", style: .bubble), session: session)
-            waly.applyOwned(.needsYou, session: session)
+            if waly.ownsFigure(session) { waly.showFailure() }
             return
         }
         adoptRunningSite(frame: frame, model: model)

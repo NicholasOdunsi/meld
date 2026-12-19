@@ -79,6 +79,18 @@ struct WorkspaceScreen: View {
         }
         .overlay(alignment: .topLeading) {
             WalyLayer(controller: waly, bounds: surfaceSize, showsActions: showsWalyActions)
+                .task(id: waly.trackedTarget) {
+                    guard let target = waly.trackedTarget else { return }
+                    while !Task.isCancelled, waly.trackedTarget == target {
+                        guard model.panes.tools.contains(.canvas) else { return }
+                        if let rect = await target.rect(in: frame, pane: canvasFrame.rect),
+                           !Task.isCancelled, waly.trackedTarget == target {
+                            let corner = CGPoint(x: rect.maxX, y: rect.minY)
+                            if corner != waly.anchor { waly.anchor = corner }
+                        }
+                        try? await Task.sleep(for: .milliseconds(80))
+                    }
+                }
         }
         .overlay(alignment: .topLeading) {
             if showsWalyActions, !waly.state.isListening, surfaceSize.width > 0 {
@@ -181,15 +193,28 @@ struct WorkspaceScreen: View {
                                           circles: [], extraAttachmentIDs: [])
                     return
                 }
+                let sentFrom = controller.anchor
+                if controller.ownsFigure(session), let stroke = strokes.first {
+                    let rect = WalyCapture.bounds(of: stroke)
+                    if !rect.isNull { controller.anchor = CGPoint(x: rect.maxX, y: rect.minY) }
+                }
                 let captured = await WalyCapture.circles(for: strokes, model: model)
                 let circles = captured.map(\.circle)
                 let marks = captured.compactMap { item -> WalyElementEditor.Mark? in
                     guard let thing = item.things.first else { return nil }
-                    return .init(thing: thing, taskID: item.taskID, live: item.live)
+                    return .init(thing: thing, taskID: item.taskID, live: item.live, pageID: item.pageID)
                 }
-                // No circle (none drawn, or it missed): "make this blue" means what the wand was on at the second tap.
+                if controller.ownsFigure(session) {
+                    if let target = marks.compactMap(\.target).first {
+                        controller.target = target
+                    } else if let circle = circles.first, let id = circle.screenID {
+                        let selection = circle.selections[id.lowercased()]?.elements.first?.bounds
+                        controller.target = .screen(id: id, selection: selection)
+                    }
+                }
+                // No circle (none drawn, or it missed): "make this blue" means what the cursor was on at the second tap.
                 let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
-                    ? await WalyCapture.pointed(at: controller.anchor, model: model) : nil
+                    ? await WalyCapture.pointed(at: sentFrom, model: model) : nil
                 WalyDebugLog.write("send \"\(spoken)\" strokes=\(strokes.count) circles=\(circles.map { "\($0.tool.rawValue):\($0.detail ?? "no detail")" }) pointer=\(pointed?.circle.detail ?? "none")")
                 WalyDevelopment.adoptRunningSite(frame: frame, model: model)
                 let roomID = frame.visibleStream?.roomID
@@ -352,7 +377,7 @@ struct WorkspaceScreen: View {
                 model.request(.canvas)
             }
         }
-        // Leaving for Classic, Home or Inspiration: turn the microphone and the wand off.
+        // Leaving for Classic, Home or Inspiration: turn the microphone and the cursor off.
         .onDisappear {
             waly.cancelAll()
             waly.onSend = nil
@@ -479,7 +504,7 @@ struct WorkspaceScreen: View {
             }
             if rest.isEmpty, circles.isEmpty, pointedAt == nil {
                 if opened { waly.sayOwned(.pill("Opened \(tool.title)"), session: session) }
-                waly.applyOwned(.done, session: session)
+                waly.applyOwned(opened ? .done : .stuck, session: session)
                 return
             }
         }
