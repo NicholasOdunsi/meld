@@ -16,7 +16,7 @@ describe("zoomAroundCenter", () => {
   });
   it("clamps the zoom", () => {
     expect(zoomAroundCenter({ scrollX: 0, scrollY: 0, zoom: 1, width: 10, height: 10 }, 100).zoom).toBe(30);
-    expect(zoomAroundCenter({ scrollX: 0, scrollY: 0, zoom: 1, width: 10, height: 10 }, 0.01).zoom).toBe(0.1);
+    expect(zoomAroundCenter({ scrollX: 0, scrollY: 0, zoom: 1, width: 10, height: 10 }, 0.001).zoom).toBe(0.01);
   });
 });
 
@@ -37,7 +37,7 @@ describe("zoomAroundCenter with an anchor", () => {
   it("still clamps at the minimum and maximum, keeping the anchor fixed", () => {
     const anchor = { x: 900, y: 40 };
     const before = sceneUnder(anchor, view);
-    for (const [asked, clamped] of [[100, 30], [0.01, 0.1]] as const) {
+    for (const [asked, clamped] of [[100, 30], [0.001, 0.01]] as const) {
       const next = zoomAroundCenter(view, asked, anchor);
       expect(next.zoom).toBe(clamped);
       expect(toViewport(before.x, next.scrollX, next.zoom)).toBeCloseTo(anchor.x);
@@ -68,13 +68,27 @@ describe("wheelZoom", () => {
   it("matches Excalidraw's ctrl+wheel zoom step", () => {
     expect(wheelZoom(1, -100)).toBeCloseTo(1.1);
     expect(wheelZoom(1, 100)).toBeCloseTo(0.9);
+    expect(wheelZoom(1.5, 100)).toBeCloseTo(1.4 - Math.log10(1.5));
     expect(wheelZoom(1, -4)).toBeCloseTo(1.04);
     expect(wheelZoom(2, -100)).toBeCloseTo(2 + 0.1 + Math.log10(2));
     expect(wheelZoom(2, 5)).toBeCloseTo(2 - 0.05 - Math.log10(2) * 0.25);
   });
   it("clamps to the board's zoom range", () => {
-    expect(wheelZoom(0.1, 100)).toBe(0.1);
+    expect(wheelZoom(0.01, 100)).toBe(0.01);
     expect(wheelZoom(30, -100)).toBe(30);
+  });
+  it("zooms out below 100% in proportion, down to 1%", () => {
+    expect(wheelZoom(0.5, 10)).toBeCloseTo(0.45);
+    expect(wheelZoom(0.1, 10)).toBeCloseTo(0.09);
+    expect(wheelZoom(0.05, -10)).toBeCloseTo(0.055);
+    let zoom = 0.1;
+    for (let i = 0; i < 200; i++) zoom = wheelZoom(zoom, 10);
+    expect(zoom).toBe(0.01);
+  });
+  it("lets the buttons step down to 1%", () => {
+    let zoom = 0.1;
+    for (let i = 0; i < 20; i++) zoom = zoomAroundCenter({ scrollX: 0, scrollY: 0, zoom, width: 10, height: 10 }, stepZoom(zoom, -1)).zoom;
+    expect(zoom).toBe(0.01);
   });
 });
 
