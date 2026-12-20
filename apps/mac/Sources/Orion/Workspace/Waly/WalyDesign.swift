@@ -55,10 +55,10 @@ enum WalyDesign {
                 .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count >= 2
     }
 
-    /// Same words as SCREEN_RE, FLOW_RE and VARIATION_RE's plain words in waly-request.ts.
+    /// Same words as SCREEN_RE, FLOW_RE and VARIATION_RE in waly-request.ts ("3 versions", "another version").
     private static func mentionsScreens(_ lowered: String) -> Bool {
         lowered.range(
-            of: #"\b(screens?|pages?|mockups?|prototypes?|designs?|ui|flow|onboarding|journey|walkthrough|multi[- ]screen|options?|variations?|alternatives?)\b"#,
+            of: #"\b(screens?|pages?|mockups?|prototypes?|designs?|ui|flow|onboarding|journey|walkthrough|multi[- ]screen|options?|variations?|alternatives?|versions?)\b"#,
             options: .regularExpression) != nil
     }
 

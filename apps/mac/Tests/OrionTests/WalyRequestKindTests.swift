@@ -40,6 +40,7 @@ struct WalyDocumentWordsTests {
     private struct Phrases: Decodable {
         let document: [String]
         let screen: [String]
+        let mixed: [String]
     }
 
     /// The same phrase list waly-request.test.ts runs against the web classifier.
@@ -50,7 +51,7 @@ struct WalyDocumentWordsTests {
         for phrase in phrases.document {
             #expect(WalyDesign.wantsDocument(phrase), "\(phrase)")
         }
-        for phrase in phrases.screen {
+        for phrase in phrases.screen + phrases.mixed {
             #expect(!WalyDesign.wantsDocument(phrase), "\(phrase)")
         }
     }

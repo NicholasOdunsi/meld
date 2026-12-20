@@ -102,6 +102,10 @@ describe("follow-up rules", () => {
     expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
   });
 
+  it.each(phrases.mixed)("%j is a doc and screens, not just a doc", (phrase) => {
+    expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
+  });
+
   it.each(phrases.document)("%j stays a document despite its screen words", (phrase) => {
     expect(isDocumentRequest(phrase)).toBe(true);
     expect(classifyWalyRequest(phrase).requestType).toBe("document");

@@ -1,5 +1,5 @@
 {
-  "comment": "Shared by waly-request.test.ts and the Mac's WalyRequestKindTests. document: a doc to write. screen: a doc word used as a screen part.",
+  "comment": "Shared by waly-request.test.ts and the Mac's WalyRequestKindTests. document: a doc to write. screen: a doc word used as a screen part. mixed: a doc and screens, so not just a doc.",
   "document": [
     "write a doc explaining the onboarding flow",
     "write a PRD for the settings page",
@@ -11,5 +11,10 @@
     "make the docs page for the API",
     "create a documents screen",
     "fix the spec link in the footer"
+  ],
+  "mixed": [
+    "write a doc, then design the screens",
+    "write a doc, then give me 3 versions",
+    "write a doc, then make another version"
   ]
 }
