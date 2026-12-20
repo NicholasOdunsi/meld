@@ -585,9 +585,45 @@ describe("ScreenComposer", () => {
     expect(mocks.startMany).not.toHaveBeenCalled();
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      body: "what does this button do?", agentKind: "product", mentionsProductAgent: true,
+      body: "About the Login screen: what does this button do?", agentKind: "product", mentionsProductAgent: true,
     }));
     expect(screen.getByTestId("composer-notice")).toHaveTextContent(/answer will appear in the chat/);
+  });
+
+  it("sends a question as typed when no screen is selected", async () => {
+    mocks.postMessage.mockResolvedValue({ message: { id: "m1" }, agentTask: { status: "queued" } });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(screen.getByRole("textbox"), "can you explain how this flow works?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: "can you explain how this flow works?",
+    }));
+  });
+
+  it("shows the retry notice when the question saved but no reply was queued", async () => {
+    mocks.postMessage.mockResolvedValue({
+      message: { id: "m1" },
+      agentTask: { status: "retryable_error", message: "We could not ask the agent to reply. Please try again." },
+    });
+    const user = userEvent.setup();
+    renderComposer({
+      selection: [twoScreenSelection[0]!],
+      canvasScreens: [{ id: screenId, name: "Login", state: "built" }] as unknown as CanvasScreen[],
+    });
+
+    await user.type(screen.getByRole("textbox"), "what does this button do?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("composer-notice")).toHaveTextContent(/couldn't ask Orion/);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toHaveTextContent("what does this button do?");
+    });
+    expect(mocks.startMany).not.toHaveBeenCalled();
   });
 
   it("still edits for a request phrased as a question", async () => {

@@ -42,28 +42,34 @@ const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|add|remove|delete|move|r
 const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b/i;
 const SCREEN_RE = /\b(screens?|pages?|mockups?|prototypes?|designs?|ui)\b/i;
 
-// Shared with the Mac's WalyDesign.wantsDocument: any of these words means the
-// request is about screens or their parts, not a document ("make the docs page
-// for the API", "fix the spec link in the footer").
-const BUILD_WORDS_RE = /\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)\b/i;
+// Words for screens and their parts. The Mac's WalyDesign.swift keeps the same
+// two lists (DOC_NOUN, BUILD_WORDS); WalyRequestKindTests reads this file and
+// fails when they drift.
+const BUILD_WORDS = String.raw`(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)`;
+// A doc word naming a screen part: "docs page", "documents screen", "spec
+// link". "write a PRD for the settings page" is still a document.
+const DOC_AS_SCREEN_RE = new RegExp(String.raw`\b${DOC_NOUN}\s+${BUILD_WORDS}\b`, "i");
 
 /**
- * True only for clearly doc-shaped phrasing with no screen words, never for a
- * stray "plan" or "notes".
+ * True only for clearly doc-shaped phrasing, never for a stray "plan" or
+ * "notes". Screen words later in the request ("a doc explaining the onboarding
+ * flow") don't change that; a doc word used as a screen part ("make the docs
+ * page", "fix the spec link") does.
  */
 export function isDocumentRequest(text: string): boolean {
-  return (DOC_ASK_RE.test(text) || DOC_EDIT_RE.test(text)) && !BUILD_WORDS_RE.test(text);
+  return (DOC_ASK_RE.test(text) || DOC_EDIT_RE.test(text)) && !DOC_AS_SCREEN_RE.test(text);
 }
 
 /**
  * A clear question to answer, not a request phrased as one: it starts with a
- * question word and ends with "?". "how about a darker header?" and "can you
- * add a search bar?" are requests.
+ * question word, or "can/could you explain / tell me / show me how…", and ends
+ * with "?". "how about a darker header?", "can you add a search bar?" and
+ * "can you show me 3 options?" are requests.
  */
 export function isClearQuestion(text: string): boolean {
   const request = text.trim();
   return request.endsWith("?")
-    && /^(what|why|how|when|who|where|which|is|are|does|do)\b/i.test(request)
+    && /^(?:what|why|how|when|who|where|which|is|are|does|do|(?:can|could) you (?:explain|tell me|show me (?:how|where|what|which|why)))\b/i.test(request)
     && !/^(how about|what if|what about|why not)\b/i.test(request);
 }
 

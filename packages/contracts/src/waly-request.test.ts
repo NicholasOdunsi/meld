@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyWalyRequest,
+  isDocumentRequest,
   planStaysInRequestType,
   requestTypeAllowsTool,
   requestTypeBuildsScreens,
   shouldUsePatchEdit,
   WalyRequestTypeSchema,
 } from "./waly-request";
+import phrases from "./waly-document-phrases.json";
 
 describe("Waly request type", () => {
   it("names the six kinds", () => {
@@ -95,12 +97,14 @@ describe("planStaysInRequestType", () => {
 });
 
 describe("follow-up rules", () => {
-  it.each([
-    "make the docs page for the API",
-    "create a documents screen",
-    "fix the spec link in the footer",
-  ])("%j is screen work, not a document", (phrase) => {
+  it.each(phrases.screen)("%j is screen work, not a document", (phrase) => {
+    expect(isDocumentRequest(phrase)).toBe(false);
     expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
+  });
+
+  it.each(phrases.document)("%j stays a document despite its screen words", (phrase) => {
+    expect(isDocumentRequest(phrase)).toBe(true);
+    expect(classifyWalyRequest(phrase).requestType).toBe("document");
   });
 
   it("lets a document plan edit screens after its doc step", () => {
@@ -115,5 +119,9 @@ describe("follow-up rules", () => {
     expect(classifyWalyRequest("how about a darker header?").requestType).not.toBe("answer");
     expect(classifyWalyRequest("can you add a search bar?").requestType).not.toBe("answer");
     expect(classifyWalyRequest("what does this button do").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("can you explain how this flow works?").requestType).toBe("answer");
+    expect(classifyWalyRequest("could you tell me what this screen is for?").requestType).toBe("answer");
+    expect(classifyWalyRequest("can you show me where the settings live?").requestType).toBe("answer");
+    expect(classifyWalyRequest("can you show me 3 options?").requestType).toBe("variations");
   });
 });

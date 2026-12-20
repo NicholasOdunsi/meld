@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Orion
 
@@ -31,10 +32,39 @@ struct WalyRequestKindTests {
 
 @MainActor
 struct WalyDocumentWordsTests {
-    @Test func screenWordsKeepARequestAsScreenWork() {
-        #expect(!WalyDesign.wantsDocument("make the docs page for the API"))
-        #expect(!WalyDesign.wantsDocument("create a documents screen"))
-        #expect(!WalyDesign.wantsDocument("write the spec for the footer links"))
-        #expect(WalyDesign.wantsDocument("write a spec for the checkout"))
+    private static let contracts = URL(filePath: #filePath)
+        .deletingLastPathComponent()
+        .appending(path: "../../../../packages/contracts/src")
+        .standardizedFileURL
+
+    private struct Phrases: Decodable {
+        let document: [String]
+        let screen: [String]
+    }
+
+    /// The same phrase list waly-request.test.ts runs against the web classifier.
+    @Test func sharedPhrasesMatchTheWeb() throws {
+        let data = try Data(contentsOf: Self.contracts.appending(path: "waly-document-phrases.json"))
+        let phrases = try JSONDecoder().decode(Phrases.self, from: data)
+        #expect(!phrases.document.isEmpty && !phrases.screen.isEmpty)
+        for phrase in phrases.document {
+            #expect(WalyDesign.wantsDocument(phrase), "\(phrase)")
+        }
+        for phrase in phrases.screen {
+            #expect(!WalyDesign.wantsDocument(phrase), "\(phrase)")
+        }
+    }
+
+    /// Fails when DOC_NOUN or BUILD_WORDS changes on one side only.
+    @Test func wordListsMatchTheWeb() throws {
+        let source = try String(
+            contentsOf: Self.contracts.appending(path: "waly-request.ts"), encoding: .utf8)
+        func list(_ name: String) -> String? {
+            guard let match = source.firstMatch(of: try! Regex("const \(name) = String\\.raw`([^`]*)`")),
+                  let body = match.output[1].substring else { return nil }
+            return String(body)
+        }
+        #expect(list("DOC_NOUN") == WalyDesign.docNoun)
+        #expect(list("BUILD_WORDS") == WalyDesign.buildWords)
     }
 }
