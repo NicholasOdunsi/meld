@@ -6,16 +6,12 @@ alter table public.design_screen_generations
   add column if not exists variation_count integer;
 
 alter table public.design_screen_generations
-  drop constraint if exists design_screen_generations_request_type_check;
-alter table public.design_screen_generations
   add constraint design_screen_generations_request_type_check
   check (
     request_type is null
     or request_type in ('edit_scoped', 'edit_full', 'variations', 'create_screen', 'create_flow', 'document', 'answer')
   );
 
-alter table public.design_screen_generations
-  drop constraint if exists design_screen_generations_variation_count_check;
 alter table public.design_screen_generations
   add constraint design_screen_generations_variation_count_check
   check (variation_count is null or variation_count between 2 and 12);
