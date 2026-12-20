@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyWalyRequest,
+  isDocumentRequest,
   planStaysInRequestType,
   requestTypeAllowsTool,
   requestTypeBuildsScreens,
   shouldUsePatchEdit,
   WalyRequestTypeSchema,
 } from "./waly-request";
+import phrases from "./waly-document-phrases.json";
 
 describe("Waly request type", () => {
   it("names the six kinds", () => {
@@ -91,6 +93,39 @@ describe("planStaysInRequestType", () => {
   it("allows screens after the doc in a mixed doc-then-screens plan", () => {
     expect(planStaysInRequestType("document", ["write_doc", "design_flow"])).toBe(true);
     expect(planStaysInRequestType("document", ["design_flow", "write_doc"])).toBe(false);
-    expect(planStaysInRequestType("document", ["write_doc", "edit_screen"])).toBe(false);
+  });
+});
+
+describe("follow-up rules", () => {
+  it.each(phrases.screen)("%j is screen work, not a document", (phrase) => {
+    expect(isDocumentRequest(phrase)).toBe(false);
+    expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
+  });
+
+  it.each(phrases.mixed)("%j is a doc and screens, not just a doc", (phrase) => {
+    expect(classifyWalyRequest(phrase).requestType).not.toBe("document");
+  });
+
+  it.each(phrases.document)("%j stays a document despite its screen words", (phrase) => {
+    expect(isDocumentRequest(phrase)).toBe(true);
+    expect(classifyWalyRequest(phrase).requestType).toBe("document");
+  });
+
+  it("lets a document plan edit screens after its doc step", () => {
+    expect(planStaysInRequestType("document", ["write_doc", "edit_screen"])).toBe(true);
+    expect(planStaysInRequestType("document", ["write_doc", "edit_element"])).toBe(true);
+    expect(planStaysInRequestType("document", ["edit_screen", "write_doc"])).toBe(false);
+  });
+
+  it("reads only clear questions as answers", () => {
+    expect(classifyWalyRequest("what does this button do?").requestType).toBe("answer");
+    expect(classifyWalyRequest("how do I change the header?").requestType).toBe("answer");
+    expect(classifyWalyRequest("how about a darker header?").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("can you add a search bar?").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("what does this button do").requestType).not.toBe("answer");
+    expect(classifyWalyRequest("can you explain how this flow works?").requestType).toBe("answer");
+    expect(classifyWalyRequest("could you tell me what this screen is for?").requestType).toBe("answer");
+    expect(classifyWalyRequest("can you show me where the settings live?").requestType).toBe("answer");
+    expect(classifyWalyRequest("can you show me 3 options?").requestType).toBe("variations");
   });
 });

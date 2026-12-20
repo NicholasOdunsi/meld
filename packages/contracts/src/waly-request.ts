@@ -41,11 +41,36 @@ const FLOW_RE = /\b(flow|onboarding|journey|walkthrough|multi[- ]screen)\b/i;
 const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|add|remove|delete|move|replace|rename|make (?:this|it|the)|rewrite the screen)\b/i;
 const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b/i;
 const SCREEN_RE = /\b(screens?|pages?|mockups?|prototypes?|designs?|ui)\b/i;
-const QUESTION_RE = /^(what|why|how|when|who|where|which|is|are|does|do)\b.*\?$|^(what|why|how|when|who|where|which)\b/i;
 
-/** True only for clearly doc-shaped phrasing, never for a stray "plan" or "notes". */
+// Words for screens and their parts. The Mac's WalyDesign.swift keeps the same
+// two lists (DOC_NOUN, BUILD_WORDS); WalyRequestKindTests reads this file and
+// fails when they drift.
+const BUILD_WORDS = String.raw`(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)`;
+// A doc word naming a screen part: "docs page", "documents screen", "spec
+// link". "write a PRD for the settings page" is still a document.
+const DOC_AS_SCREEN_RE = new RegExp(String.raw`\b${DOC_NOUN}\s+${BUILD_WORDS}\b`, "i");
+
+/**
+ * True only for clearly doc-shaped phrasing, never for a stray "plan" or
+ * "notes". Screen words later in the request ("a doc explaining the onboarding
+ * flow") don't change that; a doc word used as a screen part ("make the docs
+ * page", "fix the spec link") does.
+ */
 export function isDocumentRequest(text: string): boolean {
-  return DOC_ASK_RE.test(text) || DOC_EDIT_RE.test(text);
+  return (DOC_ASK_RE.test(text) || DOC_EDIT_RE.test(text)) && !DOC_AS_SCREEN_RE.test(text);
+}
+
+/**
+ * A clear question to answer, not a request phrased as one: it starts with a
+ * question word, or "can/could you explain / tell me / show me how…", and ends
+ * with "?". "how about a darker header?", "can you add a search bar?" and
+ * "can you show me 3 options?" are requests.
+ */
+export function isClearQuestion(text: string): boolean {
+  const request = text.trim();
+  return request.endsWith("?")
+    && /^(?:what|why|how|when|who|where|which|is|are|does|do|(?:can|could) you (?:explain|tell me|show me (?:how|where|what|which|why)))\b/i.test(request)
+    && !/^(how about|what if|what about|why not)\b/i.test(request);
 }
 
 /** Broad restyles rewrite the whole screen. They are not patch edits. */
@@ -90,6 +115,9 @@ export function classifyWalyRequest(text: string): WalyClassifiedRequest {
   if (isDocumentRequest(request) && !(mixed && wantsScreens)) {
     return { requestType: "document", variationCount: null, mixed };
   }
+  if (isClearQuestion(request)) {
+    return { requestType: "answer", variationCount: null, mixed };
+  }
   if (variationCount != null) {
     return { requestType: "variations", variationCount, mixed };
   }
@@ -102,9 +130,6 @@ export function classifyWalyRequest(text: string): WalyClassifiedRequest {
   if (EDIT_RE.test(request)) {
     return { requestType: "edit_scoped", variationCount: null, mixed };
   }
-  if (QUESTION_RE.test(request) && !SCREEN_RE.test(request)) {
-    return { requestType: "answer", variationCount: null, mixed };
-  }
   return { requestType: "create_screen", variationCount: null, mixed };
 }
 
@@ -113,7 +138,7 @@ export function requestTypeBuildsScreens(type: WalyRequestType): boolean {
 }
 
 const DOC_TOOLS = new Set(["write_doc", "edit_doc"]);
-const BUILD_TOOLS = new Set(["create_screen", "design_flow", "variations", "make_board"]);
+const BUILD_TOOLS = new Set(["create_screen", "design_flow", "variations", "make_board", "edit_screen", "edit_element"]);
 
 /** Steps a plan may take for this request type. Navigation and questions stay allowed. */
 export function requestTypeAllowsTool(type: WalyRequestType, tool: string): boolean {
@@ -139,7 +164,8 @@ export function requestTypeAllowsTool(type: WalyRequestType, tool: string): bool
 
 /**
  * A whole plan stays inside its type. A mixed "doc, then screens" request may
- * be labelled document: once a doc step has run, later build steps are allowed.
+ * be labelled document: once a doc step has run, later steps may build or edit
+ * screens ("write the doc, then edit the login screen").
  */
 export function planStaysInRequestType(type: WalyRequestType, tools: readonly string[]): boolean {
   let wroteDoc = false;

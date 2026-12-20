@@ -27,6 +27,7 @@ import type { CanvasScreenSelection } from "@/features/canvas/use-canvas-selecti
 import { RedoFeedbackRow } from "@/features/inspiration/components/redo-feedback-row";
 import { requestRedoFeedback } from "@/features/inspiration/taste/redo-feedback-store";
 import { resolveMimeType } from "@/features/rooms/attachment-mime";
+import { postMessage } from "@/features/rooms/actions";
 import {
   listDesignAgentTurns,
   type DesignAgentTurn,
@@ -345,6 +346,43 @@ export function ScreenComposer({
       // The chat input clears itself right after onSubmit; restore the words
       // once it has, so the request is never lost.
       setTimeout(() => setValue(trimmed), 0);
+      return;
+    }
+    if (classified.requestType === "answer") {
+      // A clear question gets an answer from Orion in the room chat, never a
+      // screen edit.
+      // Name the selected screens so Orion knows what "this button" means.
+      const asked = [...new Set(
+        effectiveTargets
+          .filter((target) => target.targetScreenId !== null)
+          .map((target) => targetLabel(target, screenNameById)),
+      )];
+      const body = asked.length > 0
+        ? `About the ${asked.join(", ")} screen${asked.length > 1 ? "s" : ""}: ${trimmed}`
+        : trimmed;
+      const askFailed = () => {
+        setNotice("I couldn't ask Orion. Try again in the chat.");
+        setTimeout(() => setValue(trimmed), 0);
+      };
+      setIsSubmitting(true);
+      setNotice("Asked Orion. The answer will appear in the chat.");
+      void postMessage({
+        roomId,
+        clientId: crypto.randomUUID(),
+        body,
+        mentionedUserIds: [],
+        mentionsProductAgent: true,
+        agentKind: "product",
+        ...(routing?.provider ? { providerOverride: routing.provider } : {}),
+        ...(routing?.model ? { modelOverride: routing.model } : {}),
+      })
+        .then((result) => {
+          // The message saved but no reply was queued: say so, keep the words.
+          const status = result.agentTask.status;
+          if (status !== "queued" && status !== "not_requested") askFailed();
+        })
+        .catch(askFailed)
+        .finally(() => setIsSubmitting(false));
       return;
     }
     setNotice(null);

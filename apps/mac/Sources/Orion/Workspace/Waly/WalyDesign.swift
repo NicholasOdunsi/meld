@@ -27,17 +27,39 @@ enum WalyDesign {
         return found.count == 1 ? found[0] : nil
     }
 
-    /// Only a clear "write a doc" request, with no screen or flow words, is a new
-    /// document. "update the document…" is an edit, and "design the onboarding
-    /// flow based on the plan" is a flow that reads the doc.
+    /// Doc words and screen-part words. Same lists as DOC_NOUN and BUILD_WORDS in
+    /// packages/contracts/src/waly-request.ts; WalyRequestKindTests fails when they drift.
+    static let docNoun = #"(?:docs?|documents?|prd|write-?up|spec)"#
+    static let buildWords = #"(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)"#
+
+    /// Only a clear "write a doc" request is a new document. Screen words later on
+    /// ("a doc explaining the onboarding flow") don't change that; a doc word used as a
+    /// screen part ("make the docs page") does. "update the document…" is an edit, and
+    /// "design the onboarding flow based on the plan" is a flow that reads the doc.
     static func wantsDocument(_ request: String) -> Bool {
         let lowered = request.lowercased()
         let ask = lowered.range(
-            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*(docs?|documents?|prd|write-?up|spec)\b"#,
+            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*"# + docNoun + #"\b"#,
             options: .regularExpression) != nil
-        let builds = lowered.range(of: #"\b(screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?)\b"#,
-                                   options: .regularExpression) != nil
-        return ask && !builds
+        let docAsScreen = lowered.range(
+            of: #"\b"# + docNoun + #"\s+"# + buildWords + #"\b"#,
+            options: .regularExpression) != nil
+        return ask && !docAsScreen && !(hasSeveralParts(lowered) && mentionsScreens(lowered))
+    }
+
+    /// "write a doc, then design the screens" is a doc and screens, not just a doc.
+    /// Same markers as hasSeveralParts in waly-request.ts.
+    private static func hasSeveralParts(_ lowered: String) -> Bool {
+        [" then ", ", then", " and then ", " after that", " also ", ";"].contains { lowered.contains($0) }
+            || lowered.split(whereSeparator: { ".!?".contains($0) })
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count >= 2
+    }
+
+    /// Same words as SCREEN_RE, FLOW_RE and VARIATION_RE in waly-request.ts ("3 versions", "another version").
+    private static func mentionsScreens(_ lowered: String) -> Bool {
+        lowered.range(
+            of: #"\b(screens?|pages?|mockups?|prototypes?|designs?|ui|flow|onboarding|journey|walkthrough|multi[- ]screen|options?|variations?|alternatives?|versions?)\b"#,
+            options: .regularExpression) != nil
     }
 
     /// Words that point at the open doc: "based on these documents", "from the plan".
