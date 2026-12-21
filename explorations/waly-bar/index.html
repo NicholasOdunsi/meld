@@ -25,7 +25,7 @@ main.night{
  --foam:rgb(88 159 240);--sea:rgb(32 54 139);--deep:rgb(9 13 49);
  --paper:rgb(25 27 38);--type:rgb(244 245 253);--line:rgb(255 255 255/.12)
 }
-button,input{font:inherit;color:inherit;border:none;background:none;padding:0}
+button,textarea{font:inherit;color:inherit;border:none;background:none;padding:0}
 button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:.42em;border-radius:9em;transition:background .2s,transform .2s;white-space:nowrap}
 button:hover{background:var(--line)}
 button:active{transform:scale(.96)}
@@ -60,11 +60,12 @@ article button:hover{background:rgb(255 255 255/.21)}
 #voice{background:var(--day);color:var(--ink)}
 #voice:hover,form button:hover{background:white}
 .live #voice,.busy #voice{background:var(--dim);color:white}
-#meter{display:flex;gap:.17em;align-items:center;height:1.9em;justify-content:center;overflow:hidden}
-#meter i{flex:1;max-width:.32em;border-radius:1em;height:var(--h);background:linear-gradient(white,var(--day));animation:speak .74s ease-in-out infinite alternate;animation-delay:var(--delay)}
-@keyframes speak{from{transform:scaleY(.34)}to{transform:scaleY(1)}}
-.hear{--size:19em}
-.talk{--size:29em}
+#words{display:block;width:max-content;font-weight:inherit}
+#words:after{content:"";display:inline-block;width:.11em;height:1em;vertical-align:-.1em;background:var(--day);margin-left:.24em;border-radius:1em}
+.trailing{mask-image:linear-gradient(to right,transparent,black 2em)}
+.live{--size:var(--speech-width,19em)}
+.live .row,.live aside{transition-duration:.29s}
+.flight{position:absolute;z-index:2;pointer-events:none;white-space:nowrap;overflow:hidden;color:white;transform-origin:left center}
 .chat,.list{--size:26em;--depth:12.6em}
 .work{--size:15.8em;--depth:2.8em}
 .busy .row{justify-content:center;height:4.6em}
@@ -79,10 +80,10 @@ aside{height:var(--depth);overflow:hidden;flex-direction:column;border-radius:2e
 .orbit .row{width:14.4em}
 .orbit #label{display:none}
 .orbit aside{margin-top:.5em}
-.orbit.hear{--size:12em;--depth:3em}
-.orbit.talk{--size:24em;--depth:4em}
+.orbit.live{--depth:3.25em}
 .orbit.chat,.orbit.list{--depth:12.2em}
-#caption{width:85%;margin:auto;text-align:center;font-size:1.1em;white-space:nowrap}
+#caption{width:calc(100% - 2.6em);overflow:hidden;margin:auto;text-align:center;font-size:1.1em;white-space:nowrap}
+#caption #words{margin:auto}
 #summary{width:100%;height:2.65em;flex:none;gap:.7em;padding-bottom:.12em}
 #summary svg{width:.95em}
 .list #summary svg{transform:rotate(180deg)}
@@ -96,16 +97,17 @@ li{border-top:.065em solid var(--dim);gap:.7em;height:2.32em;font-size:.93em;whi
 li svg{color:var(--day);width:1.12em}
 li small{margin-left:auto;color:var(--muted);font-size:.93em}
 aside>small{font-size:.75em;color:var(--muted);margin-top:.07em;white-space:nowrap}
-#chat{width:100%;height:100%;padding:.65em 1em .85em;display:flex;flex-direction:column;gap:.7em}
+#chat{width:var(--size);height:var(--depth);flex:none;padding:.65em 1em .85em;display:flex;flex-direction:column;gap:.54em}
 #history{overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
 p{margin:0;line-height:1.32;letter-spacing:-.012em}
-#history p{max-width:93%;margin:.15em .15em .62em;overflow-wrap:anywhere}
-#history .you{margin-left:auto;width:fit-content;background:var(--dim);padding:.44em .86em;border-radius:1.2em}
-form{background:rgb(255 255 255/.1);border:.075em solid var(--dim);border-radius:2em;padding:.35em .4em .35em 1em}
+#history p{max-width:93%;margin:.08em .15em .48em;overflow-wrap:anywhere}
+#history .you{margin-left:auto;width:fit-content;background:var(--dim);padding:.36em .86em;border-radius:1.2em}
+form{flex:none;gap:.5em;background:rgb(255 255 255/.1);border:.075em solid var(--dim);border-radius:1.45em;padding:.35em .4em .35em 1em}
 form:focus-within{border-color:var(--day)}
-input:focus-visible{outline:none}
-input{flex:1;min-width:0;outline:none}
-input::placeholder{color:var(--muted)}
+textarea:focus-visible{outline:none}
+textarea{flex:1;min-width:0;outline:none;resize:none;line-height:1.32;max-height:5.28em;overflow-y:auto;scrollbar-width:thin;caret-color:var(--day)}
+#history .you{white-space:pre-wrap}
+textarea::placeholder{color:var(--muted)}
 form button{background:var(--day);color:var(--ink);width:2.1em;height:2.1em}
 footer{position:absolute;bottom:0;width:100%;background:var(--paper);height:6.4em;flex-direction:column;padding:.55em 1.05em .65em;gap:.42em}
 nav{width:100%;gap:.38em;height:2.4em}
@@ -190,7 +192,7 @@ dd{margin:0}
   <ul></ul><small>Coming later · Open an item’s chat</small>
   <section id="chat">
    <section id="history" role="log"><p class="you">Prep the launch review.</p><p>I’ll pull the latest mockups, check the copy, collect feedback and draft an agenda.</p></section>
-   <form><input placeholder="Message Waly" aria-label="Message Waly" autocomplete="off"><button aria-label="Send message"></button></form>
+   <form><textarea rows="1" placeholder="Message Waly" aria-label="Message Waly" autocomplete="off"></textarea><button aria-label="Send message"></button></form>
   </section>
  </aside>
 </article>
@@ -252,15 +254,68 @@ $('ul').innerHTML = [
 ].map(([key,task,status])=>`<li>${icon(key)}${task}<small>${status}</small></li>`).join('')
 const names = ['Idle','Listening','Talking','Chat','Working','Task list']
 const states = ['idle','hear','talk','chat','work','list']
-let growth, current = 2, orbit = false, previous = 0, tour, speech
+let current = 2, orbit = false, previous = 0, tour, speech, startTalking, flight
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const meter = document.createElement('section')
-meter.id = 'meter'
-for(let i=0;i<35;i++){
- const tick = document.createElement('i')
- tick.style.setProperty('--h',(18+78*Math.abs(Math.sin(i*.38)*Math.cos(i*.17)))+'%')
- tick.style.setProperty('--delay',(-i*.16)+'s')
- meter.append(tick)
+const field = $('textarea')
+const words = document.createElement('strong')
+words.id = 'words'
+const script = 'Include the latest feedback from design and highlight the three biggest changes since our last review.'.split(' ')
+let heard = '', count = 0
+function sizeDraft(){
+ field.style.height = 'auto'
+ field.style.height = field.scrollHeight+'px'
+}
+function follow(){
+ if(!bar.classList.contains('live')) return
+ const viewport = words.parentElement
+ const unit = parseFloat(getComputedStyle(bar).fontSize)
+ const width = words.getBoundingClientRect().width / unit
+ const size = orbit ? Math.min(30,Math.max(12,width+3.1)) : Math.min(40,Math.max(19,width+13))
+ bar.style.setProperty('--speech-width',size+'em')
+ viewport.scrollLeft = viewport.scrollWidth
+ viewport.classList.toggle('trailing',viewport.scrollLeft>0)
+}
+const resize = new ResizeObserver(follow)
+resize.observe($('#caption'))
+resize.observe($('#label'))
+window.addEventListener('resize',()=>{if(current===3) sizeDraft();follow()})
+function dictate(){
+ heard = script.slice(0,count).join(' ')
+ words.textContent = heard
+ follow()
+ const limit = current===1 ? 4 : script.length
+ if(count<limit) speech = setTimeout(()=>{count++;dictate()},350)
+}
+// Keep the visible tail intact until the wrapped, editable draft takes its place.
+function handoff(from){
+ const source = from.getBoundingClientRect()
+ const stage = $('main').getBoundingClientRect()
+ const copy = document.createElement('section')
+ copy.className = 'flight'+(from.scrollLeft?' trailing':'')
+ copy.setAttribute('aria-hidden','true')
+ copy.textContent = heard
+ const style = getComputedStyle(from)
+ Object.assign(copy.style,{
+  fontSize:style.fontSize,fontWeight:style.fontWeight,letterSpacing:style.letterSpacing,
+  left:(source.left-stage.left)+'px',top:(source.top-stage.top)+'px',width:source.width+'px',
+  textAlign:orbit?'center':'left'
+ })
+ $('main').append(copy)
+ copy.scrollLeft = from.scrollLeft
+ flight = copy
+ return ()=>{
+  const end = field.getBoundingClientRect()
+  const dx = end.left-source.left, dy = end.top-source.top
+  const zoom = Math.min(1.13,end.width/source.width)
+  const move = copy.animate([
+   {transform:'none',opacity:1},
+   {transform:`translate(${dx*.55}px,${dy*.5}px) scale(${zoom*1.1})`,opacity:1,offset:.48},
+   {transform:`translate(${dx}px,${dy}px) scale(${zoom})`,opacity:0}
+  ],{duration:490,easing:'cubic-bezier(.3,0,.2,1)'})
+  move.onfinish = ()=>copy.remove()
+  field.animate([{opacity:0,transform:'scale(.93)'},{opacity:1,transform:'none'}],
+    {duration:220,delay:280,fill:'backwards'})
+ }
 }
 const buttons = names.map((name,i)=>{
  const button = document.createElement('button')
@@ -269,9 +324,17 @@ const buttons = names.map((name,i)=>{
  steps.append(button)
  return button
 })
-function show(index){
- growth?.cancel()
+function show(index, preserve=false){
  clearTimeout(speech)
+ clearTimeout(startTalking)
+ flight?.remove()
+ const wasLive = bar.classList.contains('live')
+ const transfer = wasLive && index===3 && heard
+ const morph = transfer && !reduced.matches ? handoff(words.parentElement) : null
+ if(index===3 && current!==3) previous = current
+ if(wasLive && index!==1 && index!==2) field.value = heard
+ words.remove()
+ if(index===2 && current===1 && count<=4) preserve = true
  current = index
  const live = index===1 || index===2, busy = index>=4, chat = index===3
  bar.className = [orbit?'orbit':'joined',states[index],live?'live':'',busy?'busy':''].join(' ')
@@ -288,47 +351,65 @@ function show(index){
  $('#caption').hidden = !(orbit && live)
  $('#label').textContent = 'Waly'
  const target = orbit?$('#caption'):$('#label')
- if(live) target.replaceChildren(index===1?'Listening…':meter)
- if(!reduced.matches && live){
-  const base = index===1?(orbit?9:18):19
-  const part = orbit?$('aside'):$('.row')
-  growth = part.animate([{width:base+'em'},{width:getComputedStyle(bar).getPropertyValue('--size').trim()}],
-    {duration:index===1?1150:1900,easing:'cubic-bezier(.2,.6,.3,1)'})
+ $('#label').classList.remove('trailing')
+ if(live){
+  target.replaceChildren(words)
+  if(!preserve) count = index===1 ? 1 : 4
+  if(preserve && !wasLive) heard = field.value
+  if(preserve && (!wasLive || heard!==script.slice(0,count).join(' '))){
+   words.textContent = heard || 'Listening…'
+   follow()
+  }else dictate()
  }
- if(!reduced.matches && (chat||index===5)){
+ if(chat){
+  sizeDraft()
+  if(morph) morph()
+ }
+ if(!reduced.matches && !preserve && (chat||index===5)){
   $(chat?'#chat':'ul').animate([{opacity:0,transform:'translateY(-.7em)'},{opacity:1,transform:'none'}],{duration:320,delay:130,fill:'backwards'})
  }
 }
 function halt(){
- clearInterval(tour)
+ clearTimeout(tour)
  tour = null
  control('#play','play','Play all six states')
 }
-function select(i){halt();show(i)}
-choices.forEach((button,i)=>button.onclick=()=>{orbit=!!i;show(current)})
+function select(i,preserve=false){halt();show(i,preserve)}
+choices.forEach((button,i)=>button.onclick=()=>{orbit=!!i;show(current,true)})
 $('#play').onclick=()=>{
  if(tour) return halt()
  show(0)
  control('#play','pause','Pause preview')
- tour = setInterval(()=>current===5?halt():show(current+1),2600)
+ function advance(){
+  if(current===5) return halt()
+  show(current+1)
+  tour = setTimeout(advance,current===2?5100:2600)
+ }
+ tour = setTimeout(advance,2600)
 }
 function voice(){
  if([1,2,4,5].includes(current)) return select(0)
  select(1)
- speech = setTimeout(()=>show(2),1500)
+ startTalking = setTimeout(()=>show(2),1500)
 }
 $('#voice').onclick = voice
 $('.face').onclick = ()=>[1,2,4,5].includes(current)?$('#expand').click():voice()
 $('#summary').onclick=()=>select(current===4?5:4)
 $('#expand').onclick=()=>{
- if(current===3) return select(previous)
- previous = current
+ if(current===3) return select(previous,true)
  select(3)
- $('input').focus()
+ field.focus({preventScroll:true})
+}
+field.oninput = ()=>{halt();sizeDraft()}
+field.onkeydown = event=>{
+ if(event.key==='Enter' && !event.shiftKey && !event.isComposing){
+  event.preventDefault()
+  $('form').requestSubmit()
+ }
 }
 $('form').onsubmit = event=>{
  event.preventDefault()
- const field = $('input'), history = $('#history')
+ const history = $('#history')
  if(!field.value.trim()) return
  halt()
  for(const [i,message] of [field.value.trim(),'Got it. I’ll include that in the review.'].entries()){
@@ -338,6 +419,8 @@ $('form').onsubmit = event=>{
   history.append(line)
  }
  field.value=''
+ sizeDraft()
+ if(previous===1 || previous===2) previous=0
  history.scrollTop = history.scrollHeight
  field.focus()
 }
@@ -356,8 +439,8 @@ $('#info').onclick=()=>notes(true)
 $('#notes button').onclick=()=>notes(false)
 document.onkeydown=event=>{
  if(!$('#notes').hidden){if(event.key==='Escape')notes(false);return}
- if(event.key==='Escape')return select(current===5?4:current===3?previous:0)
- if(event.target.tagName==='INPUT')return
+ if(event.key==='Escape')return select(current===5?4:current===3?previous:0,current===3)
+ if(event.target.tagName==='TEXTAREA')return
  if(event.key==='ArrowRight')select((current+1)%6)
  if(event.key==='ArrowLeft')select((current+5)%6)
 }
