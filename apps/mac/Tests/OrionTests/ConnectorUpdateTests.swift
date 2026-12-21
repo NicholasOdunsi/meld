@@ -44,7 +44,7 @@ struct ConnectorUpdateTests {
         let current = root.appending(path: "connector/current")
         let previous = root.appending(path: "connector/previous")
         let runner = Runner(current, response)
-        let updater = ConnectorUpdate(root: root, runner: runner, healthTimeout: .zero)
+        let updater = ConnectorUpdate(root: root, runner: runner, healthTimeout: .zero, runningPID: { nil })
         try files.createDirectory(at: bundle, withIntermediateDirectories: true)
         try Data("new".utf8).write(to: bundle.appending(path: "agent.mjs"))
         try Data("cli".utf8).write(to: bundle.appending(path: "cli.mjs"))
@@ -82,6 +82,88 @@ struct ConnectorUpdateTests {
         #expect(await runner.calls == [restart, restart, restart])
     }
 
+    @Test func waitsForMatchingIdleResponseBeforeRestart() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let current = root.appending(path: "connector/current")
+        try files.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: root.appending(path: "config.json"))
+        let old = Data("// meld-build 0 100 abc\n".utf8)
+        try Data("source:100:abc".utf8).write(to: current.appending(path: "orion-build"))
+        try Data("123\nabc\n".utf8).write(to: root.appending(path: "ancestors"))
+        let agent = current.appending(path: "agent.mjs")
+        try old.write(to: agent)
+        try Data("new".utf8).write(to: root.appending(path: "agent.mjs"))
+        try Data("cli".utf8).write(to: root.appending(path: "cli.mjs"))
+        let runner = Runner(current, .connected)
+        let updater = ConnectorUpdate(root: root, runner: runner, runningPID: { 42 }, poll: .milliseconds(10))
+        let update = Task { try await updater.install(from: root, build: 2) }
+        defer { update.cancel() }
+        let request = current.appending(path: "update-drain")
+        let state = current.appending(path: "update-state")
+        for _ in 0..<200 {
+            if files.fileExists(atPath: request.path) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let challenge = try String(contentsOf: request, encoding: .utf8)
+        for response in ["42:busy", "99:idle"] {
+            try "\(challenge):\(response)".write(to: state, atomically: true, encoding: .utf8)
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(await runner.calls.isEmpty)
+            #expect(try Data(contentsOf: agent) == old)
+        }
+        try "\(challenge):42:idle".write(to: state, atomically: true, encoding: .utf8)
+        try await update.value
+        #expect(await runner.started == ["new"])
+        #expect(!files.fileExists(atPath: request.path))
+    }
+
+    @Test(arguments: ["source:300:abc", "source:200:def", "source:unknown", "42"])
+    func refusesToOverwriteNewerOrUnorderedPairing(_ version: String) async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let current = root.appending(path: "connector/current")
+        try files.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: root.appending(path: "config.json"))
+        let agent = current.appending(path: "agent.mjs")
+        try Data("paired".utf8).write(to: agent)
+        try Data("123\n".utf8).write(to: root.appending(path: "ancestors"))
+        try Data(version.utf8).write(to: current.appending(path: "orion-build"))
+        try Data("// meld-build 2 200 abc\n".utf8).write(to: root.appending(path: "agent.mjs"))
+        try Data("cli".utf8).write(to: root.appending(path: "cli.mjs"))
+        let runner = Runner(current, .connected)
+        try await ConnectorUpdate(root: root, runner: runner, runningPID: { nil }).install(from: root, build: 2)
+        #expect(await runner.calls.isEmpty)
+        #expect(try Data(contentsOf: agent) == Data("paired".utf8))
+    }
+
+    @Test func stagesLegacyAgentWithoutKillingAnUnknownTask() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let current = root.appending(path: "connector/current")
+        try files.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: root.appending(path: "config.json"))
+        let agent = current.appending(path: "agent.mjs")
+        try Data("legacy".utf8).write(to: agent)
+        try Data("new".utf8).write(to: root.appending(path: "agent.mjs"))
+        try Data("cli".utf8).write(to: root.appending(path: "cli.mjs"))
+        let runner = Runner(current, .connected)
+        let updater = ConnectorUpdate(root: root, runner: runner, runningPID: { getpid() })
+        let update = Task { try await updater.install(from: root, build: 2) }
+        for _ in 0..<200 {
+            if files.fileExists(atPath: current.appending(path: "update-token").path) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try Data(contentsOf: agent) == Data("new".utf8))
+        update.cancel()
+        _ = await update.result
+        #expect(await runner.calls.isEmpty)
+        #expect(try Data(contentsOf: agent) == Data("legacy".utf8))
+    }
+
     @Test func interruptedInstallRecoversFromDiskBeforeAnyNewUpdate() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
@@ -95,7 +177,7 @@ struct ConnectorUpdateTests {
         try Data("old".utf8).write(to: previous.appending(path: "agent.mjs"))
         try Data("2".utf8).write(to: previous.appending(path: "pending"))
         let runner = Runner(current, .connected)
-        try await ConnectorUpdate(root: root, runner: runner).install(from: root, build: 2)
+        try await ConnectorUpdate(root: root, runner: runner, runningPID: { nil }).install(from: root, build: 2)
         #expect(await runner.started == ["old"])
         #expect(!files.fileExists(atPath: previous.appending(path: "pending").path))
     }

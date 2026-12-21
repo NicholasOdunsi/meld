@@ -47,6 +47,8 @@ jobs:
       SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Confirm ancestry of connectors paired from source.
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.1

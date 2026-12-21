@@ -1,0 +1,47 @@
+import Foundation
+
+/// The running agent pauses admission before answering an idle request. A
+/// snapshot alone would race the next task.claim. Keep the request present
+/// through the new agent's health check, including any rollback.
+struct ConnectorDrain: Sendable {
+    let current: URL
+    let runningPID: @Sendable () throws -> Int32?
+    let poll: Duration
+    private var request: URL { current.appending(path: "update-drain") }
+    private var state: URL { current.appending(path: "update-state") }
+
+    func acquire() async throws {
+        let challenge = "\(getpid()):\(UUID().uuidString)"
+        try challenge.write(to: request, atomically: true, encoding: .utf8)
+        while let pid = try runningPID() {
+            if (try? String(contentsOf: state, encoding: .utf8)) == "\(challenge):\(pid):idle" { return }
+            try await Task.sleep(for: poll)
+        }
+    }
+
+    func release() {
+        try? FileManager.default.removeItem(at: request)
+        try? FileManager.default.removeItem(at: state)
+    }
+
+    static func launchAgentPID() throws -> Int32? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["list", "com.meld.agent"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw ConnectorUpdate.Failure.restartFailed }
+        let job = String(decoding: data, as: UTF8.self)
+        guard let match = job.firstMatch(of: /"PID"\s*=\s*(\d+);/) else {
+            guard job.contains("\"Label\""), !job.contains("\"PID\"") else {
+                throw ConnectorUpdate.Failure.restartFailed
+            }
+            return nil
+        }
+        return Int32(match.1)
+    }
+}

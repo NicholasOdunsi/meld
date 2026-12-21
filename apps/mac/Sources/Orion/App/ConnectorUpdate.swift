@@ -5,6 +5,8 @@ struct ConnectorUpdate: Sendable {
     var root = ConnectorKeyHelper.defaultRoot
     var runner: any ConnectorKeyHelper.ProcessRunning = SubprocessRunner()
     var healthTimeout: Duration = .seconds(60)
+    var runningPID: @Sendable () throws -> Int32? = ConnectorDrain.launchAgentPID
+    var poll: Duration = .seconds(2)
 
     enum Failure: Error { case restartFailed, connectionTimeout, invalidVersion, lockFailed }
 
@@ -28,22 +30,40 @@ struct ConnectorUpdate: Sendable {
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return }
 
+        let drain = ConnectorDrain(current: current, runningPID: runningPID, poll: poll)
+        defer { drain.release() }
+        let legacy = previous.appending(path: "legacy-pid")
         // If Orion exited mid-update, finish or undo it before taking a new backup.
         if let interrupted = try version(at: pending) {
-            if connected {
-                try commit(interrupted)
-            } else {
-                try await rollback()
-                return
+            if !connected {
+                // Never kill an old process which cannot report its work.
+                if let saved = try? String(contentsOf: legacy, encoding: .utf8),
+                   let pid = Int32(saved), try runningPID() == pid { return }
+                try await drain.acquire()
+                guard files.fileExists(atPath: pending.path) else { return }
+                if !connected {
+                    try await rollback()
+                    return
+                }
             }
+            try commit(interrupted)
         }
-        if let installed = try version(at: stamp), installed >= build { return }
+        let installed = files.fileExists(atPath: stamp.path) ? try String(contentsOf: stamp, encoding: .utf8) : nil
+        if let number = installed.flatMap(Int.init), number >= build { return }
 
         let agent = current.appending(path: "agent.mjs")
         let cli = current.appending(path: "cli.mjs")
         let newAgent = try Data(contentsOf: bundle.appending(path: "agent.mjs"))
         let newCLI = try Data(contentsOf: bundle.appending(path: "cli.mjs"))
         let oldAgent = try Data(contentsOf: agent)
+        // Source builds do not share the release counter. Only a strict
+        // descendant (in the signed release's Git history) may replace one.
+        if let installed, Int(installed) == nil {
+            let fields = installed.split(separator: ":")
+            guard fields.count == 3, fields[0] == "source",
+                  let history = try? String(contentsOf: bundle.appending(path: "ancestors"), encoding: .utf8),
+                  history.split(separator: "\n").contains(fields[2]) else { return }
+        }
         let oldCLI = files.fileExists(atPath: cli.path) ? try Data(contentsOf: cli) : nil
         if oldAgent != newAgent || oldCLI != newCLI {
             try files.createDirectory(at: previous, withIntermediateDirectories: true)
@@ -56,6 +76,16 @@ struct ConnectorUpdate: Sendable {
             try String(build).write(to: stamp, atomically: true, encoding: .utf8)
             return
         }
+        let supportsDrain = oldAgent.starts(with: Data("// meld-build ".utf8))
+        let legacyPID = supportsDrain ? nil : try runningPID()
+        if let legacyPID {
+            try String(legacyPID).write(to: legacy, atomically: true, encoding: .utf8)
+        } else {
+            try? files.removeItem(at: legacy)
+            try await drain.acquire()
+            // CLI pairing may have replaced the installation while we waited.
+            guard try Data(contentsOf: agent) == oldAgent else { return }
+        }
         try clearProbe()
         try String(build).write(to: pending, atomically: true, encoding: .utf8)
         do {
@@ -64,14 +94,35 @@ struct ConnectorUpdate: Sendable {
             // Only a process started after both scripts were installed can
             // capture this challenge. An older session's ack cannot satisfy it.
             try UUID().uuidString.write(to: token, atomically: true, encoding: .utf8)
-            try await restart()
+            if let legacyPID {
+                // The pre-drain connector cannot prove idleness. Stage the
+                // files for its next natural start, without sending a signal.
+                while kill(legacyPID, 0) == 0 {
+                    try await Task.sleep(for: .seconds(10))
+                }
+                guard files.fileExists(atPath: pending.path) else { return }
+                if !connected {
+                    try await drain.acquire()
+                    if try runningPID() == nil { try await restart() }
+                }
+            } else {
+                try await restart()
+            }
             let deadline = ContinuousClock.now + healthTimeout
             while !connected {
+                guard files.fileExists(atPath: pending.path) else { return }
                 guard ContinuousClock.now < deadline else { throw Failure.connectionTimeout }
                 try await Task.sleep(for: .milliseconds(500))
             }
         } catch {
-            try await rollback()
+            guard files.fileExists(atPath: pending.path) else { return }
+            if let legacyPID, kill(legacyPID, 0) == 0 {
+                try restoreFiles()
+                try files.removeItem(at: pending)
+            } else {
+                if legacyPID != nil { try await drain.acquire() }
+                try await rollback()
+            }
             throw error
         }
         try commit(build)
@@ -118,12 +169,16 @@ struct ConnectorUpdate: Sendable {
         try clearProbe()
     }
 
-    private func rollback() async throws {
+    private func restoreFiles() throws {
         try clearProbe()
         let cli = previous.appending(path: "cli.mjs")
         try replaceCLI(files.fileExists(atPath: cli.path) ? Data(contentsOf: cli) : nil, in: current)
         try Data(contentsOf: previous.appending(path: "agent.mjs"))
             .write(to: current.appending(path: "agent.mjs"), options: .atomic)
+    }
+
+    private func rollback() async throws {
+        try restoreFiles()
         try await restart()
         try files.removeItem(at: pending)
     }

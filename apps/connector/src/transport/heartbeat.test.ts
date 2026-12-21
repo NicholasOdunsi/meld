@@ -56,7 +56,7 @@ describe("createHeartbeatCoordinator", () => {
     coordinator.start();
     vi.advanceTimersByTime(14_999);
     expect(onTimeout).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(251);
     expect(onTimeout).toHaveBeenCalledOnce();
     coordinator.acknowledge([]);
     vi.advanceTimersByTime(30_000);

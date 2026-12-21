@@ -1,5 +1,6 @@
+import { CONNECTOR_VERSION } from "./version";
 import { agentLog } from "./agent-log";
-import { updateProbe } from "./update-probe";
+import { updateDrain, updateProbe } from "./update-probe";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arch as osArch, homedir, platform as osPlatform } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -58,6 +59,7 @@ interface StartableGateway {
 
 interface GatewayOptions {
   onConnected?(): void;
+  updateRequested?(busy: boolean): boolean;
   diagnostic(line: string): void;
   gatewayUrl: string;
   credentialStore: CredentialStore;
@@ -86,15 +88,19 @@ export interface AgentDependencies {
   sweepAbandonedWorkspaces?(paths: ConnectorPaths): Promise<unknown>;
   ensureSecurityShim?(paths: ConnectorPaths): Promise<void>;
   onConnected?(): void;
+  updateRequested?(busy: boolean): boolean;
   diagnostic?(line: string): void;
 }
 
 function runtimeDependencies(): AgentDependencies {
   const paths = connectorPaths(homedir());
+  const diagnostic = agentLog(paths.logFile);
+  diagnostic(`startup ${CONNECTOR_VERSION}`);
   return {
     paths,
-    diagnostic: agentLog(paths.logFile),
+    diagnostic,
     onConnected: updateProbe(paths.bundleDir),
+    updateRequested: updateDrain(paths.bundleDir),
     runner: nodeCommandRunner,
     fileSystem: nodeConnectorFileSystem,
   };
@@ -225,6 +231,7 @@ export async function startAgent(
 
   const gatewayOptions: GatewayOptions = {
     onConnected: dependencies.onConnected,
+    updateRequested: dependencies.updateRequested,
     diagnostic,
     gatewayUrl: config.gatewayUrl,
     credentialStore,

@@ -1,6 +1,6 @@
 import type { ActiveTaskLease } from "@meld/contracts";
 
-const ACK_TIMEOUT_MS = 15_000;
+const MIN_ACK_TIMEOUT_MS = 15_000;
 
 interface HeartbeatCoordinatorOptions {
   onTimeout(): void;
@@ -39,11 +39,16 @@ export function createHeartbeatCoordinator({
     inFlightSnapshot = getActiveTasks().map(
       ({ taskId, attemptId }) => ({ taskId, attemptId }),
     );
-    timer = setTimeout(() => {
+    function expire(): void {
       running = false;
       inFlightSnapshot = undefined;
       onTimeout();
-    }, ACK_TIMEOUT_MS);
+    }
+    // Match the gateway's two heartbeat periods. Give a queued ack a poll
+    // cycle before expiring, even if a stall held the event loop past deadline.
+    timer = setTimeout(() => {
+      timer = setTimeout(expire, 250);
+    }, Math.max(MIN_ACK_TIMEOUT_MS, intervalMs * 2));
     sendHeartbeat(inFlightSnapshot);
   }
 

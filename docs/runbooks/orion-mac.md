@@ -6,7 +6,17 @@ On a new Mac, run `bash apps/mac/scripts/install.sh`. It downloads the latest bu
 
 ## How updates work
 
-Every push to `main` that touches `apps/mac` or the design system builds a new version (`1.0.<run number>`), signs it, and publishes a GitHub release tagged `mac-v1.0.<run number>` with `Orion.zip` and `appcast.xml`. The app checks `appcast.xml` at launch and every 6 hours, downloads in the background, and asks once to restart. Updates that are not signed with the Sparkle key are refused. Settings has "Check for Updates…" for an immediate check.
+Every push to `main` that touches `apps/mac`, the design system, the connector or its bundled dependencies builds a new version (`1.0.<run number>`), signs it, and publishes a GitHub release tagged `mac-v1.0.<run number>` with `Orion.zip` and `appcast.xml`. The app checks `appcast.xml` at launch and every 6 hours, downloads in the background, and asks once to restart. Updates that are not signed with the Sparkle key are refused. Settings has "Check for Updates…" for an immediate check.
+
+### Paired connector updates
+
+The signed app includes the agent and CLI from the same commit. On launch it checks the installed build in `~/Library/Application Support/Meld/connector/current/orion-build`. For CLI builds from source, the signed release must contain the installed commit in its Git ancestry. An unknown source stays pinned. Pairing and Keychain credentials are unchanged.
+
+Orion asks the agent to stop accepting new claims and waits for outstanding claims, tasks and provider setup to finish. It saves both scripts in `connector/previous` before updating. A legacy agent cannot report idle, so its replacement waits for a natural process restart such as the next login. Orion commits the build after the first acknowledged gateway heartbeat. If startup fails or no confirmation arrives within 60 seconds of the restart, Orion restores both scripts and restarts the previous agent. An interrupted update is checked again on launch.
+
+Check `~/Library/Application Support/Meld/logs/agent.log` for the startup version, connection events and claims. The agent rotates it to `agent.log.1` at 2 MiB. Both files are owner-only. The gateway receives the version on each heartbeat.
+
+After a brief socket error, close or missing pong, provider tasks can continue for up to eight seconds while reconnecting. Output is replayed only after the same attempt's lease is renewed. A missing renewal, expired grace period or more than 2 MiB of unacknowledged output during the outage stops the attempt. Build tasks can change files and stop immediately on disconnect. Wake and heartbeat timeouts also stop active attempts.
 
 Builds are signed with the self-signed "Orion Self-Signed" certificate. The app carries the `disable-library-validation` entitlement (`apps/mac/AppBundle/Orion.entitlements`); without it macOS will not load Sparkle into a self-signed app.
 
