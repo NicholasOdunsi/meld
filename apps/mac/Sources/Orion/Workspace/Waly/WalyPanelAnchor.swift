@@ -20,7 +20,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         let panel = Panel()
         private var available: CGFloat = 0
-        private var size = CGSize(width: 260, height: 74)
+        private var size = CGSize(width: 210, height: WalyCapsuleLayout.header)
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

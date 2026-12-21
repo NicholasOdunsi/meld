@@ -5,7 +5,6 @@ struct WalyWorkItem: Identifiable, Equatable {
     let id: Int
     let title: String
     let status: String
-    let tool: String
     let waiting: Bool
 
     static func items(_ jobs: WalyJobs) -> [Self] {
@@ -14,10 +13,10 @@ struct WalyWorkItem: Identifiable, Equatable {
             let progress = job.progress.split(separator: "\n").first.map(String.init) ?? ""
             return Self(id: job.session, title: job.title,
                         status: progress.isEmpty || progress == job.title ? "Working" : progress,
-                        tool: job.tool, waiting: false)
+                        waiting: false)
         }
         return active + jobs.waiting.map {
-            Self(id: $0.session, title: $0.title, status: "Queued", tool: $0.tool, waiting: true)
+            Self(id: $0.session, title: $0.title, status: "Queued", waiting: true)
         }
     }
 }
@@ -35,20 +34,21 @@ enum WalyCapsuleLayout: Equatable {
 
     var busy: Bool { self == .working || self == .list }
 
-    static let chatHeight: CGFloat = 202
-    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * 35 }
+    static let chatHeight: CGFloat = 178
+    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * 28 }
 
     func depth(itemCount: Int) -> CGFloat {
         switch self {
         case .idle, .listening: 0
         case .chat: Self.chatHeight
-        case .working: 44
-        case .list: 44 + Self.rowsHeight(itemCount) + 18
+        case .working: Self.summaryHeight
+        case .list: Self.summaryHeight + Self.rowsHeight(itemCount) + 12
         }
     }
 
-    static let header: CGFloat = 74
-    static var transcriptFont: NSFont { .systemFont(ofSize: 18, weight: .semibold) }
+    static let summaryHeight: CGFloat = 34
+    static let header: CGFloat = 58
+    static var transcriptFont: NSFont { .systemFont(ofSize: 15, weight: .semibold) }
 
     struct Transcript: Equatable {
         let width: CGFloat
@@ -57,8 +57,8 @@ enum WalyCapsuleLayout: Equatable {
         init(_ text: String, available: CGFloat) {
             let measured = ceil((text as NSString).size(withAttributes: [.font: transcriptFont]).width)
             // Bloom, buttons, insets, gaps and the trailing caret.
-            let desired = measured + 208
-            width = min(available, 640, max(304, desired))
+            let desired = measured + 168
+            width = min(available, 524, max(250, desired))
             fadesLeadingEdge = desired > width
         }
     }
@@ -66,9 +66,10 @@ enum WalyCapsuleLayout: Equatable {
     func width(transcript: Transcript, available: CGFloat) -> CGFloat {
         switch self {
         case .listening: transcript.width
-        case .idle: min(available, 260)
-        case .working: min(available, 254)
-        case .list, .chat: min(available, 416)
+        case .idle: min(available, 210)
+        case .working: min(available, 208)
+        case .list: min(available, 328)
+        case .chat: min(available, 360)
         }
     }
 }

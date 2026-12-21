@@ -29,12 +29,12 @@ struct WalyCapsuleTests {
         let short = Transcript("Move", available: 1000)
         let medium = Transcript("Move the headline up", available: 1000)
         let long = Transcript(String(repeating: "Move the headline up ", count: 12), available: 1000)
-        #expect(short.width == 304)
+        #expect(short.width == 250)
         #expect(medium.width > short.width)
         #expect(!medium.fadesLeadingEdge)
-        #expect(long.width == 640)
+        #expect(long.width == 524)
         #expect(long.fadesLeadingEdge)
-        #expect(Transcript("Move the headline up", available: 320).fadesLeadingEdge)
+        #expect(Transcript("Move the headline up", available: 270).fadesLeadingEdge)
     }
 
     @Test func expandFreezesPartialAndSendsEditedDraftWithCircles() async {

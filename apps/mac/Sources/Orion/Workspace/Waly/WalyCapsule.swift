@@ -26,7 +26,7 @@ struct WalyCapsule: View {
         let words = spoken.isEmpty ? (controller.state == .summoned ? "Preparing…" : "Listening…") : spoken
         let transcript = WalyCapsuleLayout.Transcript(words, available: available)
         let width = mode.width(transcript: transcript, available: available)
-        let shape = RoundedRectangle(cornerRadius: mode == .idle || mode == .listening ? 37 : 32, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: mode == .idle || mode == .listening ? 29 : 25, style: .continuous)
         VStack(spacing: 0) {
             header(mode, words: words, fade: transcript.fadesLeadingEdge)
                 .frame(height: WalyCapsuleLayout.header)
@@ -55,7 +55,7 @@ struct WalyCapsule: View {
             }
         }
         .frame(width: width)
-        .font(.system(size: 16, weight: .medium))
+        .font(.system(size: 14, weight: .medium))
         .foregroundStyle(.white)
         .buttonStyle(.plain)
         .tint(accent)
@@ -90,13 +90,13 @@ struct WalyCapsule: View {
         let listening = mode == .listening
         let stop = listening || mode.busy
         let expand = mode != .chat
-        return HStack(spacing: mode.busy ? 25 : 10) {
+        return HStack(spacing: mode.busy ? 20 : 8) {
             if mode.busy { voiceButton(mode) }
             Button {
                 if stop { controller.expandChat() } else { controller.tap() }
             } label: {
                 Bloom(expression: mode.busy && controller.state == .resting ? .working : controller.expression)
-                    .frame(width: 55, height: 55)
+                    .frame(width: 44, height: 44)
                     .overlay { if listening { pulse } }
             }
             .accessibilityLabel(stop ? "Expand chat" : "Start listening")
@@ -105,12 +105,12 @@ struct WalyCapsule: View {
                     HStack(spacing: 4) {
                         Text(words).font(Font(WalyCapsuleLayout.transcriptFont))
                             .fixedSize()
-                        Capsule().fill(accent).frame(width: 2, height: 18)
+                        Capsule().fill(accent).frame(width: 2, height: 15)
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: fade ? .trailing : .leading)
                     .mask {
                         HStack(spacing: 0) {
-                            if fade { LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing).frame(width: 32) }
+                            if fade { LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing).frame(width: 26) }
                             Color.white
                         }
                     }
@@ -118,7 +118,7 @@ struct WalyCapsule: View {
                     .transition(.asymmetric(insertion: .opacity, removal: .scale(scale: 1.12, anchor: .leading).combined(with: .opacity)))
                     .accessibilityLabel(words)
                 } else {
-                    Text("Waly").font(.system(size: 18, weight: .semibold))
+                    Text("Waly").font(.system(size: 15, weight: .semibold))
                     Spacer(minLength: 0)
                 }
                 voiceButton(mode)
@@ -128,7 +128,7 @@ struct WalyCapsule: View {
                 if expand { controller.expandChat() } else { controller.collapse() }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 11)
     }
 
     private func voiceButton(_ mode: WalyCapsuleLayout) -> some View {
@@ -142,10 +142,10 @@ struct WalyCapsule: View {
     }
 
     private func roundButton(_ symbol: String, _ title: String, highlighted: Bool = false,
-                             size: CGFloat = 44, action: @escaping () -> Void) -> some View {
+                             size: CGFloat = 36, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(highlighted ? Color.black : .white)
                 .frame(width: size, height: size)
                 .background(highlighted ? accent : dim, in: Circle())
@@ -158,7 +158,7 @@ struct WalyCapsule: View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { tick in
             let period = spoken.isEmpty ? 1.4 : 0.62
             let phase = still ? 1 : (1 + sin(tick.date.timeIntervalSinceReferenceDate * 2 * .pi / period)) / 2
-            Circle().stroke(accent, lineWidth: 1.75).shadow(color: accent.opacity(0.38), radius: 7)
+            Circle().stroke(accent, lineWidth: 1.5).shadow(color: accent.opacity(0.38), radius: 7)
                 .scaleEffect(0.9 + phase * 0.16).opacity(0.38 + phase * 0.62)
         }
     }
@@ -174,23 +174,15 @@ struct WalyCapsule: View {
         return Button {
             controller.listOpen.toggle()
         } label: {
-            HStack(spacing: 11) {
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { tick in
-                    HStack(spacing: 3) {
-                        ForEach(0..<3) { index in
-                            let time = tick.date.timeIntervalSinceReferenceDate + Double(index) / 3
-                            let phase = still ? 0 : (1 + sin(time * .pi)) / 2
-                            Circle().fill(accent).frame(width: 6, height: 6)
-                                .offset(y: -phase * 3.5).opacity(1 - phase * 0.8)
-                        }
-                    }
-                }
+            HStack(spacing: 8) {
+                WalyActivityGrid(waiting: count == 0 && !items.isEmpty)
+                    .frame(width: 14, height: 14)
                 Text(title)
                 if !items.isEmpty {
                     Image(systemName: "chevron.down").font(.caption.bold()).rotationEffect(.degrees(expanded ? 180 : 0))
                 }
             }
-            .frame(maxWidth: .infinity).frame(height: 44).contentShape(.rect)
+            .frame(maxWidth: .infinity).frame(height: WalyCapsuleLayout.summaryHeight).contentShape(.rect)
         }
         .disabled(items.isEmpty)
     }
@@ -199,23 +191,22 @@ struct WalyCapsule: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(items) { item in
-                    Divider().overlay(dim)
-                    HStack(spacing: 10) {
-                        Image(systemName: item.tool.contains("screen") ? "photo" : item.tool.contains("doc") ? "doc.text" : "list.bullet")
-                            .foregroundStyle(accent).frame(width: 18)
+                    HStack(spacing: 9) {
+                        WalyActivityGrid(waiting: item.waiting)
+                            .frame(width: 11, height: 11)
                         Text(item.title).layoutPriority(1)
                         Spacer(minLength: 0)
-                        Text(item.status).font(.system(size: 13)).foregroundStyle(.white.opacity(0.75))
-                            .frame(minWidth: 64, maxWidth: 150, alignment: .trailing)
+                        Text(item.status).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
+                            .frame(minWidth: 60, maxWidth: 118, alignment: .trailing)
                     }
-                    .lineLimit(1).frame(height: 34).font(.system(size: 15, weight: .medium))
+                    .lineLimit(1).frame(height: 28).font(.system(size: 13, weight: .medium))
                     .help("\(item.title) — \(item.status)")
                 }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: WalyCapsuleLayout.rowsHeight(items.count))
-        .padding(.horizontal, 20).padding(.bottom, 18)
+        .padding(.horizontal, 18).padding(.bottom, 12)
     }
 
     private var chat: some View {
@@ -245,14 +236,41 @@ struct WalyCapsule: View {
                         await Task.yield()
                         selection = TextSelection(insertionPoint: controller.draft.endIndex)
                     }
-                roundButton("arrow.up", "Send", highlighted: true, size: 34) { controller.sendDraft() }
+                roundButton("arrow.up", "Send", highlighted: true, size: 29) { controller.sendDraft() }
                     .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
-            .background(.white.opacity(0.1), in: .rect(cornerRadius: 23))
-            .overlay(RoundedRectangle(cornerRadius: 23).stroke(editing ? accent : dim))
+            .background(.white.opacity(0.1), in: .rect(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(editing ? accent : dim))
         }
-        .padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 10)
+        .padding(.horizontal, 13).padding(.bottom, 12).padding(.top, 7)
         .frame(height: WalyCapsuleLayout.chatHeight)
+    }
+}
+
+/// A low-frequency pixel chase. The static pose keeps queued and active work distinct.
+private struct WalyActivityGrid: View {
+    let waiting: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: still || waiting)) { tick in
+            let phase = still || waiting ? 0 : Int(tick.date.timeIntervalSinceReferenceDate / 0.12) % 8
+            Canvas { context, size in
+                let unit = size.width / 7
+                let color = waiting ? Color.white.opacity(0.45) : OrionColor.nectarineOrange.color
+                // Bright pixels travel clockwise around a dim center.
+                let order = [0, 1, 2, 7, 9, 3, 6, 5, 4]
+                for (index, step) in order.enumerated() {
+                    let age = (phase - step + 8) % 8
+                    let opacity = step == 9 ? 0.25 : max(0.22, 1 - Double(age) * 0.16)
+                    let x = CGFloat(index % 3) * 2.75 * unit
+                    let y = CGFloat(index / 3) * 2.75 * unit
+                    let rect = CGRect(x: x, y: y, width: 1.5 * unit, height: 1.5 * unit)
+                    context.fill(Path(rect), with: .color(color.opacity(opacity)))
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
