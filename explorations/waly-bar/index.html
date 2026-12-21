@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="conductor-embed-aspect" content="2:1">
+<meta name="conductor-theme" content="none">
+<title>Waly · Two ways to stay present</title>
+<style>
+*{box-sizing:border-box}
+:root{
+ --ink:rgb(9 9 9);--day:rgb(0 225 243);--electric:rgb(81 81 252);
+ --rose:rgb(255 192 255);--red:rgb(252 3 45);
+ --dim:rgb(255 255 255/.13);--muted:rgb(190 193 203);
+ --ease: .46s cubic-bezier(.2,.8,.2,1);
+ --shadow:0 1em 2em -.65em rgb(10 16 40/.42),0 .25em .6em rgb(10 16 40/.16),inset 0 0 0 .06em var(--dim);
+ --paper:rgb(247 249 255);--type:rgb(22 25 37);--line:rgb(28 33 55/.1);
+ --sky:rgb(171 206 255);--cloud:rgb(252 229 219);--ridge:rgb(128 117 234);
+ --foam:rgb(221 249 255);--sea:rgb(50 115 226);--deep:rgb(32 48 155);
+}
+body{margin:0;background:var(--type);font:500 min(1.81818vw,3.63636vh) -apple-system,BlinkMacSystemFont,system-ui,sans-serif;display:grid;place-items:center;height:100dvh}
+main{width:55em;height:27.5em;position:relative;overflow:hidden;color:var(--type);isolation:isolate}
+main.night{
+ --sky:rgb(11 17 48);--cloud:rgb(79 49 113);--ridge:rgb(58 40 146);
+ --foam:rgb(88 159 240);--sea:rgb(32 54 139);--deep:rgb(9 13 49);
+ --paper:rgb(25 27 38);--type:rgb(244 245 253);--line:rgb(255 255 255/.12)
+}
+button,input{font:inherit;color:inherit;border:none;background:none;padding:0}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:.42em;border-radius:9em;transition:background .2s,transform .2s;white-space:nowrap}
+button:hover{background:var(--line)}
+button:active{transform:scale(.96)}
+:focus-visible{outline:.15em solid var(--day);outline-offset:.1em}
+svg{display:block;width:1.25em;height:1.25em;flex:none}
+.wall{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+stop{transition:stop-color var(--ease)}
+header,header section,nav,footer,article,aside,form,li,section.row{display:flex;align-items:center}
+header{height:2.1em;padding:0 1.2em;justify-content:space-between;background:color-mix(in srgb,var(--paper) 30%, transparent)}
+header section{font-size:.86em;gap:1.16em}
+header svg{width:1.14em}
+article{position:absolute;top:2.9em;left:50%;transform:translateX(-50%);flex-direction:column;color:white;--size:16.2em;--depth:0em}
+.row,aside{background:var(--ink);box-shadow:var(--shadow);width:var(--size);transition:width var(--ease),border-radius var(--ease),box-shadow var(--ease)}
+.row{height:4.6em;padding:0 .88em;gap:.65em;border-radius:3em;position:relative;z-index:1}
+article button:hover{background:rgb(255 255 255/.21)}
+.round{height:2.72em;width:2.72em;background:var(--dim);flex:none}
+.face{width:3.45em;height:3.45em;position:relative;flex:none}
+.face svg{width:100%;height:100%}
+.face:before{content:"";position:absolute;inset:-.06em;border-radius:50%;border:.11em solid var(--day);opacity:0}
+.live .face:before{animation:listen 1.4s ease-in-out infinite}
+.talk .face:before{animation-duration:.62s}
+@keyframes listen{0%,100%{opacity:.38;transform:scale(.9)}44%{opacity:1;transform:scale(1.06);box-shadow:0 0 .85em color-mix(in srgb,var(--day) 38%,transparent)}}
+#features{animation:glance 5s infinite}
+#eyes{animation:blink 3.7s infinite}
+@keyframes blink{0%,91%,97%,100%{transform:scaleY(1)}94%{transform:scaleY(.08)}}
+@keyframes glance{0%,35%,80%,100%{transform:none}50%,65%{transform:translateX(2.5%) rotate(5deg)}}
+.busy #features{animation:scan 1.6s infinite}
+@keyframes scan{0%,100%{transform:translate(-3%,2%)}50%{transform:translate(3%,3%)}}
+.live #features{animation:tilt 1.4s infinite alternate}
+@keyframes tilt{to{transform:rotate(-9deg) translateY(-2%)}}
+#label{flex:1;min-width:0;overflow:hidden;white-space:nowrap;letter-spacing:-.025em;font-weight:590;font-size:1.14em}
+#voice{background:var(--day);color:var(--ink)}
+#voice:hover,form button:hover{background:white}
+.live #voice,.busy #voice{background:var(--dim);color:white}
+#meter{display:flex;gap:.17em;align-items:center;height:1.9em;justify-content:center;overflow:hidden}
+#meter i{flex:1;max-width:.32em;border-radius:1em;height:var(--h);background:linear-gradient(white,var(--day));animation:speak .74s ease-in-out infinite alternate;animation-delay:var(--delay)}
+@keyframes speak{from{transform:scaleY(.34)}to{transform:scaleY(1)}}
+.hear{--size:19em}
+.talk{--size:29em}
+.chat,.list{--size:26em;--depth:12.6em}
+.work{--size:15.8em;--depth:2.8em}
+.busy .row{justify-content:center;height:4.6em}
+.busy #label{display:none}
+.busy .face,.orbit .face{order:2}
+.busy #voice,.orbit #voice{order:1}
+.busy #expand,.orbit #expand{order:3}
+.busy .row,.orbit .row{justify-content:center;gap:1.6em}
+aside{height:var(--depth);overflow:hidden;flex-direction:column;border-radius:2em;transition:width var(--ease),height var(--ease),border-radius var(--ease),margin var(--ease)}
+.joined:not(.idle,.live) .row{border-radius:2.25em 2.25em 0 0;box-shadow:inset 0 .07em var(--dim)}
+.joined:not(.idle,.live) aside{border-radius:0 0 2em 2em;margin-top:-.04em}
+.orbit .row{width:14.4em}
+.orbit #label{display:none}
+.orbit aside{margin-top:.5em}
+.orbit.hear{--size:12em;--depth:3em}
+.orbit.talk{--size:24em;--depth:4em}
+.orbit.chat,.orbit.list{--depth:12.2em}
+#caption{width:85%;margin:auto;text-align:center;font-size:1.1em;white-space:nowrap}
+#summary{width:100%;height:2.65em;flex:none;gap:.7em;padding-bottom:.12em}
+#summary svg{width:.95em}
+.list #summary svg{transform:rotate(180deg)}
+.loader{display:flex;gap:.22em}
+.loader i{width:.35em;height:.35em;background:var(--day);border-radius:100%;animation:dot 1s infinite alternate}
+.loader i:nth-child(2){animation-delay:-.33s}
+.loader i:last-child{animation-delay:-.66s}
+@keyframes dot{to{opacity:.2;transform:translateY(-.22em)}}
+ul{padding:0 1.25em;margin:0;width:100%}
+li{border-top:.065em solid var(--dim);gap:.7em;height:2.32em;font-size:.93em;white-space:nowrap}
+li svg{color:var(--day);width:1.12em}
+li small{margin-left:auto;color:var(--muted);font-size:.93em}
+aside>small{font-size:.75em;color:var(--muted);margin-top:.07em;white-space:nowrap}
+#chat{width:100%;height:100%;padding:.65em 1em .85em;display:flex;flex-direction:column;gap:.7em}
+#history{overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
+p{margin:0;line-height:1.32;letter-spacing:-.012em}
+#history p{max-width:93%;margin:.15em .15em .62em;overflow-wrap:anywhere}
+#history .you{margin-left:auto;width:fit-content;background:var(--dim);padding:.44em .86em;border-radius:1.2em}
+form{background:rgb(255 255 255/.1);border:.075em solid var(--dim);border-radius:2em;padding:.35em .4em .35em 1em}
+form:focus-within{border-color:var(--day)}
+input:focus-visible{outline:none}
+input{flex:1;min-width:0;outline:none}
+input::placeholder{color:var(--muted)}
+form button{background:var(--day);color:var(--ink);width:2.1em;height:2.1em}
+footer{position:absolute;bottom:0;width:100%;background:var(--paper);height:6.4em;flex-direction:column;padding:.55em 1.05em .65em;gap:.42em}
+nav{width:100%;gap:.38em;height:2.4em}
+nav button{height:2.22em;padding:0 .85em;font-size:.96em;font-weight:570}
+nav button[aria-pressed=true]{background:var(--type);color:var(--paper)}
+#choice button:first-child:after{content:"★";font-size:.85em;color:light-dark(royalblue,skyblue)}
+#choice button:first-child[aria-pressed=true]:after{color:var(--day)}
+#choice p{font-size:.87em;margin:auto;opacity:.8}
+#choice .tool{padding:0;width:2.22em}
+#steps{justify-content:space-between;border-top:.07em solid var(--line);padding-top:.62em}
+#steps button{font-size:1em}
+#steps #play{background:var(--line);width:2.25em;padding:0}
+#play svg{width:1em}
+#notes{position:absolute;inset:0;z-index:3;background:var(--paper);padding:1.35em 2em;overflow:auto}
+#notes button{float:right;background:var(--line)}
+h2{margin:0 0 .6em;letter-spacing:-.04em}
+dl{display:grid;grid-template-columns:8.8em 1fr;row-gap:.7em;line-height:1.35}
+dt{font-weight:650}
+dd{margin:0}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*,:before{animation:none!important;transition:none!important}.live .face:before{opacity:1}}
+</style>
+</head>
+<body>
+<main>
+<svg class="wall" viewBox="0 0 880 440" aria-hidden="true">
+ <defs>
+  <linearGradient id="sky" x2=".7" y2="1"><stop stop-color="var(--sky)"/><stop offset=".65" stop-color="var(--cloud)"/></linearGradient>
+  <linearGradient id="silk" x1="0" y1="0" x2=".4" y2=".85">
+   <stop stop-color="var(--foam)"/><stop offset=".42" stop-color="var(--sky)"/><stop offset=".78" stop-color="var(--ridge)"/><stop offset="1" stop-color="var(--deep)"/>
+  </linearGradient>
+  <linearGradient id="wave" x1=".33" x2=".58" y2=".8">
+   <stop stop-color="var(--sea)"/><stop offset=".32" stop-color="var(--foam)"/><stop offset=".52" stop-color="var(--sky)"/><stop offset=".86" stop-color="var(--sea)"/><stop offset="1" stop-color="var(--deep)"/>
+  </linearGradient>
+  <linearGradient id="fold" x1="0" y1=".1" x2=".7" y2=".65">
+   <stop stop-color="var(--foam)"/><stop offset=".48" stop-color="var(--sea)"/><stop offset=".87" stop-color="var(--deep)"/><stop offset="1" stop-color="var(--ridge)"/>
+  </linearGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".87" numOctaves="3" stitchTiles="stitch"/></filter>
+ </defs>
+ <path fill="url(#sky)" d="M0 0H880V440H0Z"/>
+ <path fill="url(#silk)" d="M0 65C175 111 123 346 551 244S770 141 880 100V440H0Z"/>
+ <path fill="url(#wave)" d="M0 263C397 493 633 21 880 80V440H0Z"/>
+ <path fill="url(#fold)" d="M0 147C166 151 184 424 606 285C781 228 803 150 880 120V440H0Z"/>
+ <path fill="url(#silk)" d="M316 440C680 412 636 162 880 119V440Z"/>
+ <path fill="url(#wave)" d="M0 256Q119 130 348 440H0Z"/>
+ <path filter="url(#grain)" opacity=".065" d="M0 0H880V440H0Z"/>
+</svg>
+<header aria-hidden="true">
+ <section><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1c0 3-2 5-5 5 0-2 2-5 5-5M20 8c-4 3-3 7 1 9-3 7-5 6-7 5q-2-1-4 0c-5 3-11-11-5-15 3-2 5 0 7 0s4-3 8 1"/></svg><b>Orion</b> File　 Edit　 View　 Window　 Help</section>
+ <section><svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 8Q12-2 23 8L20 11Q12 4 4 11M6 13Q12 7 18 13L15 16Q12 13 9 16M10 18Q12 16 14 18L12 21"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 7 7"/></svg>Mon Dec 21　9:41 AM</section>
+</header>
+<article class="joined talk live" aria-label="Waly prototype">
+ <section class="row">
+  <button class="face" aria-label="Talk to Waly">
+   <svg viewBox="-50 -50 100 100" fill="var(--ink)" aria-hidden="true">
+    <defs>
+     <radialGradient id="dew" cx="35%" cy="16%" r="90%">
+      <stop stop-color="white"/><stop offset=".38" stop-color="color-mix(in srgb,white 88%,var(--day))"/>
+      <stop offset=".74" stop-color="color-mix(in srgb,white 45%,var(--day))"/>
+      <stop offset=".94" stop-color="color-mix(in srgb,var(--electric) 44%,color-mix(in srgb,white 45%,var(--day)))"/>
+      <stop offset="1" stop-color="color-mix(in srgb,white 75%,var(--electric))"/>
+     </radialGradient>
+     <linearGradient id="rim" x2=".7" y2="1"><stop stop-color="white"/><stop offset=".55" stop-color="var(--day)" stop-opacity=".14"/><stop offset="1" stop-color="var(--electric)" stop-opacity=".32"/></linearGradient>
+     <radialGradient id="cheek"><stop stop-color="color-mix(in srgb,var(--rose) 72%,var(--red))" stop-opacity=".18"/><stop offset="1" stop-color="var(--rose)" stop-opacity="0"/></radialGradient>
+    </defs>
+    <!-- Bloom.swift, mini weights. Only the features move. -->
+    <path fill="url(#dew)" stroke="url(#rim)" stroke-width="1.5" d="M-18-31C-14-54 14-54 18-31C41-40 55-15 36 0C55 15 41 40 18 31C14 54-14 54-18 31C-41 40-55 15-36 0C-55-15-41-40-18-31Z"/>
+    <g id="features">
+     <ellipse cx="-20" cy="7" rx="9" ry="5.6" fill="url(#cheek)"/><ellipse cx="20" cy="7" rx="9" ry="5.6" fill="url(#cheek)"/>
+     <g id="eyes"><rect x="-17.3" y="-5.7" width="8.6" height="11.4" rx="4.3"/><rect x="8.7" y="-5.7" width="8.6" height="11.4" rx="4.3"/></g>
+     <path id="mouth" stroke="var(--ink)" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+    </g>
+   </svg>
+  </button>
+  <section id="label"></section>
+  <button id="voice" class="round"></button>
+  <button id="expand" class="round"></button>
+ </section>
+ <aside>
+  <section id="caption"></section>
+  <button id="summary"><b class="loader"><i></i><i></i><i></i></b>4 items working<svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  <ul></ul><small>Coming later · Open an item’s chat</small>
+  <section id="chat">
+   <section id="history" role="log"><p class="you">Prep the launch review.</p><p>I’ll pull the latest mockups, check the copy, collect feedback and draft an agenda.</p></section>
+   <form><input placeholder="Message Waly" aria-label="Message Waly" autocomplete="off"><button aria-label="Send message"></button></form>
+  </section>
+ </aside>
+</article>
+<footer>
+ <nav id="choice" aria-label="Direction">
+  <button title="Recommended">A　Capsule</button><button>B　Orbit</button>
+  <p></p>
+  <button id="theme" class="tool"></button><button id="info" class="tool" aria-label="Research and recommendation"></button>
+ </nav>
+ <nav id="steps" aria-label="Preview state"><button id="play"></button></nav>
+</footer>
+<section id="notes" hidden aria-label="Design notes">
+ <button class="round" aria-label="Close notes"></button>
+ <h2>Why Capsule?</h2>
+ <p>One outline grows from voice to chat. Stop and expand stay together, and the work count becomes the list header. Orbit keeps Bloom perfectly still but splits attention across two surfaces.</p>
+ <dl>
+  <dt>Skydive</dt><dd>Speak or type in one session. Watch actions in context. Redirect the assistant before it finishes.</dd>
+  <dt>Grok</dt><dd>Give voice a recognizable face. Keep Stop visible. Let a familiar avatar and a short status identify ongoing work.</dd>
+  <dt>Clicky</dt><dd>Stay close to the user’s focus. Answer aloud about the current screen. Let longer jobs continue in the background.</dd>
+  <dt>ChatGPT Mac</dt><dd>Start from a shortcut. Keep the conversation beside the source. Leave the composer ready for follow-ups.</dd>
+  <dt>Dynamic Island</dt><dd>Keep one steady location. Show the smallest useful status. Reveal controls and detail on demand.</dd>
+ </dl>
+ <p>Prototype only · Speech, replies and tasks are simulated. No microphone or network access.</p>
+</section>
+</main>
+<script>
+const $ = selector => document.querySelector(selector)
+const bar = $('article'), steps = $('#steps'), choices = [...$('#choice').children].slice(0,2)
+const paths = {
+ mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v3',
+ expand:'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',
+ collapse:'M14 5v5h5M14 10l6-6M10 19v-5H5M10 14l-6 6',
+ stop:'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2',
+ send:'M12 20V4m-7 7 7-7 7 7', close:'M6 6l12 12M6 18 18 6',
+ moon:'M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+ info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.3',
+ play:'M6 4v16l13-8Z',pause:'M6 5h3v14H6zM15 5h3v14h-3z',
+ image:'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8h.5',
+ copy:'M4 7V4h16v3M12 4v16m-4 0h8',
+ comment:'M4 4h16v13H9l-5 4zM8 9h8m-8 4h4',
+ agenda:'M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3'
+}
+function icon(key){
+ const fill = ['stop','play','pause'].includes(key) ? 'currentColor' : 'none'
+ return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`
+}
+function control(selector,key,title){
+ const el = $(selector)
+ el.innerHTML = icon(key)
+ el.title = title
+ el.setAttribute('aria-label',title)
+}
+$('ul').innerHTML = [
+ ['image','Gather mockups','6 found'],
+ ['copy','Check launch copy','Page 2 of 5'],
+ ['comment','Collect feedback','12 comments'],
+ ['agenda','Draft agenda','Outlining']
+].map(([key,task,status])=>`<li>${icon(key)}${task}<small>${status}</small></li>`).join('')
+const names = ['Idle','Listening','Talking','Chat','Working','Task list']
+const states = ['idle','hear','talk','chat','work','list']
+let growth, current = 2, orbit = false, previous = 0, tour, speech
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const meter = document.createElement('section')
+meter.id = 'meter'
+for(let i=0;i<35;i++){
+ const tick = document.createElement('i')
+ tick.style.setProperty('--h',(18+78*Math.abs(Math.sin(i*.38)*Math.cos(i*.17)))+'%')
+ tick.style.setProperty('--delay',(-i*.16)+'s')
+ meter.append(tick)
+}
+const buttons = names.map((name,i)=>{
+ const button = document.createElement('button')
+ button.textContent = name
+ button.onclick = ()=>select(i)
+ steps.append(button)
+ return button
+})
+function show(index){
+ growth?.cancel()
+ clearTimeout(speech)
+ current = index
+ const live = index===1 || index===2, busy = index>=4, chat = index===3
+ bar.className = [orbit?'orbit':'joined',states[index],live?'live':'',busy?'busy':''].join(' ')
+ buttons.forEach((el,i)=>el.setAttribute('aria-pressed',i===index))
+ choices.forEach((el,i)=>el.setAttribute('aria-pressed',i===Number(orbit)))
+ $('#choice p').textContent = orbit?'Bloom stays centered above a separate panel.':'Recommended · One surface grows with you.'
+ $('#mouth').setAttribute('d',live?'M-2 8a2 2.4 0 1 0 4 0a2 2.4 0 1 0-4 0':busy?'M-3 7Q0 9 3 7':'M-4 8Q0 13 4 8')
+ control('#voice',live||busy?'stop':'mic',busy?'Stop all four tasks':live?'Stop listening':'Start voice demo')
+ control('#expand',chat?'collapse':'expand',chat?'Collapse chat':'Expand chat')
+ $('#summary').hidden = !busy
+ $('#summary').setAttribute('aria-expanded',index===5)
+ $('ul').hidden = $('aside>small').hidden = index!==5
+ $('#chat').hidden = !chat
+ $('#caption').hidden = !(orbit && live)
+ $('#label').textContent = 'Waly'
+ const target = orbit?$('#caption'):$('#label')
+ if(live) target.replaceChildren(index===1?'Listening…':meter)
+ if(!reduced.matches && live){
+  const base = index===1?(orbit?9:18):19
+  const part = orbit?$('aside'):$('.row')
+  growth = part.animate([{width:base+'em'},{width:getComputedStyle(bar).getPropertyValue('--size').trim()}],
+    {duration:index===1?1150:1900,easing:'cubic-bezier(.2,.6,.3,1)'})
+ }
+ if(!reduced.matches && (chat||index===5)){
+  $(chat?'#chat':'ul').animate([{opacity:0,transform:'translateY(-.7em)'},{opacity:1,transform:'none'}],{duration:320,delay:130,fill:'backwards'})
+ }
+}
+function halt(){
+ clearInterval(tour)
+ tour = null
+ control('#play','play','Play all six states')
+}
+function select(i){halt();show(i)}
+choices.forEach((button,i)=>button.onclick=()=>{orbit=!!i;show(current)})
+$('#play').onclick=()=>{
+ if(tour) return halt()
+ show(0)
+ control('#play','pause','Pause preview')
+ tour = setInterval(()=>current===5?halt():show(current+1),2600)
+}
+function voice(){
+ if([1,2,4,5].includes(current)) return select(0)
+ select(1)
+ speech = setTimeout(()=>show(2),1500)
+}
+$('#voice').onclick = voice
+$('.face').onclick = ()=>[1,2,4,5].includes(current)?$('#expand').click():voice()
+$('#summary').onclick=()=>select(current===4?5:4)
+$('#expand').onclick=()=>{
+ if(current===3) return select(previous)
+ previous = current
+ select(3)
+ $('input').focus()
+}
+$('form').onsubmit = event=>{
+ event.preventDefault()
+ const field = $('input'), history = $('#history')
+ if(!field.value.trim()) return
+ halt()
+ for(const [i,message] of [field.value.trim(),'Got it. I’ll include that in the review.'].entries()){
+  const line = document.createElement('p')
+  if(!i) line.className='you'
+  line.textContent = message
+  history.append(line)
+ }
+ field.value=''
+ history.scrollTop = history.scrollHeight
+ field.focus()
+}
+function theme(dark){
+ $('main').classList.toggle('night',dark)
+ control('#theme',dark?'sun':'moon',dark?'Light desktop':'Dark desktop')
+}
+$('#theme').onclick=()=>theme(!$('main').classList.contains('night'))
+function notes(open){
+ halt()
+ $('#notes').hidden = !open
+ bar.inert = $('footer').inert = open
+ $(open?'#notes button':'#info').focus()
+}
+$('#info').onclick=()=>notes(true)
+$('#notes button').onclick=()=>notes(false)
+document.onkeydown=event=>{
+ if(!$('#notes').hidden){if(event.key==='Escape')notes(false);return}
+ if(event.key==='Escape')return select(current===5?4:current===3?previous:0)
+ if(event.target.tagName==='INPUT')return
+ if(event.key==='ArrowRight')select((current+1)%6)
+ if(event.key==='ArrowLeft')select((current+5)%6)
+}
+control('form button','send','Send message')
+control('#info','info','Research and recommendation')
+control('#notes button','close','Close notes')
+theme(false)
+halt()
+show(current)
+</script>
+</body>
+</html>
