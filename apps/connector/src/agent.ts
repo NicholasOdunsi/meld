@@ -1,3 +1,4 @@
+import { agentLog } from "./agent-log";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arch as osArch, homedir, platform as osPlatform } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -55,6 +56,7 @@ interface StartableGateway {
 }
 
 interface GatewayOptions {
+  diagnostic(line: string): void;
   gatewayUrl: string;
   credentialStore: CredentialStore;
   requestedProvider: Provider;
@@ -85,8 +87,10 @@ export interface AgentDependencies {
 }
 
 function runtimeDependencies(): AgentDependencies {
+  const paths = connectorPaths(homedir());
   return {
-    paths: connectorPaths(homedir()),
+    paths,
+    diagnostic: agentLog(paths.logFile),
     runner: nodeCommandRunner,
     fileSystem: nodeConnectorFileSystem,
   };
@@ -216,6 +220,7 @@ export async function startAgent(
   };
 
   const gatewayOptions: GatewayOptions = {
+    diagnostic,
     gatewayUrl: config.gatewayUrl,
     credentialStore,
     requestedProvider: config.requestedProvider,

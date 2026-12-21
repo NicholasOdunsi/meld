@@ -77,6 +77,7 @@ describe("background agent", () => {
     );
     expect(sweepAbandonedWorkspaces).toHaveBeenCalledWith(paths);
     expect(createGatewayClient).toHaveBeenCalledWith({
+      diagnostic: expect.any(Function),
       gatewayUrl: config.gatewayUrl,
       credentialStore,
       requestedProvider: "claude",

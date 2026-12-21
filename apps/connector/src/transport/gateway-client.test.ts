@@ -98,6 +98,10 @@ class RecordingSocket extends EventEmitter implements GatewaySocket {
     reason: string | undefined;
   }> = [];
   readyState = 1;
+  ping = vi.fn();
+  terminate = vi.fn(() => {
+    this.readyState = 3;
+  });
 
   constructor(
     readonly url: string,
@@ -238,6 +242,8 @@ interface Harness {
   detectProviders: ReturnType<typeof vi.fn>;
 }
 
+const clients = new Set<GatewayClient>();
+
 async function makeClient(
   overrides: Partial<GatewayClientOptions> = {},
   statuses: ProviderStatus[] = [CODEX_STATUS, CLAUDE_NOT_INSTALLED],
@@ -249,6 +255,7 @@ async function makeClient(
   const client = new GatewayClient({
     gatewayUrl: "ws://127.0.0.1:8787/ws",
     credentialStore: await credentialStore(),
+    networkSnapshot: () => "wifi",
     createSocket: sockets.create,
     requestedProvider: "codex",
     createProviderSetup: () => setup.setup,
@@ -256,6 +263,7 @@ async function makeClient(
     detectProviders,
     ...overrides,
   });
+  clients.add(client);
   return { client, sockets, setup, executor, detectProviders };
 }
 
@@ -266,6 +274,8 @@ async function flush(): Promise<void> {
 }
 
 afterEach(() => {
+  for (const client of clients) client.stop();
+  clients.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -336,6 +346,98 @@ describe("GatewayClient lifecycle", () => {
     expect(sockets.last().headers.authorization).toBe(
       `Device ${DEVICE_ID}.current_secret`,
     );
+  });
+
+  it("terminates a silent gateway, registers again and reclaims pending work", async () => {
+    vi.useFakeTimers();
+    const diagnostic = vi.fn();
+    const { client, sockets } = await makeClient({ diagnostic });
+    await client.start();
+    const first = sockets.last();
+    const accepted = { type: "session.accepted", heartbeatSeconds: 30 } as const;
+    const available = { type: "task.available", taskId: TASK_ID } as const;
+    first.emitMessage(accepted);
+    first.emitMessage(available);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(diagnostic).toHaveBeenCalledWith("disconnect heartbeat-timeout");
+    expect(sockets.created).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets.created).toHaveLength(2);
+    const second = sockets.last();
+    expect(second.headers.authorization).toBe(first.headers.authorization);
+    second.emitMessage(accepted);
+    second.emitMessage(available);
+    await flush();
+    expect(second.sentOfType("heartbeat")).toHaveLength(1);
+    expect(second.sentOfType("provider.status")).toHaveLength(1);
+    expect(second.sentOfType("task.claim")).toEqual([{ type: "task.claim", taskId: TASK_ID }]);
+    expect(diagnostic).toHaveBeenCalledWith(`task-claim ${TASK_ID}`);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("dt_secret");
+    client.stop();
+  });
+
+  it("reconnects after a wall-clock jump even with a recent ack", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await makeClient();
+    await client.start();
+    const first = sockets.last();
+    first.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    first.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    vi.setSystemTime(Date.now() + 600_000);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(sockets.created).toHaveLength(2);
+    client.stop();
+  });
+
+  it("probes a network change and reconnects only when a pong is lost", async () => {
+    vi.useFakeTimers();
+    let network = "wifi";
+    const { client, sockets } = await makeClient({ networkSnapshot: () => network });
+    await client.start();
+    const first = sockets.last();
+    first.emitMessage({ type: "session.accepted", heartbeatSeconds: 60 });
+    first.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    network = "ethernet";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(first.ping).toHaveBeenCalledOnce();
+    first.emit("pong");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(first.terminate).not.toHaveBeenCalled();
+    expect(first.ping).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(sockets.created).toHaveLength(2);
+    client.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds a connection that never receives session acceptance", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await makeClient();
+    await client.start();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(sockets.created).toHaveLength(2);
+    client.stop();
+  });
+
+  it("ignores stale setup completion when the new session repeats a request", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, setup } = await makeClient();
+    await client.start();
+    const request = { type: "provider.setup", requestId: REQUEST_ID, provider: "codex" } as const;
+    sockets.last().emitMessage(request);
+    sockets.last().emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = sockets.last();
+    second.emitMessage(request);
+    setup.invocations[0]!.resolve(CODEX_STATUS);
+    await flush();
+    expect(second.sentOfType("provider.setup.complete")).toHaveLength(0);
+    setup.invocations[1]!.resolve(CODEX_STATUS);
+    await flush();
+    expect(second.sentOfType("provider.setup.complete")).toHaveLength(1);
   });
 
   it("keeps retrying when the gateway is merely unreachable", async () => {

@@ -1,6 +1,9 @@
 import type { ActiveTaskLease } from "@meld/contracts";
 
+const ACK_TIMEOUT_MS = 15_000;
+
 interface HeartbeatCoordinatorOptions {
+  onTimeout(): void;
   intervalMs: number;
   getActiveTasks(): ActiveTaskLease[];
   sendHeartbeat(activeTasks: ActiveTaskLease[]): void;
@@ -19,6 +22,7 @@ function leaseKey({ taskId, attemptId }: ActiveTaskLease): string {
 
 export function createHeartbeatCoordinator({
   intervalMs,
+  onTimeout,
   getActiveTasks,
   sendHeartbeat,
   onLeaseOmitted,
@@ -35,6 +39,11 @@ export function createHeartbeatCoordinator({
     inFlightSnapshot = getActiveTasks().map(
       ({ taskId, attemptId }) => ({ taskId, attemptId }),
     );
+    timer = setTimeout(() => {
+      running = false;
+      inFlightSnapshot = undefined;
+      onTimeout();
+    }, ACK_TIMEOUT_MS);
     sendHeartbeat(inFlightSnapshot);
   }
 
@@ -52,6 +61,7 @@ export function createHeartbeatCoordinator({
       if (!running || !sentTasks) {
         return;
       }
+      clearTimeout(timer);
       inFlightSnapshot = undefined;
 
       const renewed = new Set(renewedTasks.map(leaseKey));

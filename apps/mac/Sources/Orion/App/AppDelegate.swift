@@ -69,6 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !isPreview, let resources = Bundle.main.resourceURL,
+           let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           let build = Int(version), build > 0 {
+            Task.detached(priority: .utility) {
+                do {
+                    try await ConnectorUpdate().install(from: resources.appending(path: "Connector"), build: build)
+                } catch {
+                    NSLog("Orion could not update the Meld connector: %@", error.localizedDescription)
+                }
+            }
+        }
         // Before any view reads the switch. register does not overwrite a value already saved.
         UserDefaults.standard.register(defaults: [
             NativeCanvas.defaultsKey: true,

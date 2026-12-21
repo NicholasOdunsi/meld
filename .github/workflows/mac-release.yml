@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "apps/mac/**"
+      - "apps/connector/**"
+      - "packages/contracts/**"
+      - "packages/device-auth/**"
+      - "!apps/connector/**/*.test.ts"
       - "packages/orion-design-system/**"
       # Inputs to the compiler and runtime embedded in the Mac app.
       - "apps/web/scripts/build-mac-compiler.mjs"
