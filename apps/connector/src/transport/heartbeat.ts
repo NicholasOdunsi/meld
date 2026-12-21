@@ -12,7 +12,7 @@ interface HeartbeatCoordinatorOptions {
 
 export interface HeartbeatCoordinator {
   start(): void;
-  acknowledge(renewedTasks: ActiveTaskLease[]): void;
+  acknowledge(renewedTasks: ActiveTaskLease[]): boolean;
   stop(): void;
 }
 
@@ -59,7 +59,7 @@ export function createHeartbeatCoordinator({
     acknowledge(renewedTasks) {
       const sentTasks = inFlightSnapshot;
       if (!running || !sentTasks) {
-        return;
+        return false;
       }
       clearTimeout(timer);
       inFlightSnapshot = undefined;
@@ -74,6 +74,7 @@ export function createHeartbeatCoordinator({
       if (running) {
         timer = setTimeout(sendNext, intervalMs);
       }
+      return true;
     },
 
     stop() {

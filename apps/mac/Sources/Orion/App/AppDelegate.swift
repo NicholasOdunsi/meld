@@ -76,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 do {
                     try await ConnectorUpdate().install(from: resources.appending(path: "Connector"), build: build)
                 } catch {
-                    NSLog("Orion could not update the Meld connector: %@", error.localizedDescription)
+                    NSLog("Orion could not update the Meld connector to build %ld: %@", build, String(describing: error))
                 }
             }
         }

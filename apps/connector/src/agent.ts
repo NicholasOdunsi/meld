@@ -1,4 +1,5 @@
 import { agentLog } from "./agent-log";
+import { updateProbe } from "./update-probe";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arch as osArch, homedir, platform as osPlatform } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -56,6 +57,7 @@ interface StartableGateway {
 }
 
 interface GatewayOptions {
+  onConnected?(): void;
   diagnostic(line: string): void;
   gatewayUrl: string;
   credentialStore: CredentialStore;
@@ -83,6 +85,7 @@ export interface AgentDependencies {
   createGatewayClient?(options: GatewayOptions): StartableGateway;
   sweepAbandonedWorkspaces?(paths: ConnectorPaths): Promise<unknown>;
   ensureSecurityShim?(paths: ConnectorPaths): Promise<void>;
+  onConnected?(): void;
   diagnostic?(line: string): void;
 }
 
@@ -91,6 +94,7 @@ function runtimeDependencies(): AgentDependencies {
   return {
     paths,
     diagnostic: agentLog(paths.logFile),
+    onConnected: updateProbe(paths.bundleDir),
     runner: nodeCommandRunner,
     fileSystem: nodeConnectorFileSystem,
   };
@@ -220,6 +224,7 @@ export async function startAgent(
   };
 
   const gatewayOptions: GatewayOptions = {
+    onConnected: dependencies.onConnected,
     diagnostic,
     gatewayUrl: config.gatewayUrl,
     credentialStore,

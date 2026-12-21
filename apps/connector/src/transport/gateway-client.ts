@@ -159,6 +159,7 @@ export interface GatewayClientOptions {
   gatewayUrl: string;
   credentialStore: CredentialStore;
   requestedProvider?: Provider;
+  onConnected?(): void;
   diagnostic?(line: string): void;
   networkSnapshot?(): string;
   createSocket?: GatewaySocketFactory;
@@ -267,6 +268,7 @@ export class GatewayClient {
   stoppedReason: string | undefined;
 
   private readonly credentialStore: CredentialStore;
+  private onConnected?: () => void;
   private readonly diagnostic: (line: string) => void;
   private readonly readNetwork: () => string;
   private watchdog?: NodeJS.Timeout;
@@ -293,6 +295,7 @@ export class GatewayClient {
   constructor({
     gatewayUrl,
     credentialStore,
+    onConnected,
     diagnostic = () => undefined,
     networkSnapshot: readNetwork = networkSnapshot,
     createSocket = defaultSocketFactory,
@@ -305,6 +308,7 @@ export class GatewayClient {
   }: GatewayClientOptions) {
     this.gatewayUrl = gatewayUrl;
     this.credentialStore = credentialStore;
+    this.onConnected = onConnected;
     this.diagnostic = diagnostic;
     this.readNetwork = readNetwork;
     this.createSocket = createSocket;
@@ -639,7 +643,10 @@ export class GatewayClient {
 
       case "heartbeat.ack":
         this.retryAttempt = 0;
-        this.heartbeat?.acknowledge(message.renewedTasks);
+        if (this.heartbeat?.acknowledge(message.renewedTasks)) {
+          this.onConnected?.();
+          this.onConnected = undefined;
+        }
         return;
 
       case "task.available":

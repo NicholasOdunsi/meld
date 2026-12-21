@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { updateProbe } from "../update-probe";
 import { EventEmitter } from "node:events";
 import type {
   ActiveTaskLease,
@@ -346,6 +350,36 @@ describe("GatewayClient lifecycle", () => {
     expect(sockets.last().headers.authorization).toBe(
       `Device ${DEVICE_ID}.current_secret`,
     );
+  });
+
+  it("confirms the startup challenge only after a real heartbeat round trip", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "meld-update-"));
+    try {
+      const token = join(root, "update-token");
+      const ack = join(root, "update-ack");
+      expect(updateProbe(root)).toBeUndefined();
+      writeFileSync(token, "previous");
+      const stale = updateProbe(root);
+      writeFileSync(token, "current");
+      stale?.();
+      expect(existsSync(ack)).toBe(false);
+
+      const { client, sockets } = await makeClient({ onConnected: updateProbe(root) });
+      await client.start();
+      const socket = sockets.last();
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 1 });
+      expect(existsSync(ack)).toBe(false);
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      expect(readFileSync(ack, "utf8")).toBe("current");
+      rmSync(ack);
+      await vi.advanceTimersByTimeAsync(1_000);
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      expect(existsSync(ack)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("terminates a silent gateway, registers again and reclaims pending work", async () => {
