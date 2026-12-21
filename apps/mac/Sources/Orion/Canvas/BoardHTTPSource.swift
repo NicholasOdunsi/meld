@@ -32,4 +32,13 @@ final class BoardHTTPSource: BoardSource {
         case .failed: return .failed
         }
     }
+
+    func setItemsDeleted(roomID: String, screenIDs: [String], flowIDs: [String], deleted: Bool) async -> Bool {
+        guard let body = try? JSONSerialization.data(withJSONObject: [
+            "screenIds": screenIDs, "flowIds": flowIDs, "deleted": deleted,
+        ]) else { return false }
+        guard case .reply(let json) = await http.request(roomID: roomID, path: "board/items", body: body),
+              let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return false }
+        return object["status"] as? String == "ok"
+    }
 }
