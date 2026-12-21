@@ -110,6 +110,68 @@ final class WalyController {
         self.cursor = cursor
     }
 
+    struct Message: Identifiable {
+        let id = UUID()
+        let text: String
+        let fromUser: Bool
+    }
+
+    private(set) var messages: [Message] = []
+    var draft = ""
+    private var draftStrokes: [[CGPoint]] = []
+    private(set) var chatOpen = false
+    var listOpen = false
+
+    private func record(_ text: String, fromUser: Bool = false) {
+        messages.append(Message(text: text, fromUser: fromUser))
+        if messages.count > 100 { messages.removeFirst() }
+    }
+
+    func expandChat() {
+        if state.isListening {
+            // Snapshot the visible partial before cancel invalidates this microphone session.
+            // A late recognition result must never overwrite the user's edits.
+            let partial = state == .summoned ? "" : listener.transcript
+            if !partial.isEmpty {
+                draft = [draft, partial].filter { !$0.isEmpty }.joined(separator: " ")
+            }
+            draftStrokes += strokes.filter { $0.count > 1 }
+            cancel()
+        }
+        listOpen = false
+        chatOpen = true
+    }
+
+    @discardableResult
+    func collapse() -> Bool {
+        guard chatOpen || listOpen else { return false }
+        chatOpen = false
+        listOpen = false
+        return true
+    }
+
+    func sendDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard chatOpen, !text.isEmpty, !state.isListening else { return }
+        let circles = draftStrokes
+        draft = ""
+        draftStrokes = []
+        beginSession()
+        apply(.tap)
+        let requestSession = session
+        work = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.isCurrent(requestSession) else { return }
+            await self.submit(text, strokes: circles, session: requestSession)
+        }
+    }
+
+    private func submit(_ text: String, strokes: [[CGPoint]], session: Int) async {
+        record(text, fromUser: true)
+        beginPlanning(session: session, request: text)
+        await onSend?(text, strokes)
+        endPlanningIfUnchanged(session: session)
+    }
+
     /// ⌥ was tapped.
     func tap() {
         if state.isListening { send() } else if state.next(.tap) != nil { summon() }
@@ -343,6 +405,14 @@ final class WalyController {
 
     /// Leaving the project or the workspace stops every job, including ones on the chip.
     func cancelAll() {
+        messages = []
+        draft = ""
+        draftStrokes = []
+        stopAllWork()
+    }
+
+    func stopAllWork() {
+        collapse()
         stopTracking()
         for id in liveSessions { stoppedSessions.insert(id) }
         for id in background.keys { stoppedSessions.insert(id) }
@@ -466,6 +536,7 @@ final class WalyController {
             resultIsShowing = true
         }
         self.reply = reply
+        record(reply.text)
         if !state.isListening { speaker?(reply.text) }
         replyTimer?.cancel()
         let lifetime = result ? WalyResultSummary.lifetime : (reply.style == .pill ? Self.pillLifetime : nil)
@@ -485,22 +556,25 @@ final class WalyController {
     /// Tests: wait for the current start or stop to finish.
     func settle() async { await work?.value }
 
-    private func summon() {
+    private func beginSession() {
         // A long job, including one still planning, keeps its task. The new request gets the figure.
         if let work, state == .working || state == .thinking || state == .needsYou {
             background[session] = work
         }
         stopSpeaking?() // The microphone must not hear Waly. The earlier request keeps its tracker.
         session += 1
-        jobs = jobs // The chip shows jobs whose session is no longer current.
-        let session = session
         clearStrokes()
         apply(.tap)
         anchor = pointer
+        reply = nil
+    }
+
+    private func summon() {
+        collapse()
+        beginSession()
+        let session = session
         if let question = takePendingQuestion?() ?? takeQueuedQuestion() {
             say(question)
-        } else {
-            reply = nil
         }
         showCursor(true)
         micOpen = true
@@ -566,9 +640,7 @@ final class WalyController {
                 }
                 return
             }
-            self.beginPlanning(session: requestSession, request: text)
-            await self.onSend?(text, strokes)
-            self.endPlanningIfUnchanged(session: requestSession)
+            await self.submit(text, strokes: strokes, session: requestSession)
         }
     }
 
@@ -586,12 +658,11 @@ final class WalyController {
 
     /// The result stays on this job's chip for a few seconds, then the chip goes away.
     private func parkResult(session: Int, text: String) {
-        if jobs.running.contains(where: { $0.session == session }) {
-            jobs.setProgress(session: session, text)
-        } else if jobs.start(session: session, title: text, tool: "done", targets: [], progress: text) == nil {
+        if jobs.start(session: session, title: text, tool: "done", targets: [], progress: text) == nil {
             showResult(WalyResultMessage(text: text, focus: .none))
             return
         }
+        record(text)
         Task { [weak self] in
             try? await Task.sleep(for: WalyResultSummary.lifetime)
             guard let self else { return }

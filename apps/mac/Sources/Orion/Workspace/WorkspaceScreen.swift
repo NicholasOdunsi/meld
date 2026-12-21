@@ -85,11 +85,16 @@ struct WorkspaceScreen: View {
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
         .background {
+            if !frame.isShowingDialog {
+                WalyPanelAnchor(controller: waly)
+                    .allowsHitTesting(false)
+            }
             WalyInputObserver(
                 controller: waly,
                 tap: { if !frame.isShowingDialog { waly.tap() } },
                 // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
                 escape: {
+                    if !frame.isShowingDialog, waly.collapse() { return true }
                     // A pill fading while Waly rests isn't worth taking esc from the focused pane.
                     guard !frame.isShowingDialog,
                           showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble else { return false }
