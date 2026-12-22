@@ -60,6 +60,9 @@ async function main(): Promise<void> {
     row.owned = scenario.fallback ? scenario.fallback(row.turn) : null;
   }
   const started = Date.now();
+  mkdirSync(out, { recursive: true });
+  // Saved after every request, so a stopped run keeps what it has and --resume carries on.
+  const save = () => writeFileSync(saved, JSON.stringify(rows, null, 2));
   let outage: string | null = null;
 
   async function each(jobs: { scenario: Scenario; run: number }[]) {
@@ -72,6 +75,7 @@ async function main(): Promise<void> {
         });
         if (!row) return;
         rows.push(row);
+        save();
         const mark = row.chooser ? row.chooser.action?.action ?? row.chooser.error : row.failure ? `FAIL ${row.failure}` : "PASS";
         console.log(`${job.scenario.id} #${job.run}: ${mark}`);
       }
@@ -87,8 +91,7 @@ async function main(): Promise<void> {
   });
   if (split.length && !outage) await each(split.map((scenario) => ({ scenario, run: runs + 1 })));
 
-  mkdirSync(out, { recursive: true });
-  writeFileSync(saved, JSON.stringify(rows, null, 2));
+  save(); // Kept rows are scored again even when nothing new ran.
   const text = report(rows, { provider: evalProvider(), calls: providerCalls(), minutes: (Date.now() - started) / 60_000, outage });
   writeFileSync(path.join(out, `${name}.md`), text);
   console.log(`\n${text}\nWrote ${out}/${name}.json and ${name}.md`);
