@@ -1,4 +1,5 @@
 import AVFAudio
+import AppKit
 import Foundation
 import Speech
 import Testing
@@ -81,6 +82,84 @@ struct WalyListenerTests {
         #expect(count == 0)
     }
 
+    @Test func theMicrophoneReportsItsEngineChangingAndTheMacWakingUntilShutDown() async throws {
+        let (feed, _, _) = try Self.feed()
+        let engine = FakeEngine(feed: feed)
+        let microphone = WalyMicrophone(engine: engine, feed: feed)
+        let center = NotificationCenter(), workspace = NotificationCenter()
+        var changes = 0
+        microphone.watchForChanges(of: engine, in: center, wakeIn: workspace) { changes += 1 }
+        center.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        await Self.wait { changes == 1 }
+        #expect(changes == 1)
+        center.post(name: .AVAudioEngineConfigurationChange, object: FakeEngine(feed: feed)) // Another engine's.
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await Self.wait { changes >= 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(changes == 2)
+        microphone.shutDown()
+        center.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(changes == 2)
+    }
+
+    // MARK: The feed takes the microphone's format from the buffers themselves
+
+    @Test func theFeedConvertsWhateverFormatTheBuffersArriveIn() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let feed = WalyAudioFeed(to: Self.format, continuation: continuation)
+        // The device changed between opening the microphone and its buffers arriving.
+        for rate in [48_000.0, 24_000] {
+            let source = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(rate / 10)))
+            buffer.frameLength = buffer.frameCapacity
+            feed.push(buffer)
+        }
+        continuation.finish()
+        var lengths: [AVAudioFrameCount] = []
+        for await input in stream {
+            #expect(input.buffer.format == Self.format)
+            lengths.append(input.buffer.frameLength)
+        }
+        #expect(lengths.count == 2)
+        #expect(lengths.allSatisfy { $0 > 1_200 && $0 <= 1_600 }) // A tenth of a second, less the converter's lead-in.
+    }
+
+    @Test func buffersThatCannotBeConvertedAreReportedOnce() async throws {
+        var reports = 0
+        let (feed, buffer) = try Self.unconvertibleFeed { reports += 1 }
+        feed.push(buffer)
+        feed.push(buffer)
+        await Self.wait { reports > 0 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(reports == 1)
+    }
+
+    @Test func aClosedFeedReportsNothing() async throws {
+        var reports = 0
+        let (feed, buffer) = try Self.unconvertibleFeed { reports += 1 }
+        feed.push(buffer)
+        feed.close() // Shut down before the report reached the main actor.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reports == 0)
+    }
+
+    /// A feed asked for a format Core Audio has no converter for, and a buffer to push into it.
+    private static func unconvertibleFeed(
+        unsupported: @escaping @MainActor () -> Void
+    ) throws -> (WalyAudioFeed, AVAudioPCMBuffer) {
+        var unknown = AudioStreamBasicDescription(mSampleRate: 16_000, mFormatID: 0x7a7a7a7a, mFormatFlags: 0,
+                                                  mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2,
+                                                  mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0)
+        let target = try #require(AVAudioFormat(streamDescription: &unknown))
+        #expect(!WalyAudioFeed.canConvert(from: format, to: target))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256))
+        buffer.frameLength = 256
+        let (_, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        return (WalyAudioFeed(to: target, continuation: continuation, unsupported: unsupported), buffer)
+    }
+
     // MARK: Stop and cancel with nothing open (no microphone needed)
 
     @Test func stopWithNothingOpenReturnsAtOnce() async {
@@ -149,8 +228,28 @@ struct WalyListenerTests {
         #expect(await listener.stop() == "")
         parts.releaseAuthorize()
         try await starting.value
+        #expect(parts.speechPrompts == 0) // Stopped at the microphone prompt: no second prompt.
         #expect(parts.speechStarts == 0)
         #expect(parts.opened.isEmpty)
+    }
+
+    @Test func cancelAtTheMicrophonePromptNeverShowsTheSpeechPrompt() async throws {
+        let (listener, parts) = Self.listener()
+        parts.holdAuthorize = true // The microphone prompt is up.
+        let starting = Task { try await listener.start() }
+        await Self.wait { parts.isHoldingAuthorize }
+        listener.cancel()
+        parts.releaseAuthorize()
+        try await starting.value
+        #expect(parts.speechPrompts == 0)
+        #expect(parts.speechStarts == 0)
+    }
+
+    @Test func aStartAsksForTheMicrophoneThenSpeech() async throws {
+        let (listener, parts) = Self.listener()
+        try await listener.start()
+        #expect(parts.speechPrompts == 1)
+        _ = await listener.stop()
     }
 
     @Test func aChangedInputReopensTheMicrophoneAndKeepsTheWords() async throws {
@@ -169,18 +268,71 @@ struct WalyListenerTests {
         #expect(parts.opened.map(\.isOpen) == [false, false])
     }
 
-    @Test func anInputThatCannotBeReopenedIsReportedAndTheWordsStay() async throws {
+    @Test func aFailedReopenIsRetriedUntilTheMicrophoneOpens() async throws {
+        let (listener, parts) = Self.listener()
+        var lost = 0
+        listener.whenMicrophoneLost { lost += 1 }
+        try await listener.start()
+        parts.hear("make it ", final: true)
+        await Self.wait { !listener.transcript.isEmpty }
+        parts.micFailures = 1 // The new input isn't ready yet.
+        parts.changed?()
+        parts.changed?() // A second notification for the same change arrives while waiting.
+        await Self.wait { parts.opened.count == 2 }
+        #expect(parts.opened.map(\.isOpen) == [false, true])
+        #expect(lost == 0)
+        parts.hear("blue", final: true)
+        await Self.wait { listener.transcript == "make it blue" }
+        #expect(await listener.stop() == "make it blue")
+    }
+
+    @Test func anInputThatNeverReopensIsReportedOnceAndTheWordsStay() async throws {
         let (listener, parts) = Self.listener()
         var lost = 0
         listener.whenMicrophoneLost { lost += 1 }
         try await listener.start()
         parts.hear("hello", final: true)
         await Self.wait { listener.transcript == "hello" }
-        parts.micFailures = 1 // The microphone was unplugged and nothing replaced it.
+        parts.micFailures = .max // The microphone was unplugged and nothing replaced it.
+        let changed = ContinuousClock.now
         parts.changed?()
+        #expect(lost == 0) // One failure isn't final.
+        await Self.wait(for: .seconds(5)) { lost > 0 }
+        #expect(lost == 1)
+        #expect(ContinuousClock.now - changed >= .seconds(1)) // Kept trying for over a second.
+        #expect(parts.openAttempts >= 4) // The start, the reopen and a few retries.
+        let attempts = parts.openAttempts
+        try await Task.sleep(for: .seconds(1))
+        #expect(parts.openAttempts == attempts)
         #expect(lost == 1)
         #expect(parts.opened.map(\.isOpen) == [false])
         #expect(await listener.stop() == "hello")
+    }
+
+    enum RetryEnd: CaseIterable { case stop, cancel, newRecording }
+
+    @Test(arguments: RetryEnd.allCases)
+    func endingTheRecordingDuringARetryKeepsTheMicrophoneClosed(_ end: RetryEnd) async throws {
+        let (listener, parts) = Self.listener()
+        var lost = 0
+        listener.whenMicrophoneLost { lost += 1 }
+        try await listener.start()
+        parts.micFailures = .max
+        parts.changed?()
+        await Self.wait { parts.openAttempts >= 3 } // One retry has failed and more are due.
+        #expect(parts.openAttempts >= 3)
+        parts.micFailures = 0 // The next retry would succeed.
+        switch end {
+        case .stop: _ = await listener.stop()
+        case .cancel: listener.cancel()
+        case .newRecording: try await listener.start()
+        }
+        let attempts = parts.openAttempts
+        try await Task.sleep(for: .seconds(2)) // Past every retry.
+        #expect(parts.openAttempts == attempts)
+        #expect(parts.opened.filter(\.isOpen).count == (end == .newRecording ? 1 : 0))
+        #expect(lost == 0)
+        _ = await listener.stop()
     }
 
     @Test func endlessInputChangesStopAfterTheLimit() async throws {
@@ -225,9 +377,9 @@ struct WalyListenerTests {
         return (WalyListener(parts: parts), parts)
     }
 
-    /// Lets the listener's result reader catch up; gives up after a second.
-    private static func wait(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(1)
+    /// Lets the listener's result reader or retry catch up; gives up after `limit`.
+    private static func wait(for limit: Duration = .seconds(1), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + limit
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
@@ -239,7 +391,7 @@ struct WalyListenerTests {
     /// stream, so a test can count what came through.
     private static func feed() throws -> (WalyAudioFeed, AsyncStream<AnalyzerInput>, done: () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        let feed = try #require(WalyAudioFeed(from: format, to: format, continuation: continuation))
+        let feed = WalyAudioFeed(to: format, continuation: continuation)
         return (feed, stream, { continuation.finish() })
     }
 }
@@ -267,6 +419,8 @@ final class FakeParts: WalyListenerParts {
     var holdAuthorize = false
     var finishHangs = false
     var micFailures = 0
+    private(set) var openAttempts = 0
+    private(set) var speechPrompts = 0
     private(set) var speechStarts = 0, finishes = 0, cancels = 0
     private(set) var opened: [WalyMicrophone] = []
     private(set) var engines: [FakeEngine] = []
@@ -277,9 +431,11 @@ final class FakeParts: WalyListenerParts {
 
     var isHoldingAuthorize: Bool { authorizing != nil }
 
-    func authorize() async throws(WalyListenerFailure) {
+    func authorizeMicrophone() async throws(WalyListenerFailure) {
         if holdAuthorize { await withCheckedContinuation { authorizing = $0 } }
     }
+
+    func authorizeSpeech() async throws(WalyListenerFailure) { speechPrompts += 1 }
 
     func releaseAuthorize() {
         authorizing?.resume()
@@ -298,11 +454,12 @@ final class FakeParts: WalyListenerParts {
 
     func openMicrophone(to format: AVAudioFormat, continuation: AsyncStream<AnalyzerInput>.Continuation,
                         changed: @escaping @MainActor () -> Void) throws(WalyListenerFailure) -> WalyMicrophone {
+        openAttempts += 1
         if micFailures > 0 {
             micFailures -= 1
             throw .audio("No microphone")
         }
-        let feed = WalyAudioFeed(from: format, to: format, continuation: continuation)!
+        let feed = WalyAudioFeed(to: format, continuation: continuation)
         let engine = FakeEngine(feed: feed)
         let microphone = WalyMicrophone(engine: engine, feed: feed)
         engines.append(engine)

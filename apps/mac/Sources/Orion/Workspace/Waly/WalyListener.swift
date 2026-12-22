@@ -56,8 +56,9 @@ struct WalySpeechSession: @unchecked Sendable {
 /// without a microphone or the speech engine.
 @MainActor
 protocol WalyListenerParts {
-    /// Microphone and speech recognition permission.
-    func authorize() async throws(WalyListenerFailure)
+    /// The two permissions, each of which may put up its own prompt.
+    func authorizeMicrophone() async throws(WalyListenerFailure)
+    func authorizeSpeech() async throws(WalyListenerFailure)
     /// Starts speech recognition reading `audio`. `preparing` is true while a model downloads.
     func startSpeech(reading audio: AsyncStream<AnalyzerInput>,
                      preparing: @escaping @MainActor (Bool) -> Void) async throws(WalyListenerFailure) -> WalySpeechSession
@@ -77,6 +78,9 @@ final class WalyListener: WalyListening {
 
     /// How many times one recording may reopen the microphone before Waly says it lost it.
     static let reopenLimit = 8
+    /// The waits before trying again when the new input won't open. A device that is still
+    /// connecting, or a Mac that just woke, often needs a moment.
+    static let retryDelays: [Duration] = [.milliseconds(100), .milliseconds(250), .milliseconds(500), .milliseconds(750)]
 
     @ObservationIgnored private let parts: any WalyListenerParts
     @ObservationIgnored private var microphone: WalyMicrophone?
@@ -103,7 +107,9 @@ final class WalyListener: WalyListening {
         transcript = ""
         finalized = ""
         reopens = 0
-        try await parts.authorize()
+        try await parts.authorizeMicrophone()
+        guard session == generation else { return } // Cancelled at that prompt: don't show the next.
+        try await parts.authorizeSpeech()
         guard session == generation else { return }
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let speech: WalySpeechSession
@@ -162,12 +168,26 @@ final class WalyListener: WalyListening {
         guard session == generation, input != nil, microphone != nil else { return }
         stopAudio()
         reopens += 1
-        guard reopens <= Self.reopenLimit, let reopened = try? openMicrophone(session) else {
-            // The speech session stays open, so tapping ⌥ still sends what was heard.
+        // The speech session stays open when the microphone is lost, so tapping ⌥ still sends what was heard.
+        guard reopens <= Self.reopenLimit else {
             lost?()
             return
         }
-        microphone = reopened
+        guard !reopen(session) else { return }
+        Task { [weak self] in
+            for delay in Self.retryDelays {
+                try? await Task.sleep(for: delay)
+                // A stop, cancel or new recording during the wait ends the retrying.
+                guard let self, session == self.generation else { return }
+                if self.reopen(session) { return }
+            }
+            self?.lost?()
+        }
+    }
+
+    private func reopen(_ session: Int) -> Bool {
+        microphone = try? openMicrophone(session)
+        return microphone != nil
     }
 
     /// Safe to call at any time and any number of times: with nothing open it just returns the
@@ -237,8 +257,11 @@ final class WalyListener: WalyListening {
 
 /// The real microphone and speech engine.
 struct SystemWalyParts: WalyListenerParts {
-    func authorize() async throws(WalyListenerFailure) {
+    func authorizeMicrophone() async throws(WalyListenerFailure) {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw .microphoneDenied }
+    }
+
+    func authorizeSpeech() async throws(WalyListenerFailure) {
         guard await Self.speechAuthorized() else { throw .speechDenied }
     }
 
@@ -286,14 +309,15 @@ struct SystemWalyParts: WalyListenerParts {
         let node = engine.inputNode
         let micFormat = node.outputFormat(forBus: 0)
         guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else { throw .audio("No microphone") }
-        guard let feed = WalyAudioFeed(from: micFormat, to: format, continuation: continuation) else {
+        guard WalyAudioFeed.canConvert(from: micFormat, to: format) else {
             throw .audio("Unsupported microphone format")
         }
-        Self.installTap(on: node, format: micFormat, feed: feed)
+        // The device can change after the check above. Buffers that then turn out unconvertible
+        // are handled as another change, so the reopen reports the format or gives up.
+        let feed = WalyAudioFeed(to: format, continuation: continuation, unsupported: changed)
+        Self.installTap(on: node, feed: feed)
         let microphone = WalyMicrophone(engine: engine, feed: feed)
-        // AVAudioEngine stops itself on these and does not start again by itself.
-        microphone.watch(NotificationCenter.default, .AVAudioEngineConfigurationChange, object: engine, then: changed)
-        microphone.watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification, object: nil, then: changed)
+        microphone.watchForChanges(of: engine, then: changed)
         engine.prepare()
         do {
             try engine.start()
@@ -306,8 +330,10 @@ struct SystemWalyParts: WalyListenerParts {
 
     /// Nonisolated so the tap closure is not inferred @MainActor (it runs on the audio thread).
     /// The closure holds only the feed, never the listener, so nothing it touches is main-actor state.
-    private nonisolated static func installTap(on node: AVAudioInputNode, format: AVAudioFormat, feed: WalyAudioFeed) {
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable buffer, _ in
+    private nonisolated static func installTap(on node: AVAudioInputNode, feed: WalyAudioFeed) {
+        // No format: passing one read earlier raises an Objective-C exception, which Swift can't
+        // catch, if the device changed since. The feed converts from whatever the buffers carry.
+        node.installTap(onBus: 0, bufferSize: 4096, format: nil) { @Sendable buffer, _ in
             feed.push(buffer)
         }
     }
@@ -348,9 +374,18 @@ final class WalyMicrophone {
 
     var isOpen: Bool { engine != nil }
 
+    /// Reports the two things after which AVAudioEngine stops itself and does not start again:
+    /// its input changing, and the Mac waking up.
+    func watchForChanges(of engine: AnyObject, in center: NotificationCenter = .default,
+                         wakeIn workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+                         then: @escaping @MainActor () -> Void) {
+        watch(center, .AVAudioEngineConfigurationChange, object: engine, then: then)
+        watch(workspace, NSWorkspace.didWakeNotification, object: nil, then: then)
+    }
+
     /// Runs `then` on the main actor when `name` is posted, until shutDown().
-    func watch(_ center: NotificationCenter, _ name: Notification.Name, object: AnyObject?,
-               then: @escaping @MainActor () -> Void) {
+    private func watch(_ center: NotificationCenter, _ name: Notification.Name, object: AnyObject?,
+                       then: @escaping @MainActor () -> Void) {
         let token = center.addObserver(forName: name, object: object, queue: .main) { _ in
             MainActor.assumeIsolated { then() }
         }
@@ -378,22 +413,25 @@ final class WalyMicrophone {
 /// Runs on the audio thread: converts microphone buffers to the analyzer's format.
 /// Once closed it drops buffers, so a tap callback that races the stop hands nothing on.
 final class WalyAudioFeed: @unchecked Sendable {
-    private let converter: AVAudioConverter?
+    /// The format of the last buffer and its converter. Only push() touches these, and one tap's
+    /// callbacks never overlap.
+    private var source: AVAudioFormat?
+    private var converter: AVAudioConverter?
     private let format: AVAudioFormat
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
+    private let unsupported: @MainActor () -> Void
     private let closed = Atomic<Bool>(false)
 
-    init?(from source: AVAudioFormat, to format: AVAudioFormat,
-          continuation: AsyncStream<AnalyzerInput>.Continuation) {
-        if source == format {
-            converter = nil
-        } else if let made = AVAudioConverter(from: source, to: format) {
-            converter = made
-        } else {
-            return nil
-        }
+    /// `unsupported` runs if buffers arrive in a format that can't be converted.
+    init(to format: AVAudioFormat, continuation: AsyncStream<AnalyzerInput>.Continuation,
+         unsupported: @escaping @MainActor () -> Void = {}) {
         self.format = format
         self.continuation = continuation
+        self.unsupported = unsupported
+    }
+
+    static func canConvert(from source: AVAudioFormat, to format: AVAudioFormat) -> Bool {
+        source == format || AVAudioConverter(from: source, to: format) != nil
     }
 
     var isClosed: Bool { closed.load(ordering: .acquiring) }
@@ -402,10 +440,18 @@ final class WalyAudioFeed: @unchecked Sendable {
 
     func push(_ buffer: AVAudioPCMBuffer) {
         guard !isClosed else { return }
-        guard let converter else {
+        if buffer.format != source {
+            source = buffer.format
+            converter = buffer.format == format ? nil : AVAudioConverter(from: buffer.format, to: format)
+            if converter == nil, buffer.format != format {
+                Task { @MainActor in if !isClosed { unsupported() } }
+            }
+        }
+        if buffer.format == format {
             continuation.yield(AnalyzerInput(buffer: buffer))
             return
         }
+        guard let converter else { return }
         let ratio = format.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
