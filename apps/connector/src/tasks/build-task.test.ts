@@ -17,7 +17,7 @@ const sourceMessageId = "10000000-0000-4000-8000-000000000004";
 const base = { taskId, attemptId: "attempt", provider: "claude" as const, model: "claude-haiku-4-5" };
 const root = "/repo/project";
 
-function harness() {
+function harness(engineRunning = () => true) {
   const files = new Map([[path.join(paths.engineRoot, "selections", `${selectionId}.json`), JSON.stringify({ root })]]);
   const fileSystem = {
     exists: vi.fn(async (file: string) => files.has(file)),
@@ -50,7 +50,7 @@ function harness() {
     code: 0, stdout: args.includes("--show-toplevel") ? root : args.includes("for-each-ref") ? "orion/add-a-line" : "main",
   })) };
   return { engine, fileSystem, files, runner, build: new BuildTaskRunner({
-    paths, fileSystem, runner, getEngine: async () => engine, engineRunning: () => true,
+    paths, fileSystem, runner, getEngine: async () => engine, engineRunning,
   }) };
 }
 
@@ -120,7 +120,8 @@ describe("BuildTaskRunner", () => {
   });
 
   it("knows a build is still running after the connector stops following it", async () => {
-    const { build, engine } = harness();
+    let hasHandle = false;
+    const { build, engine } = harness(() => hasHandle);
     await build.execute({ ...base, context: {
       kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
     } }, undefined, vi.fn());
@@ -137,7 +138,9 @@ describe("BuildTaskRunner", () => {
     const abort = new AbortController();
     const running = build.execute(turn, abort.signal, vi.fn());
     await vi.waitFor(() => expect(engine.startBuild).toHaveBeenCalled());
+    // An in-flight turn protects the build even before a handle is available.
     await expect(build.hasActiveBuild()).resolves.toBe(true);
+    hasHandle = true;
     expect(engine.getThreadProjection).not.toHaveBeenCalled();
     abort.abort();
     await expect(running).rejects.toThrow();
