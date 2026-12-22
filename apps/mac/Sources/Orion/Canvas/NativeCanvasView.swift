@@ -72,6 +72,7 @@ struct NativeCanvasView: View {
             revealPromoted()
         }
         .onDisappear {
+            store.cancelPendingDelete()
             Task { await store.flushSave() }
             live.sleep()
         }

@@ -34,6 +34,7 @@ final class FakeBoardServer: BoardSource {
     var acceptItems = true
     /// Item requests are applied but their answer is lost.
     var loseItemReplies = false
+    var cancelledCalls = 0
     private(set) var deletedOnServer = BoardDesignItems()
     private var held: CheckedContinuation<Void, Never>?
 
@@ -63,6 +64,12 @@ final class FakeBoardServer: BoardSource {
 
     func setItemsDeleted(roomID: String, screenIDs: [String], flowIDs: [String], deleted: Bool) async -> Bool {
         let batch = BoardItemBatch(screenIDs: Set(screenIDs), flowIDs: Set(flowIDs), deleted: deleted)
+        // Like URLSession: a cancelled task's request fails at once and never reaches the server.
+        await Task.yield()
+        if Task.isCancelled {
+            cancelledCalls += 1
+            return false
+        }
         itemCalls.append(batch)
         guard acceptItems else { return false }
         deletedOnServer = deleted ? deletedOnServer.union(batch.items) : deletedOnServer.subtracting(batch.items)
@@ -509,15 +516,14 @@ struct BoardStoreTests {
         let frame = designFrame()
         let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [frame]))
         server.acceptItems = false
-        var kept = BoardItemSync()
-        let first = BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 },
-                               persistItems: { kept = $0 })
+        let storage = MemoryItemStorage()
+        let first = BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 }, itemStorage: storage)
         await first.open()
         first.requestDelete([frame.id])
         await first.flushSave()
-        #expect(kept.isDismissed(screenID: designID))
+        #expect(storage.kept?.isDismissed(screenID: designID) == true)
         server.acceptItems = true
-        let relaunched = BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 }, items: kept)
+        let relaunched = BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 }, itemStorage: storage)
         await relaunched.open()
         await relaunched.flushSave()
         #expect(relaunched.isDismissed(designFrame(9)))
@@ -537,6 +543,139 @@ struct BoardStoreTests {
         }
         #expect(FlowDeleteCopy.screenCount(deleting: [flowID], flows: [onboarding, settings], screens: screens) == 1)
         #expect(FlowDeleteCopy.screenCount(deleting: [flowID, "other"], flows: [onboarding, settings], screens: screens) == 2)
-        #expect(FlowDeleteCopy.message(screenCount: 1) == "Its 1 screen is deleted with it.")
+        #expect(FlowDeleteCopy.message(screenCount: 1) == "1 screen is deleted with it.")
+        // Loose screens deleted along with the card count too, once.
+        #expect(FlowDeleteCopy.screenCount(deleting: [flowID], looseScreenIDs: ["welcome", "loose"],
+                                           flows: [onboarding, settings], screens: screens) == 2)
     }
+
+    // MARK: Re-review
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    // 2: a timed retry is not cancelled by itself, so it reaches the server.
+    @Test func aTimedRetryReachesTheServer() async {
+        let frame = designFrame()
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [frame, rect("a")]))
+        let store = BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 },
+                               itemRetryDelays: [0.01, 0.01, 0.01])
+        await store.open()
+        store.requestDelete([frame.id])
+        await store.flushSave()
+        #expect(server.deletedOnServer.screenIDs == [designID])
+        server.acceptItems = false
+        store.undo() // the restore is refused once
+        await waitUntil { server.itemCalls.count >= 2 }
+        server.acceptItems = true
+        await waitUntil { server.deletedOnServer.isEmpty }
+        #expect(server.deletedOnServer.isEmpty)
+        #expect(server.cancelledCalls == 0)
+    }
+
+    // 3: an old pending delete is not sent on a later edit, only after a save.
+    @Test func anEditSendsRestoresOnly() async {
+        let frame = designFrame()
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [frame, rect("a")]))
+        server.acceptItems = false
+        let store = store(server)
+        await store.open()
+        store.requestDelete([frame.id])
+        await store.flushSave() // saved, but the delete was refused
+        let calls = server.itemCalls.count
+        server.acceptItems = true
+        store.edit { $0[0].x = 40 }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(server.itemCalls.count == calls)
+        await store.flushSave()
+        #expect(server.deletedOnServer.screenIDs == [designID])
+    }
+
+    // 4: a deleted flow's own screens stay hidden while the flow is deleted, and come back with undo.
+    @Test func aDeletedFlowHidesItsScreens() async {
+        let card = flowCard()
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [card]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([card.id])
+        store.confirmPendingDelete(flowScreens: [flowID: [designID]])
+        #expect(store.isDismissed(designFrame()))
+        store.undo()
+        #expect(!store.isDismissed(designFrame()))
+        store.redo()
+        #expect(store.isDismissed(designFrame()))
+    }
+
+    // 5: undo after site flows replace a Star area doesn't bring the area back under the cards.
+    @Test func undoAfterSiteFlowsKeepsTheStarAreaGone() async {
+        let star = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+        let site = "6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e"
+        let area = BoardFactory.frame(rect: CGRect(x: 0, y: 0, width: 960, height: 640), name: "Star", ids: .counting(now: 3))
+            .copy(id: "star-section-" + star)
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [area, rect("a")]))
+        let store = store(server)
+        await store.open()
+        store.edit { $0[1].y = 900 } // something the person does
+        let ids = store.ids
+        store.place { elements in
+            if let next = SiteFlowPlacement.place(starID: star, flowIDs: [site], elements: elements, ids: ids) { elements = next }
+        }
+        store.undo()
+        let liveArea = store.elements.first { $0.id == area.id && !$0.isDeleted }
+        #expect(liveArea == nil)
+        #expect(BoardDesignItems(elements: store.elements).flowIDs == [site])
+        #expect(store.elements.first { $0.id == "a" }?.y == 0) // the person's own edit was undone
+    }
+
+    // Low: another copy of the card stays, so nothing is asked and nothing removed.
+    @Test func deletingOneOfTwoFlowCardsAsksNothing() async {
+        let card = flowCard(), copy = flowCard().copy(id: "card-copy")
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [card, copy]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([card.id])
+        #expect(store.pendingDelete == nil)
+        #expect(store.elements.map(\.id) == ["card-copy"])
+        await store.flushSave()
+        #expect(server.itemCalls.isEmpty)
+    }
+
+    // Low: closing the Canvas drops the question; loose screens deleted with the card are listed.
+    @Test func thePendingFlowQuestionEndsWithTheCanvasAndListsLooseScreens() async {
+        let card = flowCard(), frame = designFrame()
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [card, frame]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([card.id, frame.id])
+        #expect(store.pendingDelete?.screenIDs == [designID])
+        await store.open() // the Canvas closed and opened again
+        #expect(store.pendingDelete == nil)
+        #expect(store.elements.count == 2)
+    }
+
+    // Low: saved per account as well as per chat; nothing saved before the account is known.
+    @Test func itemsAreKeptPerAccount() throws {
+        let defaults = try #require(UserDefaults(suiteName: "board-items-\(UUID().uuidString)"))
+        var account: String? = nil
+        let store = BoardItemSyncStore(defaults: defaults, site: "orion.test", roomID: "room") { account }
+        var items = BoardItemSync()
+        items.explicitlyDeleted(BoardDesignItems(screenIDs: [designID]), board: BoardDesignItems())
+        store.save(items)
+        #expect(store.load() == nil)
+        account = "alice"
+        store.save(items)
+        #expect(store.load() == items)
+        account = "bob"
+        #expect(store.load() == BoardItemSync())
+        #expect(BoardItemSyncStore.key(site: "orion.test", account: "alice", roomID: "room")
+                != BoardItemSyncStore.key(site: "orion.test", account: "bob", roomID: "room"))
+    }
+}
+
+@MainActor
+final class MemoryItemStorage: BoardItemStorage {
+    var kept: BoardItemSync?
+    func load() -> BoardItemSync? { kept ?? BoardItemSync() }
+    func save(_ items: BoardItemSync) { kept = items }
 }

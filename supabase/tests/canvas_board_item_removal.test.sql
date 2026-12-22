@@ -3,7 +3,7 @@
 -- restores it.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(22);
+select plan(31);
 
 insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -153,6 +153,69 @@ select lives_ok(
   $$ select pg_temp.remove(array['e5000000-0000-4000-8000-000000000006']::uuid[], '{}', false) $$,
   'restoring a screen whose key was taken does not fail');
 select ok(pg_temp.gone('e5000000-0000-4000-8000-000000000006'), 'and leaves it deleted');
+
+-- 23-26: a flow reusing a key of an earlier deleted flow, both deleted, then undone
+reset role;
+insert into public.design_screens (id, room_id, workspace_id, name, state, screen_key, flow_node_id, created_by)
+values ('e5000000-0000-4000-8000-000000000011', 'e4000000-0000-4000-8000-000000000001',
+  'e2000000-0000-4000-8000-000000000001', 'Start', 'built', 'start', 'node-start', 'e1000000-0000-4000-8000-000000000001');
+insert into public.design_flows (id, room_id, name, kind, plan, status)
+values ('e6000000-0000-4000-8000-000000000011', 'e4000000-0000-4000-8000-000000000001', 'First', 'design',
+  '{"screens":[{"key":"start","role":"main"}],"links":[]}', 'ready');
+set local role authenticated;
+select pg_temp.remove('{}', array['e6000000-0000-4000-8000-000000000011']::uuid[], true);
+reset role;
+insert into public.design_screens (id, room_id, workspace_id, name, state, screen_key, flow_node_id, created_by)
+values ('e5000000-0000-4000-8000-000000000012', 'e4000000-0000-4000-8000-000000000001',
+  'e2000000-0000-4000-8000-000000000001', 'Start again', 'built', 'start', 'node-start', 'e1000000-0000-4000-8000-000000000001');
+insert into public.design_flows (id, room_id, name, kind, plan, status)
+values ('e6000000-0000-4000-8000-000000000012', 'e4000000-0000-4000-8000-000000000001', 'Second', 'design',
+  '{"screens":[{"key":"start","role":"main"}],"links":[]}', 'ready');
+set local role authenticated;
+select pg_temp.remove('{}', array['e6000000-0000-4000-8000-000000000012']::uuid[], true);
+select lives_ok(
+  $$ select pg_temp.remove('{}', array['e6000000-0000-4000-8000-000000000012']::uuid[], false) $$,
+  'undoing a flow whose key an older deleted flow also used does not fail');
+select ok(not pg_temp.gone('e5000000-0000-4000-8000-000000000012') and pg_temp.gone('e5000000-0000-4000-8000-000000000011'),
+  'it brings back its own screen, not the older one');
+select lives_ok(
+  $$ select pg_temp.remove('{}', array['e6000000-0000-4000-8000-000000000011']::uuid[], false) $$,
+  'undoing the older flow while a live screen has the key does not fail');
+select ok(pg_temp.gone('e5000000-0000-4000-8000-000000000011') and not pg_temp.flow_gone('e6000000-0000-4000-8000-000000000011'),
+  'the older flow comes back, its screen stays deleted');
+
+-- 27-28: two deleted screens for one key restored together: only the newest comes back
+select pg_temp.remove(array['e5000000-0000-4000-8000-000000000012']::uuid[], '{}', true);
+reset role;
+update public.design_flows set deleted_at = now() where id in
+  ('e6000000-0000-4000-8000-000000000011', 'e6000000-0000-4000-8000-000000000012');
+update public.design_screens set deleted_at = now() - interval '1 hour'
+where id = 'e5000000-0000-4000-8000-000000000011';
+set local role authenticated;
+select lives_ok(
+  $$ select pg_temp.remove(array['e5000000-0000-4000-8000-000000000011', 'e5000000-0000-4000-8000-000000000012']::uuid[],
+       '{}', false) $$,
+  'restoring two screens with one key does not fail');
+select ok(not pg_temp.gone('e5000000-0000-4000-8000-000000000012') and pg_temp.gone('e5000000-0000-4000-8000-000000000011'),
+  'the newest one comes back');
+
+-- 29-31: nothing the saved board still shows is deleted
+reset role;
+insert into public.room_excalidraw_boards (room_id, revision, document, updated_by)
+values ('e4000000-0000-4000-8000-000000000001', 1, jsonb_build_object('version', 1, 'screens', '[]'::jsonb,
+  'elements', jsonb_build_array(
+    jsonb_build_object('id', 'f1', 'type', 'embeddable', 'link', 'orion-screen://ds-e5000000-0000-4000-8000-000000000001'),
+    jsonb_build_object('id', 'f2', 'type', 'embeddable', 'link', 'orion-flow://e6000000-0000-4000-8000-000000000001'),
+    jsonb_build_object('id', 'f3', 'type', 'embeddable', 'isDeleted', true,
+      'link', 'orion-screen://ds-e5000000-0000-4000-8000-000000000007'))),
+  'e1000000-0000-4000-8000-000000000001');
+set local role authenticated;
+select pg_temp.remove(array['e5000000-0000-4000-8000-000000000001']::uuid[],
+  array['e6000000-0000-4000-8000-000000000001']::uuid[], true);
+select ok(not pg_temp.gone('e5000000-0000-4000-8000-000000000001'), 'a screen whose frame is on the saved board stays');
+select ok(not pg_temp.flow_gone('e6000000-0000-4000-8000-000000000001'), 'a flow whose card is on the saved board stays');
+select pg_temp.remove(array['e5000000-0000-4000-8000-000000000007']::uuid[], '{}', true);
+select ok(pg_temp.gone('e5000000-0000-4000-8000-000000000007'), 'a deleted frame on the saved board does not count');
 
 -- 22
 select throws_ok(

@@ -81,6 +81,11 @@ struct NativeCanvasHost: View {
     /// The website places every built design that isn't on the board yet. With the
     /// native board on, that page isn't mounted, so the Mac does it.
     private func placeMissingDesigns(in store: BoardStore) {
+        if let stream = frame.visibleStream, stream.roomID == store.roomID {
+            store.noteServerLive(BoardDesignItems(
+                screenIDs: Set(stream.screens.map { $0.id.lowercased() }),
+                flowIDs: Set(stream.flows.map { $0.id.lowercased() })))
+        }
         guard store.load == .ready, store.canEdit else { return }
         let added = BoardScreenFrames.missing(
             screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids,

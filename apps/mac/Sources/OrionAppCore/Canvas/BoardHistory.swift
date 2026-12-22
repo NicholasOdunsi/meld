@@ -42,19 +42,55 @@ public struct BoardHistory: Equatable, Sendable {
         return (step.elements, step.deleted)
     }
 
-    /// Frames placed by the app, not the person: every snapshot gets them, so no undo or redo takes them away.
-    public mutating func insertEverywhere(_ elements: [BoardElement]) {
-        guard !elements.isEmpty else { return }
-        func add(_ step: inout Step) {
-            let present = Set(step.elements.map(\.id))
-            step.elements.append(contentsOf: elements.filter { !present.contains($0.id) })
-        }
-        for index in undoStack.indices { add(&undoStack[index]) }
-        for index in redoStack.indices { add(&redoStack[index]) }
+    /// A placement by the app (finished screens, flow cards, a Star area turning into site cards) applied
+    /// to every snapshot, so no undo or redo takes it back.
+    public mutating func applyEverywhere(_ delta: BoardDelta) {
+        guard !delta.isEmpty else { return }
+        for index in undoStack.indices { delta.apply(to: &undoStack[index].elements) }
+        for index in redoStack.indices { delta.apply(to: &redoStack[index].elements) }
     }
 
     public mutating func clear() {
         undoStack.removeAll()
         redoStack.removeAll()
+    }
+}
+
+/// What one change did to the board, field by field, so it can be applied to other copies of the
+/// board (undo snapshots) without overwriting what they hold differently.
+public struct BoardDelta: Equatable, Sendable {
+    public private(set) var added: [BoardElement] = []
+    public private(set) var removed: Set<String> = []
+    /// Per element id, the keys that changed and their new values (nil: the key was removed).
+    public private(set) var changed: [String: [String: BoardValue?]] = [:]
+
+    public init(from before: [BoardElement], to after: [BoardElement]) {
+        let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let afterIDs = Set(after.map(\.id))
+        removed = Set(old.keys).subtracting(afterIDs)
+        for element in after {
+            guard let previous = old[element.id] else {
+                added.append(element)
+                continue
+            }
+            guard previous != element else { continue }
+            var keys: [String: BoardValue?] = [:]
+            for key in Set(previous.raw.keys).union(element.raw.keys) where previous.raw[key] != element.raw[key] {
+                keys[key] = .some(element.raw[key])
+            }
+            changed[element.id] = keys
+        }
+    }
+
+    public var isEmpty: Bool { added.isEmpty && removed.isEmpty && changed.isEmpty }
+
+    public func apply(to elements: inout [BoardElement]) {
+        if !removed.isEmpty { elements.removeAll { removed.contains($0.id) } }
+        for index in elements.indices {
+            guard let keys = changed[elements[index].id] else { continue }
+            for (key, value) in keys { elements[index][key] = value }
+        }
+        let present = Set(elements.map(\.id))
+        elements.append(contentsOf: added.filter { !present.contains($0.id) })
     }
 }

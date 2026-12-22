@@ -41,9 +41,13 @@ final class BoardStore {
     @ObservationIgnored private var changeStart: [BoardElement]?
     /// Screens and flows the person deleted, and what the server has been asked. Kept across launches.
     @ObservationIgnored private(set) var items: BoardItemSync {
-        didSet { if items != oldValue { persistItems?(items) } }
+        didSet { if items != oldValue { itemStorage?.save(items) } }
     }
-    @ObservationIgnored private let persistItems: ((BoardItemSync) -> Void)?
+    /// Where `items` is kept between launches (per site, account and chat). Read on the first board
+    /// read that knows the account.
+    @ObservationIgnored private let itemStorage: BoardItemStorage?
+    @ObservationIgnored private var itemsLoaded = false
+    @ObservationIgnored private let itemRetryDelays: [Double]
     /// Screens and flows on the server's board: the board last saved, or read.
     @ObservationIgnored private var savedItems = BoardDesignItems()
     @ObservationIgnored private var itemSending = false
@@ -52,13 +56,15 @@ final class BoardStore {
 
     init(roomID: String, source: any BoardSource, ids: BoardIDs = .live,
          clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
-         items: BoardItemSync = BoardItemSync(), persistItems: ((BoardItemSync) -> Void)? = nil) {
+         items: BoardItemSync = BoardItemSync(), itemStorage: BoardItemStorage? = nil,
+         itemRetryDelays: [Double] = [2, 5, 15, 60]) {
         self.roomID = roomID
         self.source = source
         self.ids = ids
         self.clock = clock
         self.items = items
-        self.persistItems = persistItems
+        self.itemStorage = itemStorage
+        self.itemRetryDelays = itemRetryDelays
     }
 
     var elements: [BoardElement] { document.elements }
@@ -71,6 +77,7 @@ final class BoardStore {
     /// the server while that save is still on its way showed the old board, and the save's new revision
     /// was then dropped, so the next edit came back as "changed somewhere else".
     func open() async {
+        pendingDelete = nil
         if load == .ready {
             await flushSave()
             // Still not saved (the site can't be reached): keep this copy and its retries.
@@ -99,10 +106,14 @@ final class BoardStore {
             changeStart = nil
             load = .ready
             needsInitialFit = true
+            if !itemsLoaded, let storage = itemStorage, let stored = storage.load() {
+                items = stored
+                itemsLoaded = true
+            }
             // The server's board replaces this one: whatever it shows is not deleted.
             savedItems = currentItems
             items.onBoard(savedItems)
-            kickItems()
+            await sendItems(deletes: true) // the board is ready; this only finishes what the server owes
         case .failed:
             load = .failed
         }
@@ -132,14 +143,14 @@ final class BoardStore {
 
     /// `explicitDelete` when the person deleted things (the eraser): design screens and flows that left the
     /// board then go on the server too. No other change ever removes one there.
-    func endChange(explicitDelete: Bool = false) {
+    func endChange(explicitDelete: Bool = false, flowScreens: [String: Set<String>] = [:]) {
         guard let before = changeStart else { return }
         changeStart = nil
         guard before != document.elements else { return }
         let gone = explicitDelete
             ? BoardDesignItems(elements: before).subtracting(currentItems) : BoardDesignItems()
         history.record(before, deleted: gone)
-        items.explicitlyDeleted(gone, board: currentItems)
+        items.explicitlyDeleted(gone, board: currentItems, flowScreens: flowScreens)
         markEdited()
     }
 
@@ -147,28 +158,35 @@ final class BoardStore {
     /// clears undo, so that waits for `confirmPendingDelete()`.
     func requestDelete(_ elementIDs: Set<String>) {
         guard canEdit, changeStart == nil, !elementIDs.isEmpty else { return }
-        let flows = BoardDesignItems(elements: document.elements.filter { elementIDs.contains($0.id) }).flowIDs
-        if !flows.isEmpty {
-            pendingDelete = BoardDeleteRequest(elementIDs: elementIDs, flowIDs: flows)
+        // What actually leaves the board: a card with another copy left takes nothing with it.
+        var after = document.elements
+        BoardEditing.delete(elementIDs, in: &after, ids: ids)
+        let leaving = currentItems.subtracting(BoardDesignItems(elements: after))
+        if !leaving.flowIDs.isEmpty {
+            pendingDelete = BoardDeleteRequest(elementIDs: elementIDs, flowIDs: leaving.flowIDs, screenIDs: leaving.screenIDs)
             return
         }
         delete(elementIDs)
     }
 
-    func confirmPendingDelete() {
+    /// `flowScreens`: per flow, the screens it takes with it, kept hidden while the flow is deleted.
+    func confirmPendingDelete(flowScreens: [String: Set<String>] = [:]) {
         guard let request = pendingDelete else { return }
         pendingDelete = nil
-        delete(request.elementIDs)
+        delete(request.elementIDs, flowScreens: flowScreens)
         selection.subtract(request.elementIDs)
     }
 
     func cancelPendingDelete() { pendingDelete = nil }
 
-    private func delete(_ elementIDs: Set<String>) {
+    /// The server's live screens and flows (the stream). Something someone else restored stops being hidden.
+    func noteServerLive(_ live: BoardDesignItems) { items.serverLive(live) }
+
+    private func delete(_ elementIDs: Set<String>, flowScreens: [String: Set<String>] = [:]) {
         let makers = ids
         beginChange()
         applyLive { BoardEditing.delete(elementIDs, in: &$0, ids: makers) }
-        endChange(explicitDelete: true)
+        endChange(explicitDelete: true, flowScreens: flowScreens)
     }
 
     /// Frames the app adds itself (finished screens, flow cards). Not an undo step, and every undo
@@ -182,12 +200,12 @@ final class BoardStore {
             say("This Canvas is full. Remove something first.")
             return
         }
-        let present = Set(document.elements.map(\.id))
-        let added = next.elements.filter { !present.contains($0.id) }
-        history.insertEverywhere(added)
+        // The whole placement (new cards, a Star area hidden, things moved right) goes into every
+        // snapshot, so undo never brings back what it replaced.
+        let delta = BoardDelta(from: document.elements, to: next.elements)
+        history.applyEverywhere(delta)
         if var start = changeStart {
-            let known = Set(start.map(\.id))
-            start.append(contentsOf: added.filter { !known.contains($0.id) })
+            delta.apply(to: &start)
             changeStart = start
         }
         document = next
@@ -263,7 +281,7 @@ final class BoardStore {
             attempts += 1
             await work.value
         }
-        await sendItems()
+        await sendItems(deletes: false)
     }
 
     func isDismissed(_ element: BoardElement) -> Bool { items.isDismissed(element) }
@@ -279,7 +297,7 @@ final class BoardStore {
     private func markEdited() {
         sync.edited(at: clock())
         scheduleSave()
-        kickItems()
+        kickItems(deletes: false) // restores only; deletes wait for the save
     }
 
     private func dropMissingSelection() {
@@ -352,23 +370,25 @@ final class BoardStore {
         // Deletes go out only for a board the server has taken. A refused or failed save sends none.
         if let nowSaved {
             savedItems = nowSaved
-            await sendItems()
+            await sendItems(deletes: true)
         }
     }
 
-    private func kickItems() {
+    private func kickItems(deletes: Bool) {
         guard !itemSending else { return }
-        Task { [weak self] in await self?.sendItems() }
+        Task { [weak self] in await self?.sendItems(deletes: deletes) }
     }
 
     /// One request at a time, each worked out from the board as it is now.
-    private func sendItems() async {
+    /// `deletes` only right after a save or read. `fromRetry` when called by the retry task itself, which
+    /// must not cancel the task it runs in (the HTTP request would fail at once).
+    private func sendItems(deletes: Bool, fromRetry: Bool = false) async {
         guard !itemSending, let source else { return }
-        itemRetry?.cancel()
+        if !fromRetry { itemRetry?.cancel() }
         itemRetry = nil
         itemSending = true
         defer { itemSending = false }
-        while let batch = items.next(board: currentItems, saved: savedItems) {
+        while let batch = items.next(board: currentItems, saved: savedItems, deletes: deletes) {
             items.sending(batch)
             let ok = await source.setItemsDeleted(
                 roomID: roomID, screenIDs: batch.items.screenIDs.sorted(), flowIDs: batch.items.flowIDs.sorted(),
@@ -383,21 +403,31 @@ final class BoardStore {
     }
 
     private func scheduleItemRetry() {
-        guard itemAttempt < Self.itemRetryDelays.count else { return } // the next edit, save or open tries again
-        let delay = Self.itemRetryDelays[itemAttempt]
+        guard itemAttempt < itemRetryDelays.count else { return } // the next edit, save or open tries again
+        let delay = itemRetryDelays[itemAttempt]
         itemAttempt += 1
         itemRetry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            await self?.sendItems()
+            // A retry is not right after a save, so it sends restores only; a refused delete waits for the next save or open.
+            await self?.sendItems(deletes: false, fromRetry: true)
         }
     }
 
-    private static let itemRetryDelays: [Double] = [2, 5, 15, 60]
 }
 
 /// A delete that removes flow cards (and with them their screens), waiting for a yes.
 struct BoardDeleteRequest: Equatable {
     let elementIDs: Set<String>
     let flowIDs: Set<String>
+    /// Design screens whose frames go in the same delete.
+    var screenIDs: Set<String> = []
+}
+
+/// Keeps a board's `BoardItemSync` between launches.
+@MainActor
+protocol BoardItemStorage: AnyObject {
+    /// Nil until the account is known.
+    func load() -> BoardItemSync?
+    func save(_ items: BoardItemSync)
 }

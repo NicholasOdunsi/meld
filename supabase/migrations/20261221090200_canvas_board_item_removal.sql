@@ -5,14 +5,18 @@
 --
 -- Called only for an explicit delete on the Canvas (and its undo). Soft-deletes
 -- or restores screens and flows of one chat:
+-- * Nothing the saved board still shows is deleted: the Mac saves the board
+--   without the frame first, so a frame still there (another Mac put it back)
+--   wins over an old pending delete.
 -- * A screen that a live design flow still uses is never deleted on its own.
 -- * A design flow takes the screens of its plan that no other live design flow
 --   uses. A site flow takes no screens.
--- * Restoring a flow brings back every screen of its plan that a flow delete
---   removed (deleted_at equal to a deleted design flow's that lists the screen),
---   so undoing one of two flows that shared a screen brings that screen back.
---   Screens deleted on their own get a different stamp and stay deleted.
--- * A screen whose key or flow node a newer live screen took stays deleted.
+-- * Restoring a flow brings back, for each key of its plan, one screen a flow
+--   delete removed (deleted_at equal to a deleted design flow's that lists the
+--   key): its own first, then the newest. Screens deleted on their own get a
+--   different stamp and stay deleted.
+-- * At most one screen comes back per key and per flow node, and none whose key
+--   or flow node a live screen already uses.
 
 create function public.set_canvas_items_deleted(
   target_room_id uuid,
@@ -29,6 +33,7 @@ declare
   flow_stamp timestamptz := screen_stamp + interval '1 microsecond';
   screen_ids uuid[] := coalesce(target_screen_ids, '{}');
   flow_ids uuid[] := coalesce(target_flow_ids, '{}');
+  shown text[];
 begin
   if auth.uid() is null or target_room_id is null or not public.can_edit_room(target_room_id) then
     raise exception 'not_authorized' using errcode = 'P0001';
@@ -38,18 +43,26 @@ begin
   end if;
 
   if make_deleted then
+    select coalesce(array_agg(lower(element ->> 'link')), '{}') into shown
+    from public.room_excalidraw_boards as board,
+      jsonb_array_elements(board.document -> 'elements') as element
+    where board.room_id = target_room_id and element ->> 'link' is not null
+      and coalesce((element ->> 'isDeleted')::boolean, false) = false;
+
     update public.design_screens as screen
     set deleted_at = screen_stamp
     where screen.room_id = target_room_id and screen.deleted_at is null and screen.id = any(screen_ids)
+      and not ('orion-screen://ds-' || screen.id::text) = any(shown)
       and (screen.screen_key is null or not exists (
         select 1 from public.design_flows as flow,
           jsonb_array_elements(flow.plan -> 'screens') as planned
         where flow.room_id = target_room_id and flow.kind = 'design' and flow.deleted_at is null
           and planned ->> 'key' = screen.screen_key));
 
-    update public.design_flows
+    update public.design_flows as flow
     set deleted_at = flow_stamp, updated_at = flow_stamp
-    where room_id = target_room_id and deleted_at is null and id = any(flow_ids);
+    where flow.room_id = target_room_id and flow.deleted_at is null and flow.id = any(flow_ids)
+      and not ('orion-flow://' || flow.id::text) = any(shown);
 
     update public.design_screens as screen
     set deleted_at = flow_stamp
@@ -70,45 +83,72 @@ begin
   end if;
 
   -- Before the flows come back, while their deleted_at still identifies the screens they took.
+  with candidates as (
+    select screen.id, screen.screen_key, screen.flow_node_id, screen.deleted_at,
+      bool_or(flow.deleted_at = screen.deleted_at) as own
+    from public.design_screens as screen
+    join public.design_flows as flow
+      on flow.room_id = target_room_id and flow.kind = 'design' and flow.id = any(flow_ids)
+      and flow.deleted_at is not null
+      and exists (select 1 from jsonb_array_elements(flow.plan -> 'screens') as planned
+                  where planned ->> 'key' = screen.screen_key)
+    where screen.room_id = target_room_id and screen.deleted_at is not null
+      and screen.screen_key is not null
+      and exists (
+        select 1 from public.design_flows as taker,
+          jsonb_array_elements(taker.plan -> 'screens') as planned
+        where taker.room_id = target_room_id and taker.kind = 'design'
+          and taker.deleted_at = screen.deleted_at and planned ->> 'key' = screen.screen_key)
+    group by screen.id, screen.screen_key, screen.flow_node_id, screen.deleted_at
+  ), by_key as (
+    select *, row_number() over (partition by screen_key order by own desc, deleted_at desc, id) as key_rank
+    from candidates
+  ), by_node as (
+    select *, row_number() over (partition by flow_node_id order by own desc, deleted_at desc, id) as node_rank
+    from by_key where key_rank = 1
+  )
   update public.design_screens as screen
   set deleted_at = null
-  where screen.room_id = target_room_id and screen.deleted_at is not null
-    and screen.screen_key is not null
-    and exists (
-      select 1 from public.design_flows as flow,
-        jsonb_array_elements(flow.plan -> 'screens') as planned
-      where flow.room_id = target_room_id and flow.kind = 'design' and flow.id = any(flow_ids)
-        and flow.deleted_at is not null and planned ->> 'key' = screen.screen_key)
-    and exists (
-      select 1 from public.design_flows as taker,
-        jsonb_array_elements(taker.plan -> 'screens') as planned
-      where taker.room_id = target_room_id and taker.kind = 'design'
-        and taker.deleted_at = screen.deleted_at and planned ->> 'key' = screen.screen_key)
+  from by_node
+  where screen.id = by_node.id
+    and (by_node.flow_node_id is null or by_node.node_rank = 1)
     and not exists (
       select 1 from public.design_screens as live
       where live.room_id = target_room_id and live.deleted_at is null
-        and live.screen_key = screen.screen_key)
-    and (screen.flow_node_id is null or not exists (
+        and live.screen_key = by_node.screen_key)
+    and (by_node.flow_node_id is null or not exists (
       select 1 from public.design_screens as live
       where live.room_id = target_room_id and live.deleted_at is null
-        and live.flow_node_id = screen.flow_node_id));
+        and live.flow_node_id = by_node.flow_node_id));
 
   update public.design_flows
   set deleted_at = null, updated_at = screen_stamp
   where room_id = target_room_id and deleted_at is not null and id = any(flow_ids);
 
+  -- Screens restored on their own: newest first, one per key and per flow node.
+  with candidates as (
+    select screen.id, screen.screen_key, screen.flow_node_id, screen.deleted_at,
+      row_number() over (partition by coalesce(screen.screen_key, screen.id::text)
+                         order by screen.deleted_at desc, screen.id) as key_rank
+    from public.design_screens as screen
+    where screen.room_id = target_room_id and screen.deleted_at is not null and screen.id = any(screen_ids)
+  ), by_node as (
+    select *, row_number() over (partition by coalesce(flow_node_id::text, id::text)
+                                 order by deleted_at desc, id) as node_rank
+    from candidates where key_rank = 1
+  )
   update public.design_screens as screen
   set deleted_at = null
-  where screen.room_id = target_room_id and screen.deleted_at is not null
-    and screen.id = any(screen_ids)
-    and (screen.screen_key is null or not exists (
+  from by_node
+  where screen.id = by_node.id and by_node.node_rank = 1
+    and (by_node.screen_key is null or not exists (
       select 1 from public.design_screens as live
       where live.room_id = target_room_id and live.deleted_at is null
-        and live.screen_key = screen.screen_key))
-    and (screen.flow_node_id is null or not exists (
+        and live.screen_key = by_node.screen_key))
+    and (by_node.flow_node_id is null or not exists (
       select 1 from public.design_screens as live
       where live.room_id = target_room_id and live.deleted_at is null
-        and live.flow_node_id = screen.flow_node_id));
+        and live.flow_node_id = by_node.flow_node_id));
 end;
 $$;
 

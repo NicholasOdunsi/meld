@@ -531,8 +531,11 @@ final class FrameModel {
     /// One native board per chat, kept while the app runs so undo and the camera survive switching away.
     func boardStore(for roomID: String) -> BoardStore {
         if let store = boardStores[roomID] { return store }
-        let saved = BoardItemSyncStore(defaults: .standard, roomID: roomID)
-        let store = BoardStore(roomID: roomID, source: boardSource, items: saved.load(), persistItems: saved.save)
+        let site = AppConfig.origin(of: AppConfig.baseURL(info: Bundle.main.infoDictionary, defaults: .standard)).host() ?? ""
+        let saved = BoardItemSyncStore(defaults: .standard, site: site, roomID: roomID) { [weak self] in
+            self?.visibleStream?.currentUserID
+        }
+        let store = BoardStore(roomID: roomID, source: boardSource, itemStorage: saved)
         boardStores[roomID] = store
         return store
     }

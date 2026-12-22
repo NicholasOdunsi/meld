@@ -66,3 +66,39 @@ struct BoardItemSyncTests {
         #expect(sync.isDismissed(screenID: screen))
     }
 }
+
+struct BoardItemSyncReReviewTests {
+    private let screen = "3f2a6c1e-0b6d-4c47-9d7e-2c1f0a9b8e71"
+
+    @Test func bigDeletesGoInChunks() {
+        var sync = BoardItemSync()
+        let many = Set((0..<250).map { String(format: "00000000-0000-4000-8000-%012d", $0) })
+        sync.explicitlyDeleted(BoardDesignItems(screenIDs: many), board: BoardDesignItems())
+        let first = sync.next(board: BoardDesignItems(), saved: BoardDesignItems())!
+        #expect(first.items.screenIDs.count == BoardItemSync.maxBatch)
+        sync.sending(first)
+        sync.finished(first, ok: true)
+        #expect(sync.next(board: BoardDesignItems(), saved: BoardDesignItems())?.items.screenIDs.count == 50)
+    }
+
+    @Test func deletesWaitWhenNotAllowed() {
+        var sync = BoardItemSync()
+        sync.explicitlyDeleted(BoardDesignItems(screenIDs: [screen]), board: BoardDesignItems())
+        #expect(sync.next(board: BoardDesignItems(), saved: BoardDesignItems(), deletes: false) == nil)
+    }
+
+    @Test func aScreenSomeoneElseRestoredStopsBeingHidden() {
+        var sync = BoardItemSync()
+        let item = BoardDesignItems(screenIDs: [screen])
+        sync.explicitlyDeleted(item, board: BoardDesignItems())
+        let delete = sync.next(board: BoardDesignItems(), saved: BoardDesignItems())!
+        sync.sending(delete)
+        sync.finished(delete, ok: true)
+        sync.serverLive(item) // the list hasn't caught up yet
+        #expect(sync.isDismissed(screenID: screen))
+        sync.serverLive(BoardDesignItems()) // now it's gone
+        #expect(sync.isDismissed(screenID: screen))
+        sync.serverLive(item) // and back: restored elsewhere
+        #expect(!sync.isDismissed(screenID: screen))
+    }
+}

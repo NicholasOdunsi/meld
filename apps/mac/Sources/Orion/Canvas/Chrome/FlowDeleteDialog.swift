@@ -6,13 +6,25 @@ import SwiftUI
 /// `set_canvas_items_deleted`: a design flow takes the screens of its plan that no other live design
 /// flow uses; a site flow takes none.
 enum FlowDeleteCopy {
-    static func screenCount(deleting flowIDs: Set<String>, flows: [StreamFlow], screens: [StreamScreen]) -> Int {
+    /// Per deleted flow, the ids (lowercased) of the screens it takes with it.
+    static func takenScreens(deleting flowIDs: Set<String>, flows: [StreamFlow], screens: [StreamScreen]) -> [String: Set<String>] {
         let ids = Set(flowIDs.map { $0.lowercased() })
         let design = flows.filter { $0.kind == .design }
-        let leaving = Set(design.filter { ids.contains($0.id.lowercased()) }.flatMap { $0.plan.screens.map(\.key) })
         let staying = Set(design.filter { !ids.contains($0.id.lowercased()) }.flatMap { $0.plan.screens.map(\.key) })
-        let keys = leaving.subtracting(staying)
-        return screens.filter { $0.screenKey.map(keys.contains) ?? false }.count
+        var taken: [String: Set<String>] = [:]
+        for flow in design where ids.contains(flow.id.lowercased()) {
+            let keys = Set(flow.plan.screens.map(\.key)).subtracting(staying)
+            taken[flow.id.lowercased()] = Set(screens.filter { $0.screenKey.map(keys.contains) ?? false }.map { $0.id.lowercased() })
+        }
+        return taken
+    }
+
+    /// Screens the delete removes: those the flows take, plus loose screen frames deleted with them.
+    static func screenCount(deleting flowIDs: Set<String>, looseScreenIDs: Set<String> = [],
+                            flows: [StreamFlow], screens: [StreamScreen]) -> Int {
+        let taken = takenScreens(deleting: flowIDs, flows: flows, screens: screens).values
+            .reduce(into: Set<String>()) { $0.formUnion($1) }
+        return taken.union(looseScreenIDs.map { $0.lowercased() }).count
     }
 
     static func title(flowCount: Int) -> String {
@@ -22,8 +34,8 @@ enum FlowDeleteCopy {
     static func message(screenCount: Int) -> String {
         switch screenCount {
         case 0: "It's removed from this project."
-        case 1: "Its 1 screen is deleted with it."
-        default: "Its \(screenCount) screens are deleted with it."
+        case 1: "1 screen is deleted with it."
+        default: "\(screenCount) screens are deleted with it."
         }
     }
 }
@@ -35,8 +47,10 @@ struct FlowDeleteCover: View {
 
     var body: some View {
         if let request = store.pendingDelete {
+            let flows = frame.visibleStream?.flows ?? []
+            let screens = frame.visibleStream?.screens ?? []
             let count = FlowDeleteCopy.screenCount(
-                deleting: request.flowIDs, flows: frame.visibleStream?.flows ?? [], screens: frame.visibleStream?.screens ?? [])
+                deleting: request.flowIDs, looseScreenIDs: request.screenIDs, flows: flows, screens: screens)
             ZStack {
                 Color.black.opacity(0.25)
                     .ignoresSafeArea()
@@ -49,7 +63,10 @@ struct FlowDeleteCover: View {
                     actionTitle: "Delete",
                     isDestructive: true,
                     onCancel: store.cancelPendingDelete,
-                    onConfirm: store.confirmPendingDelete
+                    onConfirm: {
+                        store.confirmPendingDelete(flowScreens: FlowDeleteCopy.takenScreens(
+                            deleting: request.flowIDs, flows: flows, screens: screens))
+                    }
                 ) {
                     EmptyView()
                 }

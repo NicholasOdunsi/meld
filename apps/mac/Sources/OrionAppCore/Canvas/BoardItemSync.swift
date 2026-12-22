@@ -66,10 +66,22 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
     public private(set) var attempted = BoardDesignItems()
     /// The server confirmed these deletes.
     public private(set) var confirmed = BoardDesignItems()
+    /// The screens a deleted flow took with it, by flow. Hidden while their flow is deleted, so they
+    /// can't come back as loose frames before the server's lists catch up.
+    public private(set) var flowScreens: [String: Set<String>] = [:]
+    /// Confirmed deletes the server's live list has since dropped. If one shows up live again,
+    /// someone restored it, and it stops being hidden.
+    public private(set) var seenGone = BoardDesignItems()
+
+    public static let maxBatch = 200
 
     public init() {}
 
-    public func isDismissed(screenID: String) -> Bool { deleted.screenIDs.contains(screenID.lowercased()) }
+    public func isDismissed(screenID: String) -> Bool {
+        let id = screenID.lowercased()
+        return deleted.screenIDs.contains(id)
+            || deleted.flowIDs.contains { flowScreens[$0]?.contains(id) == true }
+    }
     public func isDismissed(flowID: String) -> Bool { deleted.flowIDs.contains(flowID.lowercased()) }
 
     /// Whether placing `element` would bring back something the person deleted.
@@ -83,8 +95,26 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
 
     /// The person deleted these (or redid that delete). Only items no longer on the board count, so
     /// deleting one of two copies of a screen removes nothing.
-    public mutating func explicitlyDeleted(_ items: BoardDesignItems, board: BoardDesignItems) {
-        deleted = deleted.union(items.subtracting(board))
+    public mutating func explicitlyDeleted(_ items: BoardDesignItems, board: BoardDesignItems,
+                                           flowScreens taken: [String: Set<String>] = [:]) {
+        let gone = items.subtracting(board)
+        deleted = deleted.union(gone)
+        for (flow, screens) in taken where gone.flowIDs.contains(flow.lowercased()) {
+            flowScreens[flow.lowercased()] = Set(screens.map { $0.lowercased() })
+        }
+    }
+
+    /// The server's live screens and flows. A confirmed delete that went missing and then came back
+    /// was restored by someone else: stop hiding it, even before it has a frame again.
+    public mutating func serverLive(_ live: BoardDesignItems) {
+        let gone = confirmed.subtracting(live)
+        seenGone = seenGone.union(gone)
+        let back = seenGone.intersection(live)
+        guard !back.isEmpty else { return }
+        deleted = deleted.subtracting(back)
+        attempted = attempted.subtracting(back)
+        confirmed = confirmed.subtracting(back)
+        seenGone = seenGone.subtracting(back)
     }
 
     /// Anything on the board again (undo, or the server's copy shows it) is no longer deleted.
@@ -94,12 +124,20 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
 
     /// The next request, given the board now and the board last saved (or read) on the server.
     /// Restores come first: a frame on the board must not point at a deleted screen.
-    public func next(board: BoardDesignItems, saved: BoardDesignItems) -> BoardItemBatch? {
+    /// `deletes` only right after a board was saved or read: an old pending delete must not go out on
+    /// a later edit, when another Mac may be showing the screen again. At most `maxBatch` of each kind.
+    public func next(board: BoardDesignItems, saved: BoardDesignItems, deletes: Bool = true) -> BoardItemBatch? {
         let restore = attempted.intersection(board)
-        if !restore.isEmpty { return BoardItemBatch(items: restore, deleted: false) }
+        if !restore.isEmpty { return BoardItemBatch(items: Self.chunk(restore), deleted: false) }
+        guard deletes else { return nil }
         let remove = deleted.subtracting(board).subtracting(saved).subtracting(confirmed)
-        if !remove.isEmpty { return BoardItemBatch(items: remove, deleted: true) }
+        if !remove.isEmpty { return BoardItemBatch(items: Self.chunk(remove), deleted: true) }
         return nil
+    }
+
+    private static func chunk(_ items: BoardDesignItems) -> BoardDesignItems {
+        BoardDesignItems(screenIDs: Set(items.screenIDs.sorted().prefix(maxBatch)),
+                         flowIDs: Set(items.flowIDs.sorted().prefix(maxBatch)))
     }
 
     /// Call before sending: from now on the delete may have landed.
@@ -114,6 +152,7 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
         } else {
             attempted = attempted.subtracting(batch.items)
             confirmed = confirmed.subtracting(batch.items)
+            seenGone = seenGone.subtracting(batch.items)
         }
     }
 }
