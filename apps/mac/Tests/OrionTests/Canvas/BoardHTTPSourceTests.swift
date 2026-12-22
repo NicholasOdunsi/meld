@@ -91,4 +91,25 @@ struct BoardHTTPSourceTests {
         #expect(await source.saveBoard(roomID: room, expectedRevision: 0, document: data) == .failed)
         #expect(page.saves.isEmpty)
     }
+
+    @Test func sendsRemovedScreensAndFlowsToTheItemsRoute() async throws {
+        let page = FakeBoardSource()
+        var statuses = [200, 500, 404]
+        let http = CanvasHTTP(baseURL: try #require(base), cookies: { [] }, send: { request in
+            #expect(request.url?.absoluteString == "https://orion.test:8443/api/rooms/\(room)/board/items")
+            #expect(request.httpMethod == "PUT")
+            let body = try #require(request.httpBody)
+            let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            #expect(fields["screenIds"] as? [String] == ["s1"])
+            #expect(fields["flowIds"] as? [String] == [])
+            #expect(fields["deleted"] as? Bool == true)
+            let status = statuses.removeFirst()
+            return try response(request, status, status == 200 ? #"{"status":"ok"}"# : error)
+        })
+        let source = BoardHTTPSource(http: http, page: page)
+        #expect(await source.setItemsDeleted(roomID: room, screenIDs: ["s1"], flowIDs: [], deleted: true))
+        #expect(await !source.setItemsDeleted(roomID: room, screenIDs: ["s1"], flowIDs: [], deleted: true))
+        // An older site without the route: not done, so the store tries again later.
+        #expect(await !source.setItemsDeleted(roomID: room, screenIDs: ["s1"], flowIDs: [], deleted: true))
+    }
 }
