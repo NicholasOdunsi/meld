@@ -34,6 +34,7 @@ import {
 
 const DEVICE_ID = "40000000-0000-0000-0000-000000000001";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_TASK_ID = "77777777-7777-4777-8777-777777777777";
 const ATTEMPT_ID = "22222222-2222-4222-8222-222222222222";
 const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
 
@@ -92,6 +93,20 @@ function taskPayloadMessage(
     provider,
     ...(model ? { model } : {}),
     context: contextPackage(),
+  };
+}
+
+function buildPayloadMessage(): Extract<ServerToDeviceMessage, { type: "task.payload" }> {
+  return {
+    ...taskPayloadMessage(),
+    context: {
+      kind: "build_turn",
+      starTaskId: TASK_ID,
+      sourceMessageId: REQUEST_ID,
+      projectId: OTHER_TASK_ID,
+      engineProjectId: "project",
+      text: "Build it",
+    },
   };
 }
 
@@ -382,7 +397,7 @@ describe("GatewayClient lifecycle", () => {
     }
   });
 
-  it("drains outstanding claims and waits for task settlement before reporting idle", async () => {
+  it("keeps claiming while busy and pauses only once it reports idle", async () => {
     vi.useFakeTimers();
     const root = mkdtempSync(join(tmpdir(), "meld-drain-"));
     try {
@@ -398,18 +413,44 @@ describe("GatewayClient lifecycle", () => {
       socket.emitMessage(taskPayloadMessage());
       await vi.advanceTimersByTimeAsync(1_000);
       expect(status()).toMatch(/:busy$/);
+
+      // A build waiting for approval finishes only if its approval is claimed.
+      socket.emitMessage({ type: "task.available", taskId: OTHER_TASK_ID });
+      expect(socket.sentOfType("task.claim")).toHaveLength(2);
+      socket.emitMessage({ type: "task.claim_rejected", taskId: OTHER_TASK_ID, reason: "claim_lost" });
+
       socket.emitMessage({ type: "task.terminal_ack", taskId: TASK_ID, attemptId: ATTEMPT_ID, status: "completed" });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(status()).toMatch(/:idle$/);
       socket.emitMessage({ type: "task.available", taskId: TASK_ID });
-      expect(socket.sentOfType("task.claim")).toHaveLength(1);
+      expect(socket.sentOfType("task.claim")).toHaveLength(2);
       rmSync(request);
       await vi.advanceTimersByTimeAsync(1_000);
       socket.emitMessage({ type: "task.available", taskId: TASK_ID });
-      expect(socket.sentOfType("task.claim")).toHaveLength(2);
+      expect(socket.sentOfType("task.claim")).toHaveLength(3);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("stays busy after losing the gateway during a build the engine is still running", async () => {
+    vi.useFakeTimers();
+    const updateRequested = vi.fn(() => false);
+    const { client, sockets } = await makeClient({
+      updateRequested,
+      buildTaskExecutor: { execute: () => new Promise(() => undefined), cancel: async () => undefined },
+    });
+    await client.start();
+    const socket = sockets.last();
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(buildPayloadMessage());
+    socket.emit("close");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(updateRequested).toHaveBeenLastCalledWith(true);
+    sockets.last().emitMessage({ type: "session.accepted", heartbeatSeconds: 3_600 });
+    sockets.last().ping.mockImplementation(() => { sockets.last().emit("pong"); });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(updateRequested).toHaveBeenLastCalledWith(false);
   });
 
   it("terminates a silent gateway, registers again and reclaims pending work", async () => {
@@ -442,18 +483,74 @@ describe("GatewayClient lifecycle", () => {
     client.stop();
   });
 
-  it("reconnects after a wall-clock jump even with a recent ack", async () => {
+  it("ignores wall-clock changes in either direction", async () => {
     vi.useFakeTimers();
-    const { client, sockets } = await makeClient();
+    const { client, sockets, executor } = await makeClient();
     await client.start();
-    const first = sockets.last();
-    first.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
-    first.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
-    vi.setSystemTime(Date.now() + 600_000);
-    await vi.advanceTimersByTimeAsync(6_000);
-    expect(first.terminate).toHaveBeenCalledOnce();
-    expect(sockets.created).toHaveLength(2);
-    client.stop();
+    const socket = sockets.last();
+    socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(taskPayloadMessage());
+    for (const change of [600_000, -1_200_000]) {
+      vi.setSystemTime(Date.now() + change);
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(socket.terminate).not.toHaveBeenCalled();
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  // Node's macOS clock keeps running through sleep, so sleep and a blocked
+  // event loop look the same. Only the gateway's answer tells them apart.
+  it.each(["dead", "healthy"])("probes at once after a long gap with a %s connection", async (state) => {
+    vi.useFakeTimers();
+    const diagnostic = vi.fn();
+    const { client, sockets, executor } = await makeClient({ diagnostic });
+    await client.start();
+    const socket = sockets.last();
+    const lease = { taskId: TASK_ID, attemptId: ATTEMPT_ID };
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 3_600 });
+    socket.emitMessage(taskPayloadMessage());
+    socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [lease] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.ping).not.toHaveBeenCalled();
+
+    const clock = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => clock() + 600_000);
+    if (state === "healthy") socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.ping).toHaveBeenCalledOnce();
+    expect(diagnostic).toHaveBeenCalledWith("resume after 605s, probing");
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(socket.terminate).toHaveBeenCalledTimes(state === "dead" ? 1 : 0);
+    expect(sockets.created).toHaveLength(state === "dead" ? 2 : 1);
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  it("releases the update pause if Orion never finishes", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "meld-drain-"));
+    try {
+      const request = join(root, "update-drain");
+      const status = () => readFileSync(join(root, "update-state"), "utf8");
+      writeFileSync(request, `${process.pid}:update`);
+      const drain = updateDrain(root);
+      expect(drain(false)).toBe(true);
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(drain(false)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(drain(false)).toBe(false);
+      expect(status()).toMatch(/:busy$/);
+      writeFileSync(request, `${process.pid}:retry`);
+      expect(drain(false)).toBe(true);
+      expect(status()).toBe(`${process.pid}:retry:${process.pid}:idle`);
+      // A request left behind by an Orion that has exited is ignored.
+      writeFileSync(request, "99999999:gone");
+      expect(drain(false)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("renews a long task over multiple heartbeat periods and reports a version", async () => {

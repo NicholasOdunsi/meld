@@ -181,4 +181,99 @@ struct ConnectorUpdateTests {
         #expect(await runner.started == ["old"])
         #expect(!files.fileExists(atPath: previous.appending(path: "pending").path))
     }
+
+    /// An installed agent that understands draining, and a release to replace it.
+    private func drainable() throws -> (root: URL, current: URL, old: Data) {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        let current = root.appending(path: "connector/current")
+        try files.createDirectory(at: current, withIntermediateDirectories: true)
+        let old = Data("// meld-build 1 100 abc\n".utf8)
+        try Data("{}".utf8).write(to: root.appending(path: "config.json"))
+        try old.write(to: current.appending(path: "agent.mjs"))
+        try Data("1".utf8).write(to: current.appending(path: "orion-build"))
+        try Data("// meld-build 2 200 def\n".utf8).write(to: root.appending(path: "agent.mjs"))
+        try Data("cli".utf8).write(to: root.appending(path: "cli.mjs"))
+        return (root, current, old)
+    }
+
+    /// Waits for a drain request other than `previous` and returns it.
+    private func request(in current: URL, after previous: String = "") async throws -> String {
+        for _ in 0..<500 {
+            if let found = try? String(contentsOf: current.appending(path: "update-drain"), encoding: .utf8),
+               found != previous { return found }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw ConnectorUpdate.Failure.connectionTimeout
+    }
+
+    private func answer(_ reply: String, in current: URL) throws {
+        try reply.write(to: current.appending(path: "update-state"), atomically: true, encoding: .utf8)
+    }
+
+    @Test(arguments: [false, true])
+    func rollbackWaitsForTheReplacementToFinishItsTasks(connectsLate: Bool) async throws {
+        let (root, current, old) = try drainable()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let agent = current.appending(path: "agent.mjs")
+        let runner = Runner(current, .silent)
+        let updater = ConnectorUpdate(
+            root: root, runner: runner, healthTimeout: .milliseconds(50),
+            runningPID: { 42 }, poll: .milliseconds(10)
+        )
+        let update = Task { try await updater.install(from: root, build: 2) }
+        let first = try await request(in: current)
+        try answer("\(first):42:idle", in: current)
+        let second = try await request(in: current, after: first)
+        try answer("\(second):42:busy", in: current)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await runner.calls.count == 1)
+        #expect(try Data(contentsOf: agent) != old)
+
+        if connectsLate {
+            try Data(contentsOf: current.appending(path: "update-token"))
+                .write(to: current.appending(path: "update-ack"))
+        }
+        try answer("\(second):42:idle", in: current)
+        let result = await update.result
+        #expect(await runner.calls.count == (connectsLate ? 1 : 2))
+        #expect(try Data(contentsOf: agent) == (connectsLate ? Data("// meld-build 2 200 def\n".utf8) : old))
+        #expect(try String(contentsOf: current.appending(path: "orion-build"), encoding: .utf8) == (connectsLate ? "2" : "1"))
+        if connectsLate { try result.get() }
+        else { #expect(throws: ConnectorUpdate.Failure.self) { try result.get() } }
+    }
+
+    @Test func rollsBackAReplacementThatNeverAnswers() async throws {
+        let (root, current, old) = try drainable()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runner = Runner(current, .silent)
+        let updater = ConnectorUpdate(
+            root: root, runner: runner, healthTimeout: .zero,
+            runningPID: { 42 }, poll: .milliseconds(10), replyTimeout: .milliseconds(100)
+        )
+        let update = Task { try await updater.install(from: root, build: 2) }
+        try answer("\(try await request(in: current)):42:idle", in: current)
+        await #expect(throws: ConnectorUpdate.Failure.self) { try await update.value }
+        #expect(await runner.calls.count == 2)
+        #expect(try Data(contentsOf: current.appending(path: "agent.mjs")) == old)
+    }
+
+    @Test func interruptionBeforeTheAgentWasReplacedNeedsNoRestart() async throws {
+        let files = FileManager.default
+        let (root, current, old) = try drainable()
+        defer { try? files.removeItem(at: root) }
+        let previous = root.appending(path: "connector/previous")
+        try files.createDirectory(at: previous, withIntermediateDirectories: true)
+        try old.write(to: previous.appending(path: "agent.mjs"))
+        try Data("old-cli".utf8).write(to: previous.appending(path: "cli.mjs"))
+        try Data("half-installed".utf8).write(to: current.appending(path: "cli.mjs"))
+        try Data("2".utf8).write(to: previous.appending(path: "pending"))
+        let runner = Runner(current, .connected)
+        // The installed build is already newer, so only the recovery should run.
+        try Data("3".utf8).write(to: current.appending(path: "orion-build"))
+        try await ConnectorUpdate(root: root, runner: runner, runningPID: { 42 }).install(from: root, build: 2)
+        #expect(await runner.calls.isEmpty)
+        #expect(try Data(contentsOf: current.appending(path: "cli.mjs")) == Data("old-cli".utf8))
+        #expect(!files.fileExists(atPath: previous.appending(path: "pending").path))
+    }
 }

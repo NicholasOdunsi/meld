@@ -28,7 +28,9 @@ const REPAIR_REQUIRED = "re-pair required";
 const RECONNECT_GRACE_MS = 8_000;
 const MAX_REPLAY_BYTES = 2 * 1024 * 1024;
 const CHECK_MS = 5_000;
-const WAKE_GAP_MS = 30_000;
+const RESUME_LOG_MS = 30_000;
+/** How long the build engine may still be working after its task lost the gateway. */
+const DETACHED_BUILD_MS = 10 * 60_000;
 const SESSION_TIMEOUT_MS = 20_000;
 const PING_INTERVAL_MS = 20_000;
 const PONG_TIMEOUT_MS = 10_000;
@@ -276,6 +278,7 @@ export class GatewayClient {
   private readonly credentialStore: CredentialStore;
   private drainTimer?: NodeJS.Timeout;
   private draining = false;
+  private detachedBuildUntil = 0;
   private readonly updateRequested?: (busy: boolean) => boolean;
   private onConnected?: () => void;
   private readonly diagnostic: (line: string) => void;
@@ -340,6 +343,7 @@ export class GatewayClient {
     if (this.updateRequested) {
       const check = () => {
         const busy = this.claiming.size > 0 || this.runs.size > 0 ||
+          performance.now() < this.detachedBuildUntil ||
           [...this.setups.values()].some((setup) => !setup.settled);
         this.draining = this.updateRequested!(busy);
       };
@@ -426,6 +430,10 @@ export class GatewayClient {
       failed = true;
       this.diagnostic(`disconnect ${reason}`);
 
+      // Losing the gateway ends our build run, not the engine's.
+      if ([...this.runs.values()].some((run) => run.cancel)) {
+        this.detachedBuildUntil = performance.now() + DETACHED_BUILD_MS;
+      }
       if (reason === "error" || reason === "close" || reason === "pong-timeout") {
         this.suspendProviderRuns();
       } else {
@@ -440,7 +448,6 @@ export class GatewayClient {
 
     // Bound the handshake too: an open socket may never receive session.accepted.
     const started = performance.now();
-    let lastWall = Date.now();
     let lastTick = started;
     let lastPing = started;
     let pendingPing: number | undefined;
@@ -449,29 +456,29 @@ export class GatewayClient {
       pendingPing = undefined;
     });
     this.watchdog = setInterval(() => {
-      // macOS monotonic time pauses in sleep but advances during JS stalls.
-      // Small clock corrections and backwards changes aren't evidence of sleep.
+      // Node's monotonic clock ignores clock edits but, on macOS, keeps running
+      // through sleep. A gap is therefore sleep or a blocked event loop, and
+      // only the gateway can say whether the connection survived it.
       const now = performance.now();
-      const wall = Date.now();
       const elapsed = now - lastTick;
-      const slept = wall - lastWall - elapsed;
-      lastWall = wall;
+      const resumed = elapsed > CHECK_MS + 1_000;
       lastTick = now;
-      if (slept >= WAKE_GAP_MS) return failConnection("wake");
-      // Give buffered session and pong frames a poll cycle after a stall.
-      if (elapsed > CHECK_MS + 1_000) return;
+      if (elapsed >= RESUME_LOG_MS) {
+        this.diagnostic(`resume after ${Math.round(elapsed / 1_000)}s, probing`);
+      }
       if (!this.heartbeat) {
-        if (now - started >= SESSION_TIMEOUT_MS) failConnection("session-timeout");
+        // Give a buffered session.accepted a poll cycle after a gap.
+        if (!resumed && now - started >= SESSION_TIMEOUT_MS) failConnection("session-timeout");
         return;
       }
-      if (pendingPing !== undefined) {
+      if (pendingPing !== undefined && !resumed) {
         if (now - pendingPing >= PONG_TIMEOUT_MS) failConnection("pong-timeout");
         return;
       }
       // Probe on interface changes. A VPN or temporary address can change
       // without breaking the route, so don't abort healthy active tasks.
       const current = this.readNetwork();
-      if (network === current && now - lastPing < PING_INTERVAL_MS) return;
+      if (!resumed && network === current && now - lastPing < PING_INTERVAL_MS) return;
       network = current;
       pendingPing = now;
       lastPing = now;

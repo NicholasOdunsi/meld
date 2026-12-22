@@ -23,17 +23,26 @@ export function updateProbe(directory: string): (() => void) | undefined {
   };
 }
 
-// Poll from the same event loop that handles task.claim. Once idle has been
-// acknowledged the agent admits no new work until Orion releases the drain.
-// A crashed Orion must not leave the connector permanently paused.
+// Orion restarts a drained agent within seconds and confirms it within a minute.
+const PAUSE_LIMIT_MS = 5 * 60_000;
+
+// Poll from the same event loop that handles task.claim, so reporting idle and
+// refusing new work happen together. A busy agent keeps claiming: a build that
+// waits for approval can only finish once the approval task is claimed.
+// A crashed Orion must not leave the connector paused, even if its PID is reused.
 export function updateDrain(directory: string): (busy: boolean) => boolean {
   const request = join(directory, "update-drain");
   const state = join(directory, "update-state");
+  let challenge = "";
+  let pausedAt: number | undefined;
   let last = "";
   return (busy) => {
-    let challenge: string;
     try {
-      challenge = readFileSync(request, "utf8");
+      const current = readFileSync(request, "utf8");
+      if (current !== challenge) {
+        challenge = current;
+        pausedAt = undefined;
+      }
       const pid = Number(challenge.split(":")[0]);
       if (!Number.isSafeInteger(pid) || pid <= 0) return false;
       process.kill(pid, 0);
@@ -41,7 +50,9 @@ export function updateDrain(directory: string): (busy: boolean) => boolean {
       last = "";
       return false;
     }
-    const reply = `${challenge}:${process.pid}:${busy ? "busy" : "idle"}`;
+    if (!busy) pausedAt ??= performance.now();
+    const paused = !busy && performance.now() - pausedAt! < PAUSE_LIMIT_MS;
+    const reply = `${challenge}:${process.pid}:${paused ? "idle" : "busy"}`;
     if (reply !== last) {
       try {
         writeFileSync(state + ".tmp", reply, { mode: 0o600 });
@@ -52,6 +63,6 @@ export function updateDrain(directory: string): (busy: boolean) => boolean {
         return false;
       }
     }
-    return true;
+    return paused;
   };
 }

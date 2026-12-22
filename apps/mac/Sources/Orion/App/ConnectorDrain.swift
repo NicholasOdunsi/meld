@@ -1,6 +1,6 @@
 import Foundation
 
-/// The running agent pauses admission before answering an idle request. A
+/// The running agent stops claiming work as it answers idle. A
 /// snapshot alone would race the next task.claim. Keep the request present
 /// through the new agent's health check, including any rollback.
 struct ConnectorDrain: Sendable {
@@ -10,11 +10,17 @@ struct ConnectorDrain: Sendable {
     private var request: URL { current.appending(path: "update-drain") }
     private var state: URL { current.appending(path: "update-state") }
 
-    func acquire() async throws {
+    /// Waits as long as the agent reports work. With a `limit`, an agent that
+    /// never answers at all is treated as hung, since a live one polls each second.
+    func acquire(replyWithin limit: Duration? = nil) async throws {
         let challenge = "\(getpid()):\(UUID().uuidString)"
         try challenge.write(to: request, atomically: true, encoding: .utf8)
+        // Sleep must not count as silence.
+        let started = SuspendingClock.now
         while let pid = try runningPID() {
-            if (try? String(contentsOf: state, encoding: .utf8)) == "\(challenge):\(pid):idle" { return }
+            let reply = try? String(contentsOf: state, encoding: .utf8)
+            if reply == "\(challenge):\(pid):idle" { return }
+            if let limit, reply != "\(challenge):\(pid):busy", SuspendingClock.now - started >= limit { return }
             try await Task.sleep(for: poll)
         }
     }

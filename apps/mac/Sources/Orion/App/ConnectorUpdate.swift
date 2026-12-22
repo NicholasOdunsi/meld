@@ -7,6 +7,8 @@ struct ConnectorUpdate: Sendable {
     var healthTimeout: Duration = .seconds(60)
     var runningPID: @Sendable () throws -> Int32? = ConnectorDrain.launchAgentPID
     var poll: Duration = .seconds(2)
+    /// A live agent answers every second. Silence this long means it has hung.
+    var replyTimeout: Duration = .seconds(30)
 
     enum Failure: Error { case restartFailed, connectionTimeout, invalidVersion, lockFailed }
 
@@ -35,18 +37,22 @@ struct ConnectorUpdate: Sendable {
         let legacy = previous.appending(path: "legacy-pid")
         // If Orion exited mid-update, finish or undo it before taking a new backup.
         if let interrupted = try version(at: pending) {
-            if !connected {
+            let backup = previous.appending(path: "agent.mjs")
+            if try Data(contentsOf: current.appending(path: "agent.mjs")) == Data(contentsOf: backup) {
+                // Orion exited before replacing the agent, or after restoring it.
+                try restoreFiles()
+                try files.removeItem(at: pending)
+            } else if connected {
+                try commit(interrupted)
+            } else {
                 // Never kill an old process which cannot report its work.
                 if let saved = try? String(contentsOf: legacy, encoding: .utf8),
                    let pid = Int32(saved), try runningPID() == pid { return }
-                try await drain.acquire()
+                try await drain.acquire(replyWithin: replyTimeout)
                 guard files.fileExists(atPath: pending.path) else { return }
-                if !connected {
-                    try await rollback()
-                    return
-                }
+                guard connected else { return try await rollback() }
+                try commit(interrupted)
             }
-            try commit(interrupted)
         }
         let installed = files.fileExists(atPath: stamp.path) ? try String(contentsOf: stamp, encoding: .utf8) : nil
         if let number = installed.flatMap(Int.init), number >= build { return }
@@ -102,7 +108,7 @@ struct ConnectorUpdate: Sendable {
                 }
                 guard files.fileExists(atPath: pending.path) else { return }
                 if !connected {
-                    try await drain.acquire()
+                    try await drain.acquire(replyWithin: replyTimeout)
                     if try runningPID() == nil { try await restart() }
                 }
             } else {
@@ -120,7 +126,11 @@ struct ConnectorUpdate: Sendable {
                 try restoreFiles()
                 try files.removeItem(at: pending)
             } else {
-                if legacyPID != nil { try await drain.acquire() }
+                // The replacement may have resumed work, for example if the Mac
+                // slept past its pause limit. Ask it again before killing it.
+                try await drain.acquire(replyWithin: replyTimeout)
+                guard files.fileExists(atPath: pending.path) else { return }
+                if connected { return try commit(build) }
                 try await rollback()
             }
             throw error
