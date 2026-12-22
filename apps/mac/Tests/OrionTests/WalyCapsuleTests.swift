@@ -30,7 +30,8 @@ struct WalyCapsuleTests {
         let short = Transcript("Move", available: 1000)
         let medium = Transcript("Move the headline up", available: 1000)
         let long = Transcript(String(repeating: "Move the headline up ", count: 12), available: 1000)
-        #expect(short.width == 250)
+        #expect(short.width >= 250)
+        #expect(short.width < 280)
         #expect(medium.width > short.width)
         #expect(!medium.fadesLeadingEdge)
         #expect(long.width == 524)
@@ -50,22 +51,24 @@ struct WalyCapsuleTests {
         waly.beginStroke(at: .zero)
         waly.extendStroke(to: CGPoint(x: 20, y: 20))
         waly.endStroke()
-        waly.expandChat()
+        listener.heard = "Move this now"
+        await waly.expandChat()
         listener.transcript = "Late partial"
         #expect(waly.chatOpen && !waly.state.isListening)
-        #expect(listener.cancelled == 1)
-        #expect(waly.draft == "Move this")
+        #expect(listener.stopped == 1)
+        #expect(listener.cancelled == 0)
+        #expect(waly.draft == "Move this now")
         #expect(sent.isEmpty)
         waly.draft += " up"
         waly.collapse()
-        waly.expandChat()
+        await waly.expandChat()
         waly.sendDraft()
         await waly.settle()
-        #expect(sent == ["Move this up"])
+        #expect(sent == ["Move this now up"])
         #expect(circles == [[.zero, CGPoint(x: 20, y: 20)]])
         #expect(waly.draft.isEmpty)
         waly.say(.pill("Moved"))
-        #expect(waly.messages.map(\.text) == ["Move this up", "Moved"])
+        #expect(waly.messages.map(\.text) == ["Move this now up", "Moved"])
         #expect(waly.messages.map(\.fromUser) == [true, false])
         waly.cancelAll()
         #expect(waly.messages.isEmpty)
@@ -98,9 +101,11 @@ struct WalyCapsuleTests {
         #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: [], editing: false, marked: false) == nil)
         #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: [], editing: true, marked: true) == nil)
         #expect(WalyCapsuleKeys.command(keyCode: 53, modifiers: .command, editing: true, marked: false) == nil)
+        #expect(WalyCapsuleKeys.command(keyCode: 53, modifiers: [], editing: true, marked: true) == nil)
     }
 
     /// Local only: `WALY_CAPSULE_SNAPSHOTS=/path swift test --filter renderCapsuleStates`.
+    /// Captures the real floating panel, not a stand-in window.
     @Test func renderCapsuleStates() async throws {
         guard let root = ProcessInfo.processInfo.environment["WALY_CAPSULE_SNAPSHOTS"] else { return }
         let dir = URL(fileURLWithPath: root, isDirectory: true)
@@ -111,33 +116,33 @@ struct WalyCapsuleTests {
         listening.apply(.tap)
         listening.apply(.ready)
         listener.transcript = "Include the latest feedback"
-        try await capture(listening, name: "listening", in: dir, settle: 0.8)
+        try await capturePanel(listening, name: "listening", in: dir, settle: 0.8)
 
         listener.transcript = "Include the latest feedback from design and highlight the three biggest changes since our last review."
-        try await capture(listening, name: "talking", in: dir, settle: 1.8)
+        try await capturePanel(listening, name: "talking", in: dir, settle: 1.8)
 
         let idle = WalyController(listener: FakeListener(), cursor: { _ in })
-        try await capture(idle, name: "idle", in: dir, settle: 0.4)
+        try await capturePanel(idle, name: "idle", in: dir, settle: 0.4)
 
         let busy = workingController()
-        try await capture(busy, name: "working", in: dir, settle: 0.4)
+        try await capturePanel(busy, name: "working", in: dir, settle: 0.4)
         busy.listOpen = true
-        try await capture(busy, name: "list", in: dir, settle: 0.3)
+        try await capturePanel(busy, name: "list", in: dir, settle: 0.5)
 
         let chat = WalyController(listener: FakeListener(), cursor: { _ in })
-        chat.expandChat()
+        await chat.expandChat()
         chat.draft = "What changed on the home page?"
         chat.sendDraft()
         await chat.settle()
         chat.say(.init(text: "I updated the headline and the pricing section.", style: .bubble))
         chat.cancel()
-        chat.expandChat()
+        await chat.expandChat()
         chat.draft = "Include the latest feedback from design and highlight the three biggest changes since our last review."
-        try await capture(chat, name: "chat", in: dir, settle: 0.6)
+        try await capturePanel(chat, name: "chat", in: dir, settle: 0.8)
 
         chat.draft = String(repeating: "Keep going until the composer scrolls. ", count: 8)
-        try await capture(chat, name: "chat-scroll", in: dir, settle: 0.5)
-        try await capture(chat, name: "chat-light", in: dir, settle: 0.3, appearance: NSAppearance(named: .aqua))
+        try await capturePanel(chat, name: "chat-scroll", in: dir, settle: 0.5)
+        try await capturePanel(chat, name: "chat-light", in: dir, settle: 0.5, appearance: NSAppearance(named: .aqua))
     }
 
     private func workingController() -> WalyController {
@@ -151,29 +156,43 @@ struct WalyCapsuleTests {
         return waly
     }
 
-    private func capture(_ controller: WalyController, name: String, in dir: URL, settle: TimeInterval,
-                         appearance: NSAppearance? = NSAppearance(named: .darkAqua)) async throws {
-        let host = NSHostingView(rootView: WalyCapsule(controller: controller, available: 1200).fixedSize())
-        host.appearance = appearance
-        host.frame = NSRect(x: 0, y: 0, width: 900, height: 560)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = appearance
-        window.contentView = host
-        window.orderFrontRegardless()
-        host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .seconds(settle))
-        let size = host.fittingSize
-        host.frame.size = CGSize(width: max(size.width, 1), height: max(size.height, 1))
-        window.setContentSize(host.frame.size)
-        host.layoutSubtreeIfNeeded()
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
-            Issue.record("No bitmap for \(name)")
+    private func capturePanel(_ controller: WalyController, name: String, in dir: URL, settle: TimeInterval,
+                              appearance: NSAppearance? = NSAppearance(named: .darkAqua)) async throws {
+        for window in NSApplication.shared.windows where window is WalyPanelAnchor.Panel {
             window.orderOut(nil)
+        }
+        let main = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 720, height: 480),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.appearance = appearance
+        let host = NSHostingView(rootView: WalyPanelAnchor(controller: controller).frame(width: 10, height: 10))
+        host.frame = CGRect(x: 0, y: 360, width: 10, height: 10)
+        main.contentView?.addSubview(host)
+        main.orderFrontRegardless()
+        try await Task.sleep(for: .seconds(settle))
+        var panel: WalyPanelAnchor.Panel?
+        var last = CGSize.zero
+        var stable = 0
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(50))
+            panel = NSApplication.shared.windows.first { $0 is WalyPanelAnchor.Panel && $0.isVisible } as? WalyPanelAnchor.Panel
+            guard let panel, panel.frame.width > 40, panel.frame.height > 40 else { continue }
+            if panel.frame.size == last { stable += 1 } else { stable = 0; last = panel.frame.size }
+            if stable >= 4 { break }
+        }
+        let shown = try #require(panel)
+        let view = try #require(shown.contentView)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            Issue.record("No bitmap for \(name)")
+            shown.orderOut(nil)
+            main.close()
             return
         }
-        host.cacheDisplay(in: host.bounds, to: rep)
+        view.cacheDisplay(in: view.bounds, to: rep)
         let data = try #require(rep.representation(using: .png, properties: [:]))
         try data.write(to: dir.appendingPathComponent("\(name).png"))
-        window.orderOut(nil)
+        shown.orderOut(nil)
+        main.close()
     }
 }

@@ -25,7 +25,9 @@ struct WalyCapsule: View {
                                      list: controller.listOpen, hasItems: !items.isEmpty)
         let words = spoken.isEmpty ? (controller.state == .summoned ? "Preparing…" : "Listening…") : spoken
         let transcript = WalyCapsuleLayout.Transcript(words, available: available)
-        let width = mode.width(transcript: transcript, available: available)
+        let width = controller.reply != nil && mode != .chat && mode != .listening
+            ? min(available, max(mode.width(transcript: transcript, available: available), 360))
+            : mode.width(transcript: transcript, available: available)
         let shape = RoundedRectangle(cornerRadius: mode == .idle || mode == .listening ? 29 : 25, style: .continuous)
         VStack(spacing: 0) {
             header(mode, words: words, fade: transcript.fadesLeadingEdge)
@@ -40,14 +42,15 @@ struct WalyCapsule: View {
                     }
                 }
             }
-            .frame(height: mode.depth(itemCount: items.count), alignment: .top)
-            if mode != .chat, let reply = controller.reply,
-               controller.resultIsShowing || mode == .idle || mode == .listening {
+            .frame(height: mode.depth(itemCount: items.count) + (mode == .chat && controller.prompt != nil ? 36 : 0), alignment: .top)
+            if WalyCapsuleLayout.showsReply(mode: mode, chatOpen: controller.chatOpen, hasReply: controller.reply != nil),
+               let reply = controller.reply {
                 Button {
                     if controller.resultIsShowing { controller.openResult() }
-                    else { controller.expandChat() }
+                    else { Task { await controller.expandChat() } }
                 } label: {
-                    WalyBubble(text: reply.text).lineLimit(3).multilineTextAlignment(.center)
+                    WalyBubble(text: reply.text).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 20).padding(.bottom, 14)
                 }
                 .onHover { controller.setResultHover($0) }
@@ -91,16 +94,18 @@ struct WalyCapsule: View {
         let listening = mode == .listening
         let stop = listening || mode.busy
         let expand = mode != .chat
+        let face: Bloom.Expression = mode.busy && controller.state == .resting ? .working : controller.expression
         return HStack(spacing: mode.busy ? 20 : 8) {
             if mode.busy { voiceButton(mode) }
             Button {
-                if stop { controller.expandChat() } else { controller.tap() }
+                if stop { Task { await controller.expandChat() } } else { controller.tap() }
             } label: {
-                Bloom(expression: mode.busy && controller.state == .resting ? .working : controller.expression)
+                Bloom(expression: face, paused: WalyCapsuleLayout.pausesBloom(state: controller.state, busy: mode.busy))
                     .frame(width: 44, height: 44)
                     .overlay { if listening { pulse } }
             }
-            .accessibilityLabel(stop ? "Expand chat" : "Start listening")
+            .focusable()
+            .accessibilityLabel("\(face.label). \(stop ? "Expand chat" : "Start listening")")
             if !mode.busy {
                 if listening {
                     HStack(spacing: 4) {
@@ -126,11 +131,17 @@ struct WalyCapsule: View {
                     Spacer(minLength: 0)
                 }
                 voiceButton(mode)
+                if listening {
+                    roundButton("arrow.up", "Send", highlighted: true) { controller.tap() }
+                        .disabled(controller.listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             roundButton(expand ? "arrow.down.left.and.arrow.up.right" : "arrow.up.right.and.arrow.down.left",
                         expand ? "Expand chat" : "Collapse chat") {
-                if expand { controller.expandChat() } else { controller.collapse() }
+                if expand { Task { await controller.expandChat() } } else { controller.collapse() }
             }
+            .focusable()
+            .accessibilityLabel(expand ? "Expand chat" : "Collapse chat")
         }
         .padding(.horizontal, 11)
     }
@@ -140,7 +151,7 @@ struct WalyCapsule: View {
         return roundButton(stop ? "stop.fill" : "mic", mode.busy ? "Stop all tasks" : (stop ? "Stop listening" : "Start listening"),
                            highlighted: !stop) {
             if mode.busy { controller.stopAllWork() }
-            else if stop { controller.cancel() }
+            else if stop { Task { await controller.keepListeningAsDraft() } }
             else { controller.tap() }
         }
     }
@@ -179,6 +190,7 @@ struct WalyCapsule: View {
         }
         return Button {
             controller.listOpen.toggle()
+            if controller.listOpen { controller.requestListFocus() }
         } label: {
             HStack(spacing: 8) {
                 WalyDots(moving: count > 0)
@@ -190,6 +202,11 @@ struct WalyCapsule: View {
             .frame(maxWidth: .infinity).frame(height: WalyCapsuleLayout.summaryHeight).contentShape(.rect)
         }
         .disabled(items.isEmpty)
+        .focusable()
+        .accessibilityLabel(title)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityHint("Shows or hides the tasks Waly is working on")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func workList(_ items: [WalyWorkItem]) -> some View {
@@ -211,7 +228,9 @@ struct WalyCapsule: View {
                         if index > 0 { Rectangle().fill(dim).frame(height: 1) }
                     }
                     .help("\(item.title) — \(item.status)")
+                    .focusable()
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(item.title), \(item.status)")
                 }
             }
         }
@@ -236,6 +255,14 @@ struct WalyCapsule: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
+            if let prompt = waly.prompt {
+                HStack(spacing: 8) {
+                    Button(prompt.acceptTitle, action: prompt.accept)
+                        .buttonStyle(.borderedProminent)
+                    Button(prompt.declineTitle, action: prompt.decline)
+                        .buttonStyle(.bordered)
+                }
+            }
             HStack(spacing: 8) {
                 TextField("", text: $waly.draft, selection: $selection,
                           prompt: Text("Message Waly").foregroundStyle(.white.opacity(0.65)), axis: .vertical)
@@ -258,7 +285,7 @@ struct WalyCapsule: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 13).padding(.bottom, 12).padding(.top, 7)
-        .frame(height: WalyCapsuleLayout.chatHeight)
+        .frame(height: WalyCapsuleLayout.chatHeight + (controller.prompt == nil ? 0 : 36))
     }
 }
 

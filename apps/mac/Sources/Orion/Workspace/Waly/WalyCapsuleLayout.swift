@@ -37,7 +37,8 @@ enum WalyCapsuleCommand: Equatable {
 enum WalyCapsuleKeys {
     static func command(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, editing: Bool, marked: Bool) -> WalyCapsuleCommand? {
         let extra = modifiers.intersection([.shift, .command, .option, .control])
-        if keyCode == 53, extra.isEmpty { return .collapse }
+        // Esc cancels an unfinished Japanese or Chinese composition. It must not close the chat.
+        if keyCode == 53, extra.isEmpty, !marked { return .collapse }
         if editing, !marked, extra.isEmpty, keyCode == 36 || keyCode == 76 { return .send }
         return nil
     }
@@ -55,6 +56,16 @@ enum WalyCapsuleLayout: Equatable {
     }
 
     var busy: Bool { self == .working || self == .list }
+
+    /// Errors and prompts stay on the capsule even while other work is running.
+    static func showsReply(mode: WalyCapsuleLayout, chatOpen: Bool, hasReply: Bool) -> Bool {
+        hasReply && !chatOpen && mode != .chat
+    }
+
+    /// Idle Bloom holds still. Work in progress still animates.
+    static func pausesBloom(state: WalyState, busy: Bool) -> Bool {
+        state == .resting && !busy
+    }
 
     static let chatHeight: CGFloat = 178
     static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * 28 }
@@ -78,8 +89,8 @@ enum WalyCapsuleLayout: Equatable {
 
         init(_ text: String, available: CGFloat) {
             let measured = ceil((text as NSString).size(withAttributes: [.font: transcriptFont]).width)
-            // Bloom, buttons, insets, gaps and the trailing caret.
-            let desired = measured + 168
+            // Bloom, Stop, Send, Expand, insets, gaps and the trailing caret.
+            let desired = measured + 212
             width = min(available, 524, max(250, desired))
             fadesLeadingEdge = desired > width
         }

@@ -120,7 +120,8 @@ enum WalyAgent {
 
     private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
         if !succeeded || hold {
-            if !owns || waly.state.isListening { waly.endJob(session: session) }
+            // The agent has stopped. Waiting for the owner is not a running job.
+            waly.endJob(session: session)
             return
         }
         if owns, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {

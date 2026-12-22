@@ -36,7 +36,8 @@ struct WalyOverlay: View {
                                       fallback: waly.anchor, bounds: bounds)
         ZStack(alignment: .topLeading) {
             if !showsActions, placement.target != nil {
-                WalyFigure(expression: waly.expression)
+                WalyFigure(expression: waly.expression,
+                           paused: WalyCapsuleLayout.pausesBloom(state: waly.state, busy: waly.jobs.running.contains { $0.tool != "done" }))
                     .offset(x: placement.origin.x, y: placement.origin.y)
             }
             if showsActions, !waly.state.isListening, bounds.width > 0 {

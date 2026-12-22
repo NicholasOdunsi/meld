@@ -44,7 +44,7 @@ struct WalyActionLayer: View {
     var body: some View {
         let origin = placement.origin
         ZStack(alignment: .topLeading) {
-            WalyFigure(expression: expression, paused: pausesFace)
+            WalyFigure(expression: expression, paused: pausesFace || expression == .idle)
                 .offset(x: origin.x, y: origin.y)
             WalyBubbleLayout(placement: placement, workspace: bounds) {
                 actions

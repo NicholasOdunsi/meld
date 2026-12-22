@@ -116,30 +116,102 @@ final class WalyController {
         let fromUser: Bool
     }
 
+    struct WalyPrompt {
+        var message: String
+        var acceptTitle: String
+        var declineTitle: String
+        var accept: @MainActor () -> Void
+        var decline: @MainActor () -> Void
+    }
+
     private(set) var messages: [Message] = []
-    var draft = ""
+    var draft = "" {
+        didSet {
+            // Deleting the draft drops the circles that belonged to it.
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draftStrokes = []
+                draftCircles = []
+            }
+        }
+    }
     private var draftStrokes: [[CGPoint]] = []
+    /// Circles resolved when they were drawn, kept with the draft they belong to.
+    private(set) var draftCircles: [WalyCapturedCircle] = []
+    private(set) var drawnCircles: [WalyCapturedCircle] = []
+    private var resolving: [Task<Void, Never>] = []
+    @ObservationIgnored var resolveStroke: (@MainActor ([CGPoint]) async -> WalyCapturedCircle?)?
     private(set) var chatOpen = false
+    /// Bumped when the user opens the chat or clicks it. The panel takes the keyboard only then.
+    private(set) var focusRequest = 0
     var listOpen = false
+    /// A question Waly is waiting on. The capsule chat shows it; the workspace does not add a second Bloom.
+    var prompt: WalyPrompt?
+
+    func note(_ text: String) {
+        record(text)
+    }
 
     private func record(_ text: String, fromUser: Bool = false) {
         messages.append(Message(text: text, fromUser: fromUser))
         if messages.count > 100 { messages.removeFirst() }
     }
 
-    func expandChat() {
-        if state.isListening {
-            // Snapshot the visible partial before cancel invalidates this microphone session.
-            // A late recognition result must never overwrite the user's edits.
-            let partial = state == .summoned ? "" : listener.transcript
-            if !partial.isEmpty {
-                draft = [draft, partial].filter { !$0.isEmpty }.joined(separator: " ")
-            }
-            draftStrokes += strokes.filter { $0.count > 1 }
-            cancel()
-        }
+    func expandChat() async {
+        await keepListeningAsDraft()
         listOpen = false
         chatOpen = true
+        focusRequest += 1
+    }
+
+    func requestChatFocus() {
+        guard chatOpen else { return }
+        focusRequest += 1
+    }
+
+    func requestListFocus() {
+        guard listOpen else { return }
+        focusRequest += 1
+    }
+
+    /// Planning failed and the request went to Orion's chat. Keep it on the list.
+    func showChatWork(session: Int, request: String) {
+        guard !jobs.running.contains(where: { $0.session == session }) else { return }
+        _ = beginJob(session: session, title: WalyJobs.planningTitle(for: request),
+                     tool: "chat", targets: [], progress: "Working…")
+    }
+
+    /// Stop keeps what was heard. Speech recognition finishes first, so the last words are not lost.
+    func keepListeningAsDraft() async {
+        guard state.isListening else { return }
+        let drawn = strokes.filter { $0.count > 1 }
+        await waitForCircles()
+        let circles = drawnCircles
+        let text: String
+        if state == .summoned || !micOpen {
+            text = ""
+            cancel()
+        } else {
+            let requestSession = session
+            // Finalize through the existing stop path. Do not cancel, which throws the words away.
+            text = await listener.stop()
+            guard session == requestSession else { return }
+            micOpen = false
+            showCursor(false)
+            clearStrokes()
+            drawnCircles = []
+            if state.next(.cancel) != nil { apply(.cancel) }
+        }
+        if !text.isEmpty {
+            draft = [draft, text].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        draftStrokes += drawn
+        draftCircles += circles
+    }
+
+    func waitForCircles() async {
+        let pending = resolving
+        resolving = []
+        for task in pending { await task.value }
     }
 
     @discardableResult
@@ -154,9 +226,12 @@ final class WalyController {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard chatOpen, !text.isEmpty, !state.isListening else { return }
         let circles = draftStrokes
+        let captured = draftCircles
         draft = ""
         draftStrokes = []
+        draftCircles = []
         beginSession()
+        drawnCircles = captured
         apply(.tap)
         let requestSession = session
         work = Task { [weak self] in
@@ -324,6 +399,7 @@ final class WalyController {
     func observe(_ stream: StreamSnapshot?) {
         guard let stream, var tracker else { return }
         if let trackedRoomID, trackedRoomID != stream.roomID {
+            if let job = trackedSession { endJob(session: job) }
             stopTracking()
             return
         }
@@ -342,10 +418,15 @@ final class WalyController {
             case .state(let event):
                 if owns { apply(event) }
                 if event == .done || event == .stuck { terminal = true }
+                // A question hands the request back to the owner. The job is no longer running.
+                if event == .needsYou { endJob(session: job) }
             }
         }
         if !owns {
             landTracked(said, session: job, terminal: terminal)
+        } else if terminal {
+            // The reply was already shown. The job itself still has to leave the running list.
+            endJob(session: job)
         }
         if terminal { stopTracking() }
     }
@@ -408,6 +489,9 @@ final class WalyController {
         messages = []
         draft = ""
         draftStrokes = []
+        draftCircles = []
+        drawnCircles = []
+        prompt = nil
         stopAllWork()
     }
 
@@ -448,6 +532,12 @@ final class WalyController {
         guard state == .pointing else { return }
         if let last = strokes.last, last.count < 2 { strokes.removeLast() }
         apply(.dragEnded)
+        guard let stroke = strokes.last, stroke.count > 1, let resolveStroke else { return }
+        resolving.append(Task { [weak self] in
+            let captured = await resolveStroke(stroke)
+            guard let self, let captured else { return }
+            self.drawnCircles.append(captured)
+        })
     }
 
     /// Hands the strokes to the sender and fades the trail out 600 ms later.
@@ -469,6 +559,9 @@ final class WalyController {
         fadeTimer = nil
         strokes = []
         strokesFading = false
+        drawnCircles = []
+        resolving.forEach { $0.cancel() }
+        resolving = []
     }
 
     func apply(_ event: WalyState.Event) {
