@@ -23,6 +23,7 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("One request may mix kinds");
     expect(prompt).toContain("A request for options leaves the original alone");
     expect(prompt).toContain("What no tool does.");
+    expect(prompt).toContain("an element followed by the screen it is on is one target");
     expect(prompt).toContain("do not ask them to confirm it");
     expect(prompt).toContain("Keep say to one short sentence in the owner's language");
     expect(prompt).toContain("Do not use tools");

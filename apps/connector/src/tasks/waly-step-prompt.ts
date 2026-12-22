@@ -45,6 +45,7 @@ Rules:
 - Set done to false only when you need to look or wait before the remaining work.
 - When check asks whether every part is done, return only the steps that are still missing, or no steps and done set to true.
 - history says what each step really did. Say only what it shows.
+- In Circled, an element followed by the screen it is on is one target: "this" means the element, and the screen only says where it is. Don't ask which of the two.
 - Use only ids and keys that appear in the snapshot.`;
 
 const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
