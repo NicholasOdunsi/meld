@@ -1,3 +1,4 @@
+import { bundleStamp } from "./version";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -173,6 +174,7 @@ async function pair(
     );
   }
 
+  const stamp = bundleStamp(await dependencies.fileSystem.readText(dependencies.builtAgentEntry));
   const credentialStore = dependencies.createCredentialStore();
   const client = dependencies.createPairingClient(credentialStore);
   const result = await client.pair(code);
@@ -189,10 +191,19 @@ async function pair(
   await dependencies.fileSystem.makeDirectory(
     dependencies.paths.bundleDir,
   );
+  // A new pairing supersedes an interrupted Orion install. Never let its
+  // pending rollback restore the previous device's scripts on next launch.
+  const pending = path.join(dependencies.paths.bundleDir, "..", "previous", "pending");
+  if (await dependencies.fileSystem.exists(pending)) {
+    await dependencies.fileSystem.removeTree(pending);
+  }
   await dependencies.fileSystem.copyFile(builtCliEntry, dependencies.paths.cliEntry);
   await dependencies.fileSystem.copyFile(
     dependencies.builtAgentEntry,
     dependencies.paths.agentEntry,
+  );
+  await dependencies.fileSystem.writePrivateText(
+    path.join(dependencies.paths.bundleDir, "orion-build"), stamp,
   );
 
   try {
