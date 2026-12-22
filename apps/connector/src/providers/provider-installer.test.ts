@@ -919,7 +919,9 @@ const SECRET_SAMPLES: [string, string, string][] = [
  * sub-millisecond timings from turning scheduler noise into a ratio.
  */
 describe("redaction cost", () => {
-  const FLOOR_MS = 5;
+  // Linear runs take 1-4 ms but a busy CI worker has added 25 ms. Quadratic
+  // backtracking still exceeds the limits below many times over.
+  const FLOOR_MS = 25;
 
   function cost(size: number): number {
     // A URL-ish prefix followed by a long run of ordinary characters: the exact

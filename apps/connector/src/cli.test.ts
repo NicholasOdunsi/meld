@@ -97,7 +97,7 @@ function harness(options: {
       return contents;
     }),
     writePrivateText: vi.fn(async (file, contents) => {
-      events.push("write config");
+      events.push(file === paths.configFile ? "write config" : "stamp bundle");
       files.set(file, contents);
     }),
     copyFile: vi.fn(async (source, destination) => {
@@ -240,6 +240,7 @@ describe("connector CLI", () => {
       "write config",
       "copy bundle",
       "copy bundle",
+      "stamp bundle",
       "install LaunchAgent",
     ]);
     expect(context.files.get(paths.agentEntry)).toBe("bundled agent");
@@ -249,6 +250,22 @@ describe("connector CLI", () => {
       deviceId,
       requestedProvider: "codex",
     });
+  });
+
+  it.each([
+    ["// meld-build 103 1700000000 abc123\n", "103"],
+    ["// meld-build 0 1700000000 abc123\n", "source:1700000000:abc123"],
+    ["local build", "source:unknown"],
+  ])("replaces a stale Orion stamp when pairing %s", async (script, expected) => {
+    const context = harness();
+    const stamp = path.join(paths.bundleDir, "orion-build");
+    const pending = path.join(paths.bundleDir, "..", "previous", "pending");
+    context.files.set(pending, "13");
+    context.files.set(stamp, "12");
+    context.files.set(builtAgentEntry, script);
+    await runCli(["pair", "--join", "ABCD-EFGH"], context.dependencies);
+    expect(context.files.get(stamp)).toBe(expected);
+    expect(context.files.has(pending)).toBe(false);
   });
 
   it("accepts one legacy argument separator before pair", async () => {

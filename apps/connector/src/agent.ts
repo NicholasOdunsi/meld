@@ -1,3 +1,6 @@
+import { CONNECTOR_VERSION } from "./version";
+import { agentLog } from "./agent-log";
+import { updateDrain, updateProbe, type DrainableEngine } from "./update-probe";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arch as osArch, homedir, platform as osPlatform } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -55,6 +58,9 @@ interface StartableGateway {
 }
 
 interface GatewayOptions {
+  onConnected?(): void;
+  updateRequested?(busy: boolean): boolean;
+  diagnostic(line: string): void;
   gatewayUrl: string;
   credentialStore: CredentialStore;
   requestedProvider: Provider;
@@ -81,12 +87,20 @@ export interface AgentDependencies {
   createGatewayClient?(options: GatewayOptions): StartableGateway;
   sweepAbandonedWorkspaces?(paths: ConnectorPaths): Promise<unknown>;
   ensureSecurityShim?(paths: ConnectorPaths): Promise<void>;
+  onConnected?(): void;
+  createUpdateDrain?(engine: DrainableEngine): (busy: boolean) => boolean;
   diagnostic?(line: string): void;
 }
 
 function runtimeDependencies(): AgentDependencies {
+  const paths = connectorPaths(homedir());
+  const diagnostic = agentLog(paths.logFile);
+  diagnostic(`startup ${CONNECTOR_VERSION}`);
   return {
-    paths: connectorPaths(homedir()),
+    paths,
+    diagnostic,
+    onConnected: updateProbe(paths.bundleDir),
+    createUpdateDrain: (engine) => updateDrain(paths.bundleDir, engine),
     runner: nodeCommandRunner,
     fileSystem: nodeConnectorFileSystem,
   };
@@ -209,13 +223,20 @@ export async function startAgent(
     fetch,
   });
   const buildTaskExecutor = new BuildTaskRunner({ paths, fileSystem, runner: dependencies.runner,
-    getEngine: async () => client });
+    getEngine: async () => client, engineRunning: () => engine.current() !== null });
   const stopEngine = async () => {
     client.close();
     await engine.stop();
   };
 
   const gatewayOptions: GatewayOptions = {
+    onConnected: dependencies.onConnected,
+    // Stop only the process: the client reconnects if the update is abandoned.
+    updateRequested: dependencies.createUpdateDrain?.({
+      hasActiveBuild: () => buildTaskExecutor.hasActiveBuild(),
+      stop: () => engine.stop(),
+    }),
+    diagnostic,
     gatewayUrl: config.gatewayUrl,
     credentialStore,
     requestedProvider: config.requestedProvider,
