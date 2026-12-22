@@ -11,7 +11,8 @@
     "test:bundle": "pnpm build && node scripts/agent-bundle-smoke.mjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc --noEmit",
-    "eval:waly": "tsx src/tasks/eval-waly.ts"
+    "eval:waly": "tsx src/evals/waly/run.ts",
+    "eval:waly:products": "tsx src/evals/waly/products.ts"
   },
   "dependencies": {
     "@meld/contracts": "workspace:*",
