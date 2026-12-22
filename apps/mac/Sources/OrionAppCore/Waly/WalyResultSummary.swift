@@ -49,17 +49,28 @@ public enum WalyResultSummary {
     /// How long the result stays. A pointer resting on it holds it open.
     public static let lifetime: Duration = .seconds(6)
 
+    /// The one thing `show_site` can report besides success.
+    public static let siteNotRunning = "The site isn't running yet."
+
+    /// `edit_element` can't do every change. The owner sees the first line; the planner reads both.
+    public static let elementNeedsScreen = "That can't be changed directly.\nIf it is in a design screen, use edit_screen on that screen instead."
+
     /// Fills in the name, gist, and focus the step already knows. A note's own values win.
+    /// A finished step with no detail of its own gets its outcome, which the next plan reads.
     public static func record(step: WalyAgentStep, ok: Bool, note: WalyStepNote) -> WalyStepRecord {
         let known = describe(step)
-        return WalyStepRecord(
+        var name = filled(note.name) ?? known.name
+        if case .variations(_, _, let count) = step { name = "\(count) options for \(name)" }
+        var record = WalyStepRecord(
             tool: step.tool,
             ok: ok,
             detail: note.detail,
-            name: filled(note.name) ?? known.name,
+            name: name,
             gist: filled(note.gist) ?? known.gist,
             focus: note.focus == .none ? known.focus : note.focus
         )
+        if ok, filled(record.detail) == nil { record.detail = line(record) ?? "Done" }
+        return record
     }
 
     /// Nil when the history has nothing to tell the owner (a look, a question, or no steps).
@@ -82,16 +93,16 @@ public enum WalyResultSummary {
         var focus: WalyResultFocus
     }
 
-    private static let contentTools: Set<String> = [
-        "write_doc", "edit_doc", "design_flow", "edit_screen", "make_board", "draw", "edit_element", "show_site",
-    ]
     private static let navigationTools: Set<String> = ["open", "close", "focus"]
 
     private static func pieces(in history: [WalyStepRecord]) -> [Piece] {
-        let hasChange = history.contains { !$0.ok || contentTools.contains($0.tool) }
+        let hasChange = history.contains { !$0.ok || WalyClaims.changeTools.contains($0.tool) }
         var pieces: [Piece] = []
         for record in history {
             if record.ok, hasChange, navigationTools.contains(record.tool) { continue }
+            // The planner made the change on the screen instead, so nothing is left undone.
+            if record.tool == "edit_element", record.detail == elementNeedsScreen,
+               history.contains(where: { $0.ok && $0.tool == "edit_screen" }) { continue }
             guard let text = line(record) else { continue }
             pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus))
         }
@@ -121,7 +132,9 @@ public enum WalyResultSummary {
             return "Updated \(name): \(gist)"
         case "write_doc":
             return "Added \(name) to Docs"
-        case "make_board", "design_flow", "draw", "show_site":
+        case "show_site" where record.detail == siteNotRunning:
+            return "The site isn't running yet"
+        case "make_board", "design_flow", "draw", "show_site", "create_screen", "variations":
             return "Added \(name) to Canvas"
         case "open", "focus":
             return "Opened \(name)"

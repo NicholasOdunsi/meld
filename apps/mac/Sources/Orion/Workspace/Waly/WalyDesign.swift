@@ -27,24 +27,13 @@ enum WalyDesign {
         return found.count == 1 ? found[0] : nil
     }
 
-    /// Doc words and screen-part words. Same lists as DOC_NOUN and BUILD_WORDS in
-    /// packages/contracts/src/waly-request.ts; WalyRequestKindTests fails when they drift.
-    static let docNoun = #"(?:docs?|documents?|prd|write-?up|spec)"#
-    static let buildWords = #"(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)"#
-
     /// Only a clear "write a doc" request is a new document. Screen words later on
     /// ("a doc explaining the onboarding flow") don't change that; a doc word used as a
     /// screen part ("make the docs page") does. "update the document…" is an edit, and
     /// "design the onboarding flow based on the plan" is a flow that reads the doc.
     static func wantsDocument(_ request: String) -> Bool {
         let lowered = request.lowercased()
-        let ask = lowered.range(
-            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*"# + docNoun + #"\b"#,
-            options: .regularExpression) != nil
-        let docAsScreen = lowered.range(
-            of: #"\b"# + docNoun + #"\s+"# + buildWords + #"\b"#,
-            options: .regularExpression) != nil
-        return ask && !docAsScreen && !(hasSeveralParts(lowered) && mentionsScreens(lowered))
+        return WalyPlanReview.asksForADocument(lowered) && !(hasSeveralParts(lowered) && mentionsScreens(lowered))
     }
 
     /// "write a doc, then design the screens" is a doc and screens, not just a doc.
@@ -381,6 +370,16 @@ enum WalyDesign {
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// The words that decide how one screen changes. In a request with several steps those are this
+    /// step's brief, so "make home dark and shorten the login title" restyles only Home. What the
+    /// brief says to keep ("while preserving the dark theme") doesn't count.
+    static func requestType(_ instruction: String, brief: String?, stepScoped: Bool) -> String {
+        guard stepScoped, let brief else { return isBroadRestyle(instruction) ? "edit_full" : "edit_scoped" }
+        let change = brief.range(of: #"\b(?:while|preserv|keep|match|consistent|maintain)"#,
+                                 options: [.regularExpression, .caseInsensitive]).map { String(brief[..<$0.lowerBound]) } ?? brief
+        return isBroadRestyle(change) ? "edit_full" : "edit_scoped"
+    }
+
     /// Something new becomes a planned flow; a circled screen is updated in place.
     /// `banner` replaces "Updating <name>…" when several screens share one line.
     static func generate(_ instruction: String, title: String?, screen: StreamScreen?, roomID: String,
@@ -438,10 +437,13 @@ enum WalyDesign {
             fail("Try a shorter request or fewer circles.")
             return
         }
-        let start = await frame.startWalyDesign(roomID: roomID, instruction: instruction,
+        let type = requestType(instruction, brief: brief, stepScoped: stepScoped)
+        // A full rewrite gets no separate brief, so one step of several sends its brief as the request.
+        let wording = type == "edit_full" && stepScoped ? brief ?? instruction : instruction
+        let start = await frame.startWalyDesign(roomID: roomID, instruction: wording,
                                                name: nil, screenID: screen.id, versionID: screen.versionID,
                                                brief: brief, circles: selections, stepScoped: stepScoped,
-                                               requestType: isBroadRestyle(instruction) ? "edit_full" : "edit_scoped")
+                                               requestType: type)
         guard wanted() else { return }
         guard case .queued(let taskID) = start else {
             if case .failed(let message) = start { fail(message) }

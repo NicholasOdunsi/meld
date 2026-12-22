@@ -25,7 +25,7 @@ interface Effect { effect: "ok" | "failed" | "looked" | "asked"; detail: string;
 
 /**
  * A made-up project. It answers each step the way WalyAgent.perform does (same refusals, same
- * notes) and pretends that queued work succeeded. eval-products.ts covers what the work produces.
+ * notes) and pretends that queued work succeeded. products.ts covers what the work produces.
  */
 export class World {
   readonly performed: Performed[] = [];
@@ -65,9 +65,8 @@ export class World {
     const screen = (id: string) => state.screens.find((item) => item.key === id.toLowerCase());
     const ok = (detail: string, name = ""): Effect => ({ effect: "ok", detail, name });
     const failed = (detail: string): Effect => ({ effect: "failed", detail });
-    // A finished build reports whatever the bubble last said, which is its progress line.
-    const progress = (action: string, timer: string, typical: string) =>
-      `${action} ${timer}\nThis usually takes ${typical}. You can keep working.`;
+    // A finished step reports no detail of its own; WalyResultSummary.record states the outcome.
+    const finished = (name = "") => ok("", name);
 
     switch (step.tool) {
       case "open":
@@ -94,20 +93,20 @@ export class World {
         state.docs.push(written);
         state.openDoc = written.id;
         this.show("docs");
-        return ok(progress("Writing your doc…", "0:34", "under a minute"), written.title);
+        return finished(written.title);
       }
       case "edit_doc": {
         const found = doc(step.id);
         if (!found) return failed(`Unknown doc ${step.id}.`);
         state.openDoc = found.id;
         this.show("docs");
-        return ok(progress("Revising your doc…", "0:31", "under a minute"), found.title);
+        return finished(found.title);
       }
       case "create_screen": {
         const name = step.title ?? "Screen";
         state.screens.push({ key: slug(name), name, formFactor: "mobile" });
         this.show("canvas");
-        return ok(progress(`Designing ${name}…`, "3:12", "3–6 minutes"), name);
+        return finished(name);
       }
       case "variations": {
         const source = screen(step.id);
@@ -115,7 +114,7 @@ export class World {
         for (let index = 1; index <= step.count; index += 1) {
           state.screens.push({ ...source, key: `${source.key}-option-${index}`, name: `${source.name} option ${index}` });
         }
-        return ok("Done", source.name);
+        return finished(source.name);
       }
       case "design_flow": {
         const keys = new Set([...state.screens.map((item) => item.key), ...state.flows.flatMap((flow) => flow.screens)]);
@@ -125,31 +124,33 @@ export class World {
         const name = step.title ?? "Flow";
         state.flows.push({ name, screens: [`${name} start`, `${name} end`] });
         this.show("canvas");
-        return ok(progress(`Designing 4 screens… (4 of 4 ready)`, "5:40", "3–6 minutes"), name);
+        return finished(name);
       }
       case "edit_screen": {
         const found = screen(step.id);
         return found
-          ? ok(progress(`Updating ${found.name}…`, "1:48", "3–6 minutes"), found.name)
+          ? finished(found.name)
           : failed(`Unknown screen ${step.id}.`);
       }
       case "make_board":
         state.screens.push({ key: `board-${slug(step.title ?? "board")}`, name: step.title ?? "Board", formFactor: "desktop" });
         this.show("canvas");
-        return ok(progress(`Making ${step.title ?? "Board"}…`, "2:50", "3–6 minutes"), step.title ?? "");
+        return finished(step.title ?? "");
       case "draw":
         this.show("canvas");
-        return ok("Drawing on Canvas…");
+        return finished();
       case "edit_element":
         if (!state.mark) return failed("Circle the element to change.");
-        // WalyElementEditor.applyLive: a design screen or live page takes only these four.
+        // WalyElementEditor.applyLive takes only these four. WalyAgent makes any other change to a
+        // design screen as an edit of that screen; a live page has none, so it fails.
         return state.mark === "build" || ["text", "color", "backgroundColor", "fontSize"].includes(step.edit.kind)
-          ? ok("Done")
-          : failed("No circled element to change.");
+          || state.screens.some((item) => state.circled.some((words) => words.includes(`“${item.name}”`)))
+          ? finished()
+          : failed("That can't be changed directly.\nIf it is in a design screen, use edit_screen on that screen instead.");
       case "show_site":
         if (!state.linkedSite) return failed("Paste the project’s GitHub link first.");
         this.show("canvas");
-        return ok(state.previewRunning ? "Done" : "The site isn't running yet.");
+        return ok(state.previewRunning ? "" : "The site isn't running yet.");
       case "ask":
         return { effect: "asked", detail: step.question, answers: step.answers };
       case "say":

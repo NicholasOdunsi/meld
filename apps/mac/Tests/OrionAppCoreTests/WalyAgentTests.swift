@@ -505,6 +505,27 @@ struct WalyRecentMemoryTests {
 }
 
 struct WalyResultSummaryTests {
+    @Test func aNewScreenAndOptionsSayWhatWasAdded() {
+        let screen = WalyResultSummary.record(step: .createScreen(brief: "Trail alerts.", title: "Notifications"), ok: true, note: "")
+        #expect(WalyResultSummary.message(for: [screen]) == WalyResultMessage(text: "Added Notifications to Canvas", focus: .canvas))
+        let options = WalyResultSummary.record(step: .variations(id: "login", brief: "Three options.", count: 3), ok: true,
+                                               note: WalyStepNote("", name: "Login", focus: .canvas))
+        #expect(WalyResultSummary.message(for: [options])?.text == "Added 3 options for Login to Canvas")
+        let failed = WalyResultSummary.record(step: .variations(id: "login", brief: "Three options.", count: 3), ok: false,
+                                              note: WalyStepNote("The design couldn’t be started. Try again.", name: "Login"))
+        #expect(WalyResultSummary.message(for: [failed])?.text
+                == "Couldn't add 3 options for Login: The design couldn’t be started. Try again")
+    }
+
+    @Test func aFinishedStepTellsThePlannerItsOutcome() {
+        let edit = WalyResultSummary.record(step: .editScreen(id: "home", brief: "Make the title bigger."), ok: true,
+                                            note: WalyStepNote("", name: "Home"))
+        #expect(edit.detail == "Updated Home: title bigger")
+        let site = WalyResultSummary.record(step: .showSite, ok: true, note: WalyStepNote(WalyResultSummary.siteNotRunning))
+        #expect(site.detail == WalyResultSummary.siteNotRunning)
+        #expect(WalyResultSummary.message(for: [site])?.text == "The site isn't running yet")
+    }
+
     @Test func anEditNamesTheScreenAndTheChange() {
         let record = WalyResultSummary.record(
             step: .editScreen(id: "choose-your-vibe", brief: "Add a new button 'Pick my vibe' and a new heading"),

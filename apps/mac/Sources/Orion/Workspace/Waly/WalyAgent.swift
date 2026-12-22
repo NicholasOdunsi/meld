@@ -110,7 +110,8 @@ enum WalyAgent {
         let asking = model.developmentSetup == .siteNotRunning || model.walyQuestion != nil
         let undo = model.walyDocUndo != nil
         guard !asking, let message = WalyResultSummary.message(for: history) else {
-            finishQuietly(owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, session: session, waly: waly)
+            let answer = history.last { $0.tool == "say" }?.detail
+            finishQuietly(answer, owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, session: session, waly: waly)
             return
         }
         // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
@@ -118,7 +119,7 @@ enum WalyAgent {
                            failed: history.last?.ok == false)
     }
 
-    private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
+    private static func finishQuietly(_ answer: String?, owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
         if !succeeded || hold {
             if !owns || waly.state.isListening { waly.endJob(session: session) }
             return
@@ -128,7 +129,7 @@ enum WalyAgent {
             waly.endJob(session: session)
             return
         }
-        waly.finishRequest(session: session, result: WalyResultMessage(text: "Done", focus: .none), allowDone: false)
+        waly.finishRequest(session: session, result: answer.map { WalyResultMessage(text: $0, focus: .none) }, allowDone: false)
     }
 
     private static func remember(_ history: [WalyStepRecord], request: String, projectID: String, memory: WalyRecentMemory) {
@@ -300,7 +301,18 @@ enum WalyAgent {
                 fellBack = true
             }
             if !stillWanted() { return .cancelled }
-            if fellBack { return .failed("No circled element to change.") }
+            if fellBack {
+                // A design screen's element takes only text, colour and size directly. The rest is an edit of
+                // its screen, with the circle showing where.
+                guard let screen = WalyDesign.selectedScreen(circles: circles, screens: frame.visibleStream?.screens ?? []) else {
+                    return .failed(WalyStepNote(WalyResultSummary.elementNeedsScreen))
+                }
+                let change = ["Change only the circled element:", edit.kind.rawValue, edit.snippet?.rawValue, edit.value,
+                              edit.position?.rawValue].compactMap { $0 }.joined(separator: " ")
+                return await perform(.editScreen(id: screen.id, brief: change), request: request, multipleSteps: multipleSteps,
+                                     session: session, roomID: roomID, projectID: projectID, frame: frame, model: model,
+                                     waly: waly, circles: circles, marks: marks, stillWanted: stillWanted)
+            }
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .showSite:
             await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: session, reports: false)
@@ -456,7 +468,8 @@ enum WalyAgent {
     }
 
     /// A handler reports failure through the bubble. A saved doc revision and a site that
-    /// still needs starting are the two successes that also leave Waly waiting.
+    /// still needs starting are the two successes that also leave Waly waiting. A success has no
+    /// detail here: the bubble still shows the progress line, and `WalyResultSummary` states the outcome.
     private static func settled(undoBefore: UUID?, session: Int, model: WorkspaceModel, waly: WalyController,
                                 stillWanted: () -> Bool, name: String = "", focus: WalyResultFocus = .none) -> WalyStepEffect {
         func note(_ detail: String, failed: Bool) -> WalyStepEffect {
@@ -469,17 +482,15 @@ enum WalyAgent {
             return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
-            return note("The site isn't running yet.", failed: false)
+            return note(WalyResultSummary.siteNotRunning, failed: false)
         }
-        if model.walyDocUndo?.applied.id != undoBefore {
-            return note(waly.reply?.text ?? "Updated the doc", failed: false)
-        }
+        if model.walyDocUndo?.applied.id != undoBefore { return note("", failed: false) }
         if waly.isCurrent(session), waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
             return note(text, failed: true)
         }
-        return note(waly.reply?.text ?? "Done", failed: false)
+        return note("", failed: false)
     }
 
     private static func json(_ history: [WalyStepRecord]) -> String {

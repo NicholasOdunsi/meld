@@ -132,9 +132,12 @@ async function make(step: WalyStep, turn: TurnResult, world: World): Promise<Tas
   if (step.tool !== "edit_screen" && step.tool !== "variations") return null;
   // Every existing screen in this eval has Login's source.
   const versionId = randomUUID();
-  const restyle = step.tool === "edit_screen" && isBroadRestyle(turn.request);
+  // WalyDesign.requestType: one step of several is judged and worded by its own brief.
+  const several = turn.performed.length > 1;
+  const words = step.tool === "variations" || several ? step.brief : turn.request;
+  const restyle = step.tool === "edit_screen" && isBroadRestyle(words.split(/\b(?:while|preserv|keep|match|consistent|maintain)/i)[0]);
   const requestType = step.tool === "variations" ? "variations" : restyle ? "edit_full" : "edit_scoped";
-  return runTask("design_screen_generate", step.tool === "variations" ? step.brief : turn.request, {
+  return runTask("design_screen_generate", requestType === "edit_scoped" ? turn.request : words, {
     designRequest: { requestType, variationCount: step.tool === "variations" ? step.count : null },
     designScreen: {
       screenId: randomUUID(),
@@ -142,7 +145,7 @@ async function make(step: WalyStep, turn: TurnResult, world: World): Promise<Tas
       baseVersionId: versionId,
       // The app sends the planner's brief only with a small edit (design-screen-generation.ts).
       editContext: requestType === "edit_scoped"
-        ? { versionId, brief: step.brief, circles: [], stepScoped: turn.performed.length > 1 }
+        ? { versionId, brief: step.brief, circles: [], stepScoped: several }
         : null,
       currentVersion: { id: versionId, sourceKind: "legacy", files: null, entry: null, screenKey: "login", actions: [], ...LOGIN },
     },

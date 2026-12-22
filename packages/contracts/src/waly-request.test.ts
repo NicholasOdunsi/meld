@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyWalyRequest,
   isDocumentRequest,
-  planStaysInRequestType,
-  requestTypeAllowsTool,
+  planKeepsItsPromises,
   requestTypeBuildsScreens,
   shouldUsePatchEdit,
   WalyRequestTypeSchema,
@@ -23,9 +22,6 @@ describe("Waly request type", () => {
       variationCount: null,
     });
     expect(requestTypeBuildsScreens("document")).toBe(false);
-    expect(requestTypeAllowsTool("document", "write_doc")).toBe(true);
-    expect(requestTypeAllowsTool("document", "design_flow")).toBe(false);
-    expect(requestTypeAllowsTool("document", "create_screen")).toBe(false);
   });
 
   it("reads N options as variations", () => {
@@ -37,8 +33,6 @@ describe("Waly request type", () => {
     expect(classifyWalyRequest("a different design in a separate screen")).toMatchObject({
       requestType: "variations",
     });
-    expect(requestTypeAllowsTool("variations", "variations")).toBe(true);
-    expect(requestTypeAllowsTool("variations", "edit_screen")).toBe(false);
   });
 
   it("routes broad restyles to a full rewrite, not a scoped patch", () => {
@@ -48,8 +42,6 @@ describe("Waly request type", () => {
     expect(shouldUsePatchEdit("edit_scoped", true)).toBe(true);
     expect(shouldUsePatchEdit("edit_full", true)).toBe(false);
     expect(shouldUsePatchEdit("variations", true)).toBe(false);
-    expect(requestTypeAllowsTool("edit_full", "edit_screen")).toBe(true);
-    expect(requestTypeAllowsTool("edit_full", "edit_element")).toBe(false);
   });
 
   it("keeps a mixed write-then-design request from collapsing to a document", () => {
@@ -89,10 +81,33 @@ describe("classifyWalyRequest keeps ordinary requests as screen work", () => {
   });
 });
 
-describe("planStaysInRequestType", () => {
-  it("allows screens after the doc in a mixed doc-then-screens plan", () => {
-    expect(planStaysInRequestType("document", ["write_doc", "design_flow"])).toBe(true);
-    expect(planStaysInRequestType("document", ["design_flow", "write_doc"])).toBe(false);
+describe("planKeepsItsPromises", () => {
+  const plan = (...steps: [tool: string, id?: string][]) => steps.map(([tool, id]) => ({ tool, id }));
+
+  it("lets one request mix kinds of work", () => {
+    expect(planKeepsItsPromises("edit_full", plan(["edit_screen", "home"], ["variations", "profile"]))).toBe(true);
+    expect(planKeepsItsPromises("variations", plan(["variations", "profile"], ["edit_screen", "home"]))).toBe(true);
+    expect(planKeepsItsPromises("edit_scoped", plan(["edit_screen", "login"], ["create_screen"], ["write_doc"]))).toBe(true);
+    expect(planKeepsItsPromises("edit_scoped", plan(["show_site"]))).toBe(true);
+  });
+
+  it("builds screens under a document label only beside a doc step", () => {
+    expect(planKeepsItsPromises("document", plan(["write_doc"], ["design_flow"]))).toBe(true);
+    expect(planKeepsItsPromises("document", plan(["edit_screen", "login"], ["write_doc"]))).toBe(true);
+    for (const tool of ["design_flow", "create_screen", "variations", "make_board", "edit_screen", "edit_element"]) {
+      expect(planKeepsItsPromises("document", plan([tool, "home"]))).toBe(false);
+    }
+  });
+
+  it("never edits the screen that gets the options", () => {
+    expect(planKeepsItsPromises("variations", plan(["variations", "login"], ["edit_screen", "Login"]))).toBe(false);
+    expect(planKeepsItsPromises("edit_full", plan(["edit_screen", "login"], ["variations", "login"]))).toBe(false);
+  });
+
+  it("changes nothing for an answer", () => {
+    expect(planKeepsItsPromises("answer", plan(["say"], ["show_site"]))).toBe(true);
+    expect(planKeepsItsPromises("answer", plan(["edit_screen", "home"]))).toBe(false);
+    expect(planKeepsItsPromises("answer", plan(["edit_doc", "plan"]))).toBe(false);
   });
 });
 
@@ -109,12 +124,6 @@ describe("follow-up rules", () => {
   it.each(phrases.document)("%j stays a document despite its screen words", (phrase) => {
     expect(isDocumentRequest(phrase)).toBe(true);
     expect(classifyWalyRequest(phrase).requestType).toBe("document");
-  });
-
-  it("lets a document plan edit screens after its doc step", () => {
-    expect(planStaysInRequestType("document", ["write_doc", "edit_screen"])).toBe(true);
-    expect(planStaysInRequestType("document", ["write_doc", "edit_element"])).toBe(true);
-    expect(planStaysInRequestType("document", ["edit_screen", "write_doc"])).toBe(false);
   });
 
   it("reads only clear questions as answers", () => {

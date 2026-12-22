@@ -39,7 +39,8 @@ public struct WalyAgentStop: Equatable, Sendable {
 }
 
 /// Plans, runs the steps, and plans again only after a look, a failure, or `done: false`.
-/// Before it finishes, one extra round asks whether every part of the request was done.
+/// Every plan goes through `WalyPlanReview` first. Before the loop finishes work with several parts,
+/// one extra round asks whether every part was done.
 @MainActor
 public enum WalyAgentLoop {
     public static let maxRounds = 6
@@ -55,8 +56,10 @@ public enum WalyAgentLoop {
         "make_board", "draw", "edit_element", "show_site", "ask", "say",
     ]
 
-    /// A single-part request that already has a content step skips the extra round.
+    /// A single-part request that already has a content step skips the extra round. So does a plain
+    /// answer, which would only be given twice.
     public static func needsCompletenessCheck(request: String, tools: [String]) -> Bool {
+        if !tools.isEmpty, tools.allSatisfy({ ["say", "ask", "read_doc"].contains($0) }) { return false }
         if !hasSeveralParts(request), tools.contains(where: { contentTools.contains($0) }) {
             return false
         }
@@ -85,7 +88,10 @@ public enum WalyAgentLoop {
         var history = history
         var budget = budget
         var checked = false
+        var corrected = false
         var pendingCheck: String?
+        var ran: [WalyAgentStep] = []
+        var failed: [WalyAgentStep] = []
         while budget.rounds < maxRounds, budget.steps < maxSteps {
             guard stillWanted() else {
                 return WalyAgentStop(kind: .cancelled, history: history, budget: budget)
@@ -93,15 +99,32 @@ public enum WalyAgentLoop {
             budget.rounds += 1
             let check = pendingCheck
             pendingCheck = nil
-            let planned = await plan(request, snapshot(), history, check)
+            let project = snapshot()
+            let planned = await plan(request, project, history, check)
             guard stillWanted() else {
                 return WalyAgentStop(kind: .cancelled, history: history, budget: budget)
             }
-            guard let planned else {
+            guard var planned else {
                 let kind: WalyAgentStop.Kind = history.isEmpty && budget.steps == 0 ? .taskFailed : .finished
                 return WalyAgentStop(kind: kind, history: history, budget: budget)
             }
-            if let text = planned.say { say(text) }
+            switch WalyPlanReview.review(planned, request: request, snapshot: project, history: history, ran: ran,
+                                         mayRetry: !corrected && budget.rounds < maxRounds) {
+            case .run(let reviewed):
+                planned = reviewed
+            case .planAgain(let question):
+                corrected = true
+                pendingCheck = question
+                continue
+            }
+            // A completeness round with nothing left to do has nothing new to say.
+            if let text = planned.say, !(check == completenessQuestion && planned.steps.isEmpty) {
+                say(text)
+                // An answer with no steps still counts as what this request did.
+                if planned.steps.isEmpty, planned.done {
+                    history.append(WalyStepRecord(tool: "say", ok: true, detail: text))
+                }
+            }
             var replan = !planned.done
             var stopBatch = false
             for step in planned.steps {
@@ -111,6 +134,10 @@ public enum WalyAgentLoop {
                 }
                 guard stillWanted() else {
                     return WalyAgentStop(kind: .cancelled, history: history, budget: budget)
+                }
+                // Nothing has changed since this step failed, so it would fail again. The result says what didn't work.
+                if failed.contains(step) {
+                    return WalyAgentStop(kind: .finished, history: history, budget: budget)
                 }
                 budget.steps += 1
                 switch await perform(step) {
@@ -124,10 +151,13 @@ public enum WalyAgentLoop {
                     replan = budget.steps < maxSteps && budget.rounds < maxRounds
                     stopBatch = true
                 case .failed(let note):
+                    failed.append(step)
                     history.append(WalyResultSummary.record(step: step, ok: false, note: noted(note, cap: 500)))
                     replan = budget.steps < maxSteps && budget.rounds < maxRounds
                     stopBatch = true
                 case .ok(let note):
+                    ran.append(step)
+                    failed = [] // Closing a pane can make room for the open that failed.
                     history.append(WalyResultSummary.record(step: step, ok: true, note: noted(note, cap: 500)))
                 }
                 if stopBatch { break }

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Orion
+import OrionAppCore
 
 @MainActor
 struct WalyRequestKindTests {
@@ -21,6 +22,13 @@ struct WalyRequestKindTests {
         #expect(WalyDesign.isBroadRestyle("make it darker"))
         #expect(WalyDesign.isBroadRestyle("use a dark theme"))
         #expect(!WalyDesign.isBroadRestyle("make the button blue"))
+    }
+
+    @Test func oneStepOfSeveralIsJudgedByItsOwnBrief() {
+        let request = "make it dark and make the login title bigger"
+        #expect(WalyDesign.requestType(request, brief: "Restyle Home as a dark screen.", stepScoped: true) == "edit_full")
+        #expect(WalyDesign.requestType(request, brief: "Make the title bigger, keeping the dark theme.", stepScoped: true) == "edit_scoped")
+        #expect(WalyDesign.requestType(request, brief: "Make the title bigger.", stepScoped: false) == "edit_full")
     }
 
     @Test func onlyScreenChoicesBuildScreens() {
@@ -65,7 +73,7 @@ struct WalyDocumentWordsTests {
                   let body = match.output[1].substring else { return nil }
             return String(body)
         }
-        #expect(list("DOC_NOUN") == WalyDesign.docNoun)
-        #expect(list("BUILD_WORDS") == WalyDesign.buildWords)
+        #expect(list("DOC_NOUN") == WalyPlanReview.docNoun)
+        #expect(list("BUILD_WORDS") == WalyPlanReview.buildWords)
     }
 }
