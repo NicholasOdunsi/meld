@@ -138,7 +138,7 @@ struct WalyCapsule: View {
                 voiceButton(mode)
                 if listening {
                     roundButton("arrow.up", "Send", highlighted: true) { controller.tap() }
-                        .disabled(controller.finishing || controller.listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!controller.finishing && controller.listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             roundButton(expand ? "arrow.down.left.and.arrow.up.right" : "arrow.up.right.and.arrow.down.left",

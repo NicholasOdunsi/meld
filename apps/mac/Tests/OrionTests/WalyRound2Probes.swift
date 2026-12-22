@@ -73,7 +73,8 @@ struct WalyRound2Probes {
         }
         do {
             let (waly, _) = await listening("Move the headline up")
-            waly.cancel() // WorkspaceScreen.swift:407-411, on switching apps; also Esc
+            waly.applicationResignedActive() // WorkspaceScreen hides the capsule and keeps the words
+            try await Task.sleep(for: .milliseconds(400))
             note("switch app while listening: draft=\"\(waly.draft)\" state=\(waly.state)")
         }
     }

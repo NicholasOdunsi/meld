@@ -56,6 +56,8 @@ struct WalyPanelAnchor: NSViewRepresentable {
             center.addObserver(self, selector: #selector(place),
                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
             center.addObserver(self, selector: #selector(place),
+                               name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+            center.addObserver(self, selector: #selector(place),
                                name: NSApplication.didBecomeActiveNotification, object: nil)
             center.addObserver(self, selector: #selector(hideForInactive),
                                name: NSApplication.didResignActiveNotification, object: nil)
