@@ -28,6 +28,14 @@ final class FakeBoardServer: BoardSource {
     var reads = 0
     /// Saves wait until `releaseSave()`, like a slow network.
     var holdSaves = false
+    /// The next save is written but its answer waits until `releaseSave()`.
+    var holdNextReply = false
+    /// The next read waits until `releaseRead()`.
+    var holdNextRead = false
+    var failReads = false
+    /// Saves and item requests fail without reaching the server.
+    var offline = false
+    private var heldRead: CheckedContinuation<Void, Never>?
     /// The next save is written but its answer is lost.
     var loseNextReply = false
     var itemCalls: [BoardItemBatch] = []
@@ -48,11 +56,17 @@ final class FakeBoardServer: BoardSource {
 
     func readBoard(roomID: String) async -> BoardReadResult {
         reads += 1
+        if holdNextRead {
+            holdNextRead = false
+            await withCheckedContinuation { heldRead = $0 }
+        }
+        if failReads { return .failed }
         return .ok(revision: revision, document: document)
     }
 
     func saveBoard(roomID: String, expectedRevision: Int, document data: Data) async -> BoardSaveResult {
         if holdSaves { await withCheckedContinuation { held = $0 } }
+        if offline { return .failed }
         guard expectedRevision == revision, let decoded = try? BoardDocument.decode(data) else {
             return .conflict(revision: revision)
         }
@@ -62,7 +76,12 @@ final class FakeBoardServer: BoardSource {
             loseNextReply = false
             return .failed
         }
-        return .saved(revision: revision)
+        let written = revision
+        if holdNextReply {
+            holdNextReply = false
+            await withCheckedContinuation { held = $0 }
+        }
+        return .saved(revision: written)
     }
 
     func setItemsDeleted(roomID: String, screenIDs: [String], flowIDs: [String], deleted: Bool) async -> Bool {
@@ -78,8 +97,11 @@ final class FakeBoardServer: BoardSource {
             holdNextItems = false
             await withCheckedContinuation { heldItems = $0 }
         }
-        guard acceptItems else { return false }
-        deletedOnServer = deleted ? deletedOnServer.union(batch.items) : deletedOnServer.subtracting(batch.items)
+        guard acceptItems, !offline else { return false }
+        // Like `set_canvas_items_deleted`: what the saved board still shows is skipped, and still "ok".
+        let shown = BoardDesignItems(elements: self.document.elements)
+        deletedOnServer = deleted
+            ? deletedOnServer.union(batch.items.subtracting(shown)) : deletedOnServer.subtracting(batch.items)
         return !loseItemReplies
     }
 
@@ -90,6 +112,15 @@ final class FakeBoardServer: BoardSource {
     func releaseItems() {
         heldItems?.resume()
         heldItems = nil
+    }
+
+    func waitForHeldRead() async {
+        while heldRead == nil { await Task.yield() }
+    }
+
+    func releaseRead() {
+        heldRead?.resume()
+        heldRead = nil
     }
 
     func waitForHeldSave() async {
@@ -829,6 +860,330 @@ struct BoardStoreTests {
         #expect(store.sync.isBlocked)
         server.acceptItems = true
         try? await Task.sleep(for: .milliseconds(150))
+        #expect(server.deletedOnServer.isEmpty)
+    }
+
+    // MARK: Deletes held back until the board is saved
+
+    private let otherID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+
+    private func otherFrame() -> BoardElement {
+        BoardFactory.screenFrame(screenID: "ds-" + otherID, rect: CGRect(x: 900, y: 0, width: 390, height: 844),
+                                 ids: .counting(now: 4)).copy(id: "second")
+    }
+
+    private func retryingStore(_ server: FakeBoardServer, _ delays: [Double] = [0.05, 0.05, 0.05]) -> BoardStore {
+        BoardStore(roomID: "main", source: server, ids: .counting(now: 1), clock: { 100 }, itemRetryDelays: delays)
+    }
+
+    private func pause(_ milliseconds: Int = 250) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+
+    @Test func aRedoWhileTheUndoSaveReplyIsOutStillDeletes() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server, [0.1, 0.1, 0.1])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        store.undo()
+        server.holdNextReply = true // the server has the frame again; this Mac doesn't know yet
+        let saving = Task { await store.flushSave() }
+        await server.waitForHeldSave()
+        store.redo()
+        server.acceptItems = true
+        await pause(400) // the retry fires while the answer is still out
+        server.releaseSave()
+        await saving.value
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.screenIDs == [designID] }
+        #expect(server.document.elements.isEmpty)
+        #expect(server.deletedOnServer.screenIDs == [designID])
+    }
+
+    @Test func aRedoAfterALostUndoSaveReplyStillDeletes() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server, [0.1, 0.1, 0.1])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        store.undo()
+        server.loseNextReply = true
+        await store.flushSave() // written, answer lost: the store waits to try again
+        store.redo()
+        server.acceptItems = true
+        await pause(400)
+        await store.flushSave()
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.screenIDs == [designID] }
+        #expect(server.document.elements.isEmpty)
+        #expect(server.deletedOnServer.screenIDs == [designID])
+    }
+
+    /// Two screens and a shape. The first screen's undone delete is still restoring, and the second one
+    /// has been deleted and saved since, so the running request has been asked to send deletes.
+    private func restoreInFlightWithADeleteDue() async -> (FakeBoardServer, BoardStore) {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), otherFrame(), rect("a")]))
+        let store = retryingStore(server, [])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        server.holdNextItems = true
+        store.undo()
+        await server.waitForHeldItems()
+        store.requestDelete(["second"])
+        await store.flushSave()
+        return (server, store)
+    }
+
+    @Test func aRestoreInFlightSendsNoDeleteOnceConflicted() async {
+        let (server, store) = await restoreInFlightWithADeleteDue()
+        server.revision += 1 // someone else saved
+        store.edit { $0.removeAll { $0.id == "a" } }
+        await store.flushSave()
+        #expect(store.sync.isBlocked)
+        let calls = server.itemCalls.count
+        server.releaseItems()
+        await pause()
+        #expect(server.itemCalls.count == calls)
+        await store.reload() // the next read sends it
+        await waitUntil { server.deletedOnServer.screenIDs == [otherID] }
+        #expect(server.deletedOnServer.screenIDs == [otherID])
+    }
+
+    @Test func aRestoreInFlightSendsNoDeleteWhileReloading() async {
+        let (server, store) = await restoreInFlightWithADeleteDue()
+        server.holdNextRead = true
+        let opening = Task { await store.open() }
+        await server.waitForHeldRead()
+        let calls = server.itemCalls.count
+        server.releaseItems()
+        await pause()
+        #expect(server.itemCalls.count == calls)
+        server.releaseRead()
+        await opening.value
+        await waitUntil { server.deletedOnServer.screenIDs == [otherID] }
+        #expect(server.deletedOnServer.screenIDs == [otherID])
+    }
+
+    @Test func aDeleteHeldBackByAnUnsavedEditGoesWithTheNextSave() async {
+        let (server, store) = await restoreInFlightWithADeleteDue()
+        store.edit { $0.removeAll { $0.id == "a" } } // not saved yet
+        let calls = server.itemCalls.count
+        server.releaseItems()
+        await pause(100)
+        #expect(server.itemCalls.count == calls)
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.screenIDs == [otherID] }
+        #expect(server.deletedOnServer.screenIDs == [otherID])
+    }
+
+    // MARK: Deleting a flow again while the lists catch up
+
+    /// A flow card and its screen's own frame, deleted once and brought back.
+    private func deletedAndUndoneFlow() async -> (FakeBoardServer, BoardStore) {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [flowCard(), designFrame()]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([flowCard().id])
+        store.confirmPendingDelete(flowScreens: [flowID: [designID]])
+        await store.flushSave()
+        store.undo()
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.isEmpty }
+        return (server, store)
+    }
+
+    private func deleteCard(_ store: BoardStore, flows: [StreamFlow], screens: [StreamScreen]) {
+        store.requestDelete([flowCard().id])
+        let request = store.pendingDelete
+        let remembered = store.items.flowScreens
+        #expect(FlowDeleteCopy.screenCount(deleting: request?.flowIDs ?? [], looseScreenIDs: [], flows: flows,
+                                           screens: screens, remembered: remembered) == 1)
+        store.confirmPendingDelete(flowScreens: FlowDeleteCopy.takenScreens(
+            deleting: request?.flowIDs ?? [], flows: flows, screens: screens, remembered: remembered))
+    }
+
+    @Test func aFlowDeletedAgainBeforeItIsListedStillTakesItsScreens() async {
+        let (server, store) = await deletedAndUndoneFlow()
+        deleteCard(store, flows: [], screens: [welcomeScreen()])
+        #expect(store.elements.isEmpty)
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.screenIDs == [designID] }
+        #expect(server.deletedOnServer == BoardDesignItems(screenIDs: [designID], flowIDs: [flowID]))
+    }
+
+    @Test func aFlowDeletedAgainBeforeItsScreensAreListedStillTakesThem() async {
+        let (_, store) = await deletedAndUndoneFlow()
+        deleteCard(store, flows: [onboardingFlow()], screens: [])
+        #expect(store.elements.isEmpty)
+    }
+
+    @Test func aListedScreenTheFlowNoLongerUsesKeepsItsFrame() {
+        let other = StreamScreen(id: otherID, name: "Other", state: .built, versionID: "v", formFactor: "mobile",
+                                 createdAt: Date(timeIntervalSince1970: 0), updating: false, screenKey: "other")
+        let taken = FlowDeleteCopy.takenScreens(deleting: [flowID], flows: [onboardingFlow()],
+                                                screens: [welcomeScreen(), other], remembered: [flowID: [otherID]])
+        #expect(taken == [flowID: [designID]])
+    }
+
+    @Test func undoPutsMovedAndDeletedThingsBesideNewSiteCards() async {
+        let star = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+        let area = BoardFactory.frame(rect: CGRect(x: 0, y: 0, width: 960, height: 640), name: "Star", ids: .counting(now: 3))
+            .copy(id: "star-section-" + star)
+        func shape(_ id: String) -> BoardElement {
+            var element = rect(id)
+            element.x = 1100
+            return element
+        }
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [area, shape("moved"), shape("gone")]))
+        let store = store(server)
+        await store.open()
+        func x(_ id: String) -> Double? { store.elements.first { $0.id == id }?.x }
+        store.edit { $0[1].x = -500 } // moved left, out of the way
+        store.requestDelete(["gone"])
+        store.placeSiteFlows(starID: star, flowIDs: [flowID])
+        store.undo()
+        #expect(x("gone") == 1420) // not under the new card
+        store.undo()
+        #expect(x("moved") == 1420)
+        store.redo()
+        #expect(x("moved") == -500)
+    }
+
+    // MARK: Retries
+
+    @Test func onlyOneRetryIsPendingAtATime() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        // A second retry would use the short delay and show up at once.
+        let store = retryingStore(server, [5, 0.01])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        store.undo() // the restore is refused while the delete's retry is pending
+        await waitUntil { server.itemCalls.count == 2 }
+        await pause(150)
+        #expect(server.itemCalls.count == 2)
+    }
+
+    @Test func retriesStopWhenTheyRunOut() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server, [0.01, 0.01, 0.01])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        await waitUntil { server.itemCalls.count == 4 }
+        await pause()
+        for _ in 0..<5 { await store.flushSave() } // nothing new saved, so no fresh retries
+        await pause()
+        #expect(server.itemCalls.count == 4)
+    }
+
+    @Test func aDeleteUndoneBeforeItsRetryKeepsTheScreen() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        store.undo()
+        server.acceptItems = true
+        await pause()
+        #expect(server.deletedOnServer.isEmpty)
+    }
+
+    @Test func anUndoMadeOfflineBringsTheScreenBackLater() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.loseItemReplies = true
+        let store = retryingStore(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        #expect(server.deletedOnServer.screenIDs == [designID])
+        server.offline = true
+        server.loseItemReplies = false
+        store.undo()
+        await store.flushSave()
+        await pause()
+        server.offline = false
+        store.retrySave()
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.isEmpty }
+        #expect(server.deletedOnServer.isEmpty)
+    }
+
+    @Test func anUndoWhileARetryIsInFlightBringsTheScreenBack() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        server.acceptItems = true
+        server.holdNextItems = true
+        await server.waitForHeldItems() // the retried delete
+        store.undo()
+        server.releaseItems()
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.isEmpty && server.itemCalls.last?.deleted == false }
+        #expect(server.deletedOnServer.isEmpty)
+    }
+
+    @Test func aRetryLeavesAScreenAnotherMacShowsAgain() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        let theirs = designFrame().copy(id: "theirs")
+        server.document = BoardDocument(elements: [theirs])
+        server.revision += 1
+        server.acceptItems = true
+        await pause()
+        #expect(server.deletedOnServer.isEmpty)
+        await store.open()
+        await pause()
+        #expect(server.deletedOnServer.isEmpty)
+        #expect(store.elements.map(\.id) == ["theirs"])
+        #expect(store.items.deleted.isEmpty)
+    }
+
+    @Test func aRetrySendsNothingDuringAReloadOrAfterAFailedOne() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.acceptItems = false
+        let store = retryingStore(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        let calls = server.itemCalls.count
+        server.acceptItems = true
+        server.holdNextRead = true
+        let opening = Task { await store.open() }
+        await server.waitForHeldRead()
+        await pause()
+        #expect(server.itemCalls.count == calls)
+        server.failReads = true
+        server.releaseRead()
+        await opening.value
+        await pause()
+        #expect(store.load == .failed)
+        #expect(server.itemCalls.count == calls)
+    }
+
+    @Test func aRestoreDoesNotWaitForAPendingRetry() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        server.loseItemReplies = true
+        let store = retryingStore(server, [30])
+        await store.open()
+        store.requestDelete([designFrame().id])
+        await store.flushSave()
+        server.loseItemReplies = false
+        store.undo()
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.isEmpty }
         #expect(server.deletedOnServer.isEmpty)
     }
 }

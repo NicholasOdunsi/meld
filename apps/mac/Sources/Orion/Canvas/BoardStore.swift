@@ -413,7 +413,10 @@ final class BoardStore {
 
     /// One request at a time, each worked out from the board as it is now.
     /// `deletes` only after a save or read, and from the retries of one. A request already running picks
-    /// them up. A pending retry is left alone, since this call may not send what it is waiting to send.
+    /// them up. Either way they go only while the board is loaded with nothing left to save: otherwise
+    /// `savedItems` may not be what the server holds, and the server skips what its board shows yet still
+    /// answers "ok". The next save or read asks again. A pending retry is left alone, since this call may
+    /// not send what it is waiting to send.
     private func sendItems(deletes: Bool) async {
         if deletes { itemDeletesDue = true }
         guard !itemSending, let source else { return }
@@ -422,7 +425,8 @@ final class BoardStore {
             itemSending = false
             itemDeletesDue = false
         }
-        while let batch = items.next(board: currentItems, saved: savedItems, deletes: itemDeletesDue) {
+        while let batch = items.next(board: currentItems, saved: savedItems,
+                                     deletes: itemDeletesDue && load == .ready && sync.phase == .clean) {
             items.sending(batch)
             let ok = await source.setItemsDeleted(
                 roomID: roomID, screenIDs: batch.items.screenIDs.sorted(), flowIDs: batch.items.flowIDs.sorted(),
@@ -446,8 +450,7 @@ final class BoardStore {
             guard !Task.isCancelled, let self else { return }
             itemRetry = nil
             // Sends what the last saved board dropped; the server skips anything its board still shows.
-            // Not while this board is loading or conflicted.
-            await sendItems(deletes: load == .ready && !sync.isBlocked)
+            await sendItems(deletes: true)
         }
     }
 

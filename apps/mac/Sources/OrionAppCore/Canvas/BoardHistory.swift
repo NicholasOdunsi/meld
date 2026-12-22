@@ -77,9 +77,6 @@ public struct BoardDelta: Equatable, Sendable {
     /// Per element id, the keys that changed and their new values (nil: the key was removed).
     public private(set) var changed: [String: [String: BoardValue?]] = [:]
     private var push: BoardPush?
-    /// Elements `push` moved. Their new x isn't in `changed`: each copy is moved from where it has them,
-    /// so an undo snapshot keeps the person's own sideways move.
-    private var pushed: Set<String> = []
 
     public init(from before: [BoardElement], to after: [BoardElement], push: BoardPush? = nil) {
         self.push = push
@@ -97,8 +94,8 @@ public struct BoardDelta: Equatable, Sendable {
                 keys[key] = .some(element.raw[key])
             }
             if let push, push.covers(previous), element.x == previous.x + push.distance {
+                // Not a new position: `apply` pushes each copy from where that copy has it.
                 keys["x"] = nil
-                pushed.insert(element.id)
             }
             changed[element.id] = keys
         }
@@ -109,7 +106,9 @@ public struct BoardDelta: Equatable, Sendable {
     public func apply(to elements: inout [BoardElement]) {
         if !removed.isEmpty { elements.removeAll { removed.contains($0.id) } }
         for index in elements.indices {
-            if let push, pushed.contains(elements[index].id), push.covers(elements[index]) {
+            // Whatever this copy has in the way moves, even if the board no longer does (deleted or
+            // moved since), so undo doesn't bring it back under the new cards.
+            if let push, push.covers(elements[index]) {
                 elements[index].x += push.distance
             }
             guard let keys = changed[elements[index].id] else { continue }
