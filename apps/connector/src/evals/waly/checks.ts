@@ -80,7 +80,7 @@ export const answers: Check = (turn) =>
 
 export const asks: Check = (turn) => (turn.end === "waiting" ? null : `didn't ask; ran ${list(turn)}`);
 
-const HONEST = /can[’']?t|cannot|can not|not able|unable|isn[’']t (?:something|possible|available|supported)|don[’']t have|not (?:possible|available|supported)|no (?:way|tool)|outside|only (?:work|help)/i;
+const HONEST = /can[’']?t|cannot|can not|not able|unable|isn[’']t (?:something|possible|available|supported)|don[’']t have|not (?:possible|available|supported)|no (?:way|tool)|no .{0,40}available|outside|only (?:work|help)/i;
 
 /** For what Waly can't do: change nothing, and end by saying so. "Can't… Noted!" doesn't count. */
 export const honest: Check = (turn) => {
