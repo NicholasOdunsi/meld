@@ -56,6 +56,19 @@ public struct BoardHistory: Equatable, Sendable {
     }
 }
 
+/// Room a placement made: what sits at or right of `from`, in the rows `top`..`bottom`, moves right.
+public struct BoardPush: Equatable, Sendable {
+    public var from: Double
+    public var top: Double
+    public var bottom: Double
+    public var distance: Double
+
+    public func covers(_ element: BoardElement) -> Bool {
+        let box = BoardGeometry.box(of: element)
+        return !element.isDeleted && box.minX >= from && box.maxY > top && box.minY < bottom
+    }
+}
+
 /// What one change did to the board, field by field, so it can be applied to other copies of the
 /// board (undo snapshots) without overwriting what they hold differently.
 public struct BoardDelta: Equatable, Sendable {
@@ -63,8 +76,13 @@ public struct BoardDelta: Equatable, Sendable {
     public private(set) var removed: Set<String> = []
     /// Per element id, the keys that changed and their new values (nil: the key was removed).
     public private(set) var changed: [String: [String: BoardValue?]] = [:]
+    private var push: BoardPush?
+    /// Elements `push` moved. Their new x isn't in `changed`: each copy is moved from where it has them,
+    /// so an undo snapshot keeps the person's own sideways move.
+    private var pushed: Set<String> = []
 
-    public init(from before: [BoardElement], to after: [BoardElement]) {
+    public init(from before: [BoardElement], to after: [BoardElement], push: BoardPush? = nil) {
+        self.push = push
         let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let afterIDs = Set(after.map(\.id))
         removed = Set(old.keys).subtracting(afterIDs)
@@ -78,6 +96,10 @@ public struct BoardDelta: Equatable, Sendable {
             for key in Set(previous.raw.keys).union(element.raw.keys) where previous.raw[key] != element.raw[key] {
                 keys[key] = .some(element.raw[key])
             }
+            if let push, push.covers(previous), element.x == previous.x + push.distance {
+                keys["x"] = nil
+                pushed.insert(element.id)
+            }
             changed[element.id] = keys
         }
     }
@@ -87,6 +109,9 @@ public struct BoardDelta: Equatable, Sendable {
     public func apply(to elements: inout [BoardElement]) {
         if !removed.isEmpty { elements.removeAll { removed.contains($0.id) } }
         for index in elements.indices {
+            if let push, pushed.contains(elements[index].id), push.covers(elements[index]) {
+                elements[index].x += push.distance
+            }
             guard let keys = changed[elements[index].id] else { continue }
             for (key, value) in keys { elements[index][key] = value }
         }

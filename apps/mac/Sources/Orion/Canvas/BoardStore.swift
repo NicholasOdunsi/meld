@@ -51,6 +51,8 @@ final class BoardStore {
     /// Screens and flows on the server's board: the board last saved, or read.
     @ObservationIgnored private var savedItems = BoardDesignItems()
     @ObservationIgnored private var itemSending = false
+    /// A save, read or timed retry asked for deletes while the request now running was only restoring.
+    @ObservationIgnored private var itemDeletesDue = false
     @ObservationIgnored private var itemRetry: Task<Void, Never>?
     @ObservationIgnored private var itemAttempt = 0
 
@@ -113,7 +115,7 @@ final class BoardStore {
             // The server's board replaces this one: whatever it shows is not deleted.
             savedItems = currentItems
             items.onBoard(savedItems)
-            await sendItems(deletes: true) // the board is ready; this only finishes what the server owes
+            await sendOwedItems() // the board is ready; this only finishes what the server owes
         case .failed:
             load = .failed
         }
@@ -173,8 +175,13 @@ final class BoardStore {
     func confirmPendingDelete(flowScreens: [String: Set<String>] = [:]) {
         guard let request = pendingDelete else { return }
         pendingDelete = nil
-        delete(request.elementIDs, flowScreens: flowScreens)
-        selection.subtract(request.elementIDs)
+        // A taken screen can also have a frame of its own, which would be left showing a deleted screen.
+        let taken = flowScreens.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let leaving = request.elementIDs.union(elements.filter {
+            !BoardDesignItems(elements: [$0]).screenIDs.isDisjoint(with: taken)
+        }.map(\.id))
+        delete(leaving, flowScreens: flowScreens)
+        selection.subtract(leaving)
     }
 
     func cancelPendingDelete() { pendingDelete = nil }
@@ -191,7 +198,7 @@ final class BoardStore {
 
     /// Frames the app adds itself (finished screens, flow cards). Not an undo step, and every undo
     /// snapshot gets them, so no undo takes them away. Skipped if the board would be too big to save.
-    func place(_ change: (inout [BoardElement]) -> Void) {
+    func place(push: BoardPush? = nil, _ change: (inout [BoardElement]) -> Void) {
         guard canEdit else { return }
         var next = document
         change(&next.elements)
@@ -202,7 +209,7 @@ final class BoardStore {
         }
         // The whole placement (new cards, a Star area hidden, things moved right) goes into every
         // snapshot, so undo never brings back what it replaced.
-        let delta = BoardDelta(from: document.elements, to: next.elements)
+        let delta = BoardDelta(from: document.elements, to: next.elements, push: push)
         history.applyEverywhere(delta)
         if var start = changeStart {
             delta.apply(to: &start)
@@ -211,6 +218,23 @@ final class BoardStore {
         document = next
         sync.edited(at: clock())
         scheduleSave()
+    }
+
+    /// Frames for finished designs the board lacks, leaving off what the person deleted.
+    func missingFrames(screens: [StreamScreen], flows: [StreamFlow]) -> [BoardElement] {
+        // Screens and flows are listed separately, so after undo a flow's screens can show up before
+        // the flow does. Its card is already back: they get no frames of their own meanwhile.
+        let unlisted = currentItems.flowIDs.subtracting(flows.map { $0.id.lowercased() })
+        return BoardScreenFrames.missing(screens: screens, elements: elements, ids: ids, flows: flows)
+            // A screen or flow removed from this board stays removed, even before the stream drops it.
+            .filter { !isDismissed($0) && !items.wasTaken($0, byAnyOf: unlisted) }
+    }
+
+    /// A Star's site flow cards, in place of its area. Things in the way move right.
+    func placeSiteFlows(starID: String, flowIDs: [String]) {
+        guard let next = SiteFlowPlacement.placement(starID: starID, flowIDs: flowIDs, elements: elements, ids: ids)
+        else { return }
+        place(push: next.push) { $0 = next.elements }
     }
 
     func cancelChange() {
@@ -370,7 +394,7 @@ final class BoardStore {
         // Deletes go out only for a board the server has taken. A refused or failed save sends none.
         if let nowSaved {
             savedItems = nowSaved
-            await sendItems(deletes: true)
+            await sendOwedItems()
         }
     }
 
@@ -379,16 +403,26 @@ final class BoardStore {
         Task { [weak self] in await self?.sendItems(deletes: deletes) }
     }
 
-    /// One request at a time, each worked out from the board as it is now.
-    /// `deletes` only right after a save or read. `fromRetry` when called by the retry task itself, which
-    /// must not cancel the task it runs in (the HTTP request would fail at once).
-    private func sendItems(deletes: Bool, fromRetry: Bool = false) async {
-        guard !itemSending, let source else { return }
-        if !fromRetry { itemRetry?.cancel() }
+    /// Right after a save or read: the site is reachable, so retries start over.
+    private func sendOwedItems() async {
+        itemRetry?.cancel()
         itemRetry = nil
+        itemAttempt = 0
+        await sendItems(deletes: true)
+    }
+
+    /// One request at a time, each worked out from the board as it is now.
+    /// `deletes` only after a save or read, and from the retries of one. A request already running picks
+    /// them up. A pending retry is left alone, since this call may not send what it is waiting to send.
+    private func sendItems(deletes: Bool) async {
+        if deletes { itemDeletesDue = true }
+        guard !itemSending, let source else { return }
         itemSending = true
-        defer { itemSending = false }
-        while let batch = items.next(board: currentItems, saved: savedItems, deletes: deletes) {
+        defer {
+            itemSending = false
+            itemDeletesDue = false
+        }
+        while let batch = items.next(board: currentItems, saved: savedItems, deletes: itemDeletesDue) {
             items.sending(batch)
             let ok = await source.setItemsDeleted(
                 roomID: roomID, screenIDs: batch.items.screenIDs.sorted(), flowIDs: batch.items.flowIDs.sorted(),
@@ -403,14 +437,17 @@ final class BoardStore {
     }
 
     private func scheduleItemRetry() {
-        guard itemAttempt < itemRetryDelays.count else { return } // the next edit, save or open tries again
+        // One at a time. Once they run out, the next save or open starts over.
+        guard itemRetry == nil, itemAttempt < itemRetryDelays.count else { return }
         let delay = itemRetryDelays[itemAttempt]
         itemAttempt += 1
         itemRetry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            // A retry is not right after a save, so it sends restores only; a refused delete waits for the next save or open.
-            await self?.sendItems(deletes: false, fromRetry: true)
+            guard !Task.isCancelled, let self else { return }
+            itemRetry = nil
+            // Sends what the last saved board dropped; the server skips anything its board still shows.
+            // Not while this board is loading or conflicted.
+            await sendItems(deletes: load == .ready && !sync.isBlocked)
         }
     }
 
