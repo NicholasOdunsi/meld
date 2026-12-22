@@ -7,13 +7,9 @@ struct WalyPanelAnchor: NSViewRepresentable {
     /// Tests inject this. Production uses whether Orion is the active app.
     var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
 
-    /// True in the running app when Orion is frontmost. Tests usually have no active app,
-    /// so they treat the process as active unless a test injects otherwise.
+    /// True in the running app when Orion is frontmost.
     @MainActor
-    static func orionIsActive() -> Bool {
-        if NSClassFromString("XCTestCase") != nil { return true }
-        return NSApp.isActive
-    }
+    static func orionIsActive() -> Bool { NSApp.isActive }
 
     func makeNSView(context: Context) -> Anchor {
         let anchor = Anchor()
@@ -38,9 +34,12 @@ struct WalyPanelAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         let panel = Panel()
         var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
-        private var available: CGFloat = 0
+        /// The most the capsule may take: the content area less its margins.
+        private var room = CGSize.zero
+        /// What the capsule last asked the window to be.
         private var size = CGSize(width: 210, height: WalyCapsuleLayout.header)
         private var watching = false
+        private var showing = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -55,24 +54,26 @@ struct WalyPanelAnchor: NSViewRepresentable {
             }
             center.addObserver(self, selector: #selector(place),
                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-            center.addObserver(self, selector: #selector(place),
-                               name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+            // macOS posts Space changes only on the workspace's own notification center.
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(place), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
             center.addObserver(self, selector: #selector(place),
                                name: NSApplication.didBecomeActiveNotification, object: nil)
-            center.addObserver(self, selector: #selector(hideForInactive),
+            center.addObserver(self, selector: #selector(hide),
                                name: NSApplication.didResignActiveNotification, object: nil)
             for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
-                center.addObserver(self, selector: #selector(hidePanel), name: name, object: window)
+                center.addObserver(self, selector: #selector(hide), name: name, object: window)
             }
             place()
         }
 
         func detach() {
             NotificationCenter.default.removeObserver(self)
-            hidePanel()
+            NSWorkspace.shared.notificationCenter.removeObserver(self)
+            hide()
             if panel.parent != nil { panel.parent?.removeChildWindow(panel) }
             panel.contentView = nil
-            available = 0
+            room = .zero
             watching = false
         }
 
@@ -106,43 +107,50 @@ struct WalyPanelAnchor: NSViewRepresentable {
         }
 
         func refresh() {
-            guard available > 0, let controller = panel.controller,
+            guard room != .zero, let controller = panel.controller,
                   let host = panel.contentView as? CapsuleHost else { return }
             host.show(capsule(controller))
         }
 
         private func capsule(_ controller: WalyController) -> AnyView {
             AnyView(
-                WalyCapsule(controller: controller, available: available)
-                    .fixedSize()
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] value in
-                        self?.contentChanged(to: value)
-                    }
+                WalyCapsule(controller: controller, room: room,
+                            resize: { [weak self] value in
+                                self?.size = value
+                                self?.resize()
+                            },
+                            moved: { [weak self] in
+                                DispatchQueue.main.async { self?.panel.invalidateShadow() }
+                            })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             )
         }
 
-        @objc private func hidePanel() { panel.orderOut(nil) }
-
-        /// Hide without tearing the capsule down, so the draft, chat and jobs survive.
-        @objc private func hideForInactive() { panel.orderOut(nil) }
+        /// Every way the capsule goes away comes through here. The draft, chat and jobs survive,
+        /// but the microphone must not stay on behind a capsule nobody can see.
+        @objc private func hide() {
+            panel.orderOut(nil)
+            guard showing else { return }
+            showing = false
+            panel.controller?.applicationResignedActive()
+        }
 
         @objc func place() {
             guard let window, !window.isMiniaturized, window.isOnActiveSpace, isActive(),
                   let controller = panel.controller else {
-                panel.orderOut(nil)
+                hide()
                 return
             }
             let content = window.contentView?.bounds ?? window.frame
-            let width = max(0, content.width - 24)
-            if available != width {
-                available = width
+            room = CGSize(width: max(0, content.width - 24), height: max(0, content.height - 24))
+            // The same host is kept across sizes, so the cursor and scroll position stay put.
+            if let host = panel.contentView as? CapsuleHost {
+                host.show(capsule(controller))
+            } else {
                 let host = CapsuleHost()
                 host.appearance = NSAppearance(named: .darkAqua)
                 host.show(capsule(controller))
                 panel.contentView = host
-            } else {
-                refresh()
             }
             if panel.parent !== window {
                 panel.parent?.removeChildWindow(panel)
@@ -150,15 +158,13 @@ struct WalyPanelAnchor: NSViewRepresentable {
             }
             resize()
             panel.orderFront(nil)
+            if !showing {
+                showing = true
+                controller.applicationBecameActive()
+            }
             watch()
             panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
                              request: controller.focusRequest, active: isActive())
-        }
-
-        /// Grow and shrink at once. The content stays pinned to the top so the corners stay round.
-        private func contentChanged(to value: CGSize) {
-            size = value
-            resize()
         }
 
         private func resize() {
@@ -172,6 +178,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
             panel.setFrame(frame, display: true)
             panel.contentView?.needsLayout = true
             panel.contentView?.layoutSubtreeIfNeeded()
+            panel.invalidateShadow()
         }
     }
 
@@ -276,7 +283,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
                     controller?.sendDraft()
                     return
                 case .expand:
-                    Task { await controller?.expandChat() }
+                    Task { await controller?.toggleChat() }
                     return
                 case .list:
                     if controller?.jobs.running.isEmpty == false {

@@ -404,13 +404,6 @@ struct WorkspaceScreen: View {
                 await send(session, false)
             }
         }
-        // Orion went to the background: hide is the panel's job. Keep the words and circles as the draft.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            waly.applicationResignedActive()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            waly.applicationBecameActive()
-        }
         .onChange(of: waly.state) { _, state in
             Self.presentPendingQuestion(model: model, waly: waly, state: state)
         }
@@ -538,17 +531,18 @@ struct WorkspaceScreen: View {
                     waly.note(question.message)
                 }
             }
+            func choose(_ title: String, _ run: @escaping @MainActor (Int) async -> Void) {
+                model.walyQuestion = nil
+                waly.prompt = nil
+                waly.noteAnswer(title)
+                waly.beginSetup(run)
+            }
             waly.prompt = WalyController.WalyPrompt(
                 message: question.message, acceptTitle: question.button, declineTitle: question.decline,
-                accept: {
-                    model.walyQuestion = nil
-                    waly.prompt = nil
-                    waly.beginSetup(question.accept)
-                },
-                decline: {
-                    model.walyQuestion = nil
-                    waly.prompt = nil
-                    waly.beginSetup(question.answer)
+                accept: { choose(question.button, question.accept) },
+                decline: { choose(question.decline, question.answer) },
+                others: question.others.map { other in
+                    WalyController.WalyAnswer(title: other.title) { choose(other.title, other.choose) }
                 })
             Task { await waly.expandChat(focus: false) }
             return

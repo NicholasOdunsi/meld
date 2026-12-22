@@ -69,12 +69,8 @@ enum WalyAgent {
             guard !waly.isStopped(session) else { return true }
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
-            var message = question
-            if answers.count > 2 {
-                message += "\n\nYou can also say: \(answers[2])"
-            }
-            let ask = WorkspaceModel.WalyQuestion(
-                message: message, button: primary, decline: secondary,
+            var ask = WorkspaceModel.WalyQuestion(
+                message: question, button: primary, decline: secondary,
                 accept: { next in
                     await resume(answer: primary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
@@ -88,6 +84,14 @@ enum WalyAgent {
                                  history: stop.history, budget: stop.budget)
                 }
             )
+            ask.others = answers.dropFirst(2).map { title in
+                (title: title, choose: { next in
+                    await resume(answer: title, request: request, session: next, roomID: roomID,
+                                 projectID: projectID, frame: frame, model: model, waly: waly,
+                                 circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
+                                 history: stop.history, budget: stop.budget)
+                })
+            }
             WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
             return true
         }

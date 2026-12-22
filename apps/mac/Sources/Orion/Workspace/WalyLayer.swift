@@ -64,6 +64,12 @@ struct WalyInputObserver: NSViewRepresentable {
                 detector.interrupt()
                 return false
             }
+            // A click or a move in the capsule's own window is for the capsule's buttons and text.
+            // It is never a circle on the canvas, and its coordinates are not the workspace's.
+            if fromCapsule, event.type != .flagsChanged, event.type != .keyDown {
+                if event.type != .mouseMoved { detector.interrupt() }
+                return false
+            }
             let point = convert(event.locationInWindow, from: nil)
             switch event.type {
             case .flagsChanged:
@@ -85,13 +91,15 @@ struct WalyInputObserver: NSViewRepresentable {
                     controller?.pointer = point
                 }
                 if trackStroke(event.type, at: point) { return true }
-                if event.type == .keyDown, event.keyCode == 53, escape?() == true { return true }
+                // Esc cancels an unfinished Japanese or Chinese composition. Leave it to that text.
+                let composing = (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+                if event.type == .keyDown, event.keyCode == 53, !composing, escape?() == true { return true }
                 if event.type == .keyDown,
                    let command = WalyCapsuleKeys.command(keyCode: event.keyCode, modifiers: event.modifierFlags,
                                                          editing: false, marked: false) {
                     switch command {
                     case .expand:
-                        Task { await controller?.expandChat() }
+                        Task { await controller?.toggleChat() }
                         return true
                     case .list:
                         if controller?.jobs.running.isEmpty == false {

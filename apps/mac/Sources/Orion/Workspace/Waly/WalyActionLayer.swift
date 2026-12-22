@@ -149,15 +149,26 @@ struct WalyActionLayer: View {
                 Button(question.button) {
                     model.walyQuestion = nil
                     waly.clearPrompt()
+                    waly.noteAnswer(question.button)
                     waly.beginSetup(question.accept)
                 }
                 .buttonStyle(.borderedProminent)
                 Button(question.decline) {
                     model.walyQuestion = nil
                     waly.clearPrompt()
+                    waly.noteAnswer(question.decline)
                     waly.beginSetup(question.answer)
                 }
                 .buttonStyle(.bordered)
+                ForEach(question.others, id: \.title) { other in
+                    Button(other.title) {
+                        model.walyQuestion = nil
+                        waly.clearPrompt()
+                        waly.noteAnswer(other.title)
+                        waly.beginSetup(other.choose)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         } else if model.walyDocUndo != nil {
             Button("Undo") {

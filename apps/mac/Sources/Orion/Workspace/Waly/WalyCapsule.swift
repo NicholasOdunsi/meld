@@ -4,19 +4,53 @@ import SwiftUI
 
 struct WalyCapsule: View {
     let controller: WalyController
-    let available: CGFloat
+    /// The most room the capsule may take: Orion's content area less the margins.
+    let room: CGSize
+    /// Sets the size of the window around the capsule.
+    let resize: @MainActor (CGSize) -> Void
+    /// Called on every frame of a size change.
+    var moved: @MainActor () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var zoom
     @State private var spoken = ""
     @FocusState private var editing: Bool
     @State private var selection: TextSelection?
+    /// Natural heights, measured at the width the capsule is going to.
+    @State private var bodyHeight: CGFloat = 0
+    @State private var historyHeight: CGFloat = 0
+    @State private var composerHeight: CGFloat = 0
+    @State private var replyTextHeight: CGFloat = 0
+    @State private var questionHeight: CGFloat = 0
+    /// The size on screen. It glides to the target once the window has room for it.
+    @State private var shown: CGSize?
+    /// The size last asked of the window.
+    @State private var held = CGSize.zero
+    @State private var turn = 0
 
     private let accent = OrionColor.dayBreakBlue.color
     private let dim = Color.white.opacity(0.13)
+    private let quiet = Color.white.opacity(0.65)
+    /// One side margin for the header, the messages, the answers and the text field.
+    private let inset = WalyCapsuleLayout.inset
+    /// The space between a box's edge and the text in it.
+    private let pad = WalyCapsuleLayout.boxPadding
+
+    private struct Fit: Equatable {
+        let target: CGSize
+        let room: CGSize
+    }
 
     private var partial: String {
         guard controller.state.isListening, controller.state != .summoned else { return "" }
         return controller.listener.transcript.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// What Waly is waiting to have answered, if anything.
+    private var question: String? {
+        if let prompt = controller.prompt { return prompt.message }
+        guard let reply = controller.reply, reply.style == .bubble, !controller.resultIsShowing else { return nil }
+        let waiting = controller.state == .needsYou && controller.expression != .error
+        return waiting || reply.text.hasSuffix("?") ? reply.text : nil
     }
 
     var body: some View {
@@ -25,54 +59,43 @@ struct WalyCapsule: View {
                                      list: controller.listOpen, hasItems: !items.isEmpty)
         let words = controller.finishing ? "Finishing…"
             : spoken.isEmpty ? (controller.state == .summoned ? "Preparing…" : "Listening…") : spoken
-        let transcript = WalyCapsuleLayout.Transcript(words, available: available)
-        let width = controller.reply != nil && mode != .chat && mode != .listening
-            ? min(available, max(mode.width(transcript: transcript, available: available), 360))
-            : mode.width(transcript: transcript, available: available)
-        let shape = RoundedRectangle(cornerRadius: mode == .idle || mode == .listening ? 29 : 25, style: .continuous)
+        let transcript = WalyCapsuleLayout.Transcript(words, available: room.width)
+        let talking = controller.reply != nil || controller.prompt != nil
+        let width = talking && mode != .chat && mode != .listening
+            ? min(room.width, max(mode.width(transcript: transcript, available: room.width), 360))
+            : mode.width(transcript: transcript, available: room.width)
+        let most = max(0, room.height - WalyCapsuleLayout.header)
+        let below = min(bodyHeight, most)
+        let target = CGSize(width: width, height: WalyCapsuleLayout.header + below)
+        let size = shown ?? target
+        let shape = RoundedRectangle(cornerRadius: size.height <= WalyCapsuleLayout.header ? 29 : 25, style: .continuous)
         VStack(spacing: 0) {
             header(mode, words: words, fade: transcript.fadesLeadingEdge)
                 .frame(height: WalyCapsuleLayout.header)
-            VStack(spacing: 0) {
-                if mode == .chat {
-                    chat.transition(reveal)
-                } else if mode.busy {
-                    summary(items, expanded: mode == .list)
-                    if mode == .list {
-                        workList(items).transition(reveal)
-                    }
-                }
+            // It only scrolls when Orion's window is too short for what is below the header.
+            ScrollView {
+                content(mode, items: items)
+                    .frame(width: width)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
-            .frame(height: mode.depth(itemCount: items.count) + (mode == .chat && controller.prompt != nil ? 36 : 0), alignment: .top)
-            if WalyCapsuleLayout.showsReply(mode: mode, chatOpen: controller.chatOpen, hasReply: controller.reply != nil),
-               let reply = controller.reply {
-                Button {
-                    if controller.resultIsShowing { controller.openResult() }
-                    else { Task { await controller.expandChat() } }
-                } label: {
-                    ScrollView {
-                        WalyBubble(text: reply.text).multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 20).padding(.bottom, 14)
-                    }
-                    .frame(maxHeight: WalyCapsuleLayout.replyHeight)
-                }
-                .onHover { controller.setResultHover($0) }
-                .onDisappear { controller.setResultHover(false) }
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.never)
+            .frame(width: width, height: below)
+            .modifier(EdgeFade(bottom: bodyHeight > most))
         }
-        .frame(width: width)
-        .font(.system(size: 14, weight: .medium))
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .font(WalyCapsuleLayout.bodyFont)
         .foregroundStyle(.white)
         .buttonStyle(.plain)
         .tint(accent)
         .background(OrionColor.black.color)
         .clipShape(shape)
         .overlay(shape.strokeBorder(dim))
+        .modifier(EveryFrame(size: size, action: moved))
         .preferredColorScheme(.dark)
-        // The panel grows at once. Animating width or mode inside that window drops the capsule, then lifts it.
-        .animation(nil, value: width)
-        .animation(nil, value: mode)
+        .onChange(of: Fit(target: target, room: room), initial: true) { old, new in
+            glide(to: new.target, duration: mode == .listening ? 0.29 : 0.46, instant: old.room != new.room)
+        }
         .onChange(of: mode) {
             editing = mode == .chat
             if mode != .list { controller.listOpen = false }
@@ -90,9 +113,29 @@ struct WalyCapsule: View {
         }
     }
 
-    private var reveal: AnyTransition {
-        still ? .identity : .offset(y: -11).combined(with: .opacity)
-            .animation(.easeOut(duration: 0.32).delay(0.13))
+    /// Grow the window first, glide inside it pinned to the top, and only then shrink the window.
+    private func glide(to next: CGSize, duration: Double, instant: Bool) {
+        turn += 1
+        let current = turn
+        let jump = instant || still || shown == nil
+        Task { @MainActor in
+            guard current == turn else { return }
+            if jump {
+                shown = next
+                held = next
+                resize(next)
+                return
+            }
+            held = CGSize(width: max(held.width, next.width), height: max(held.height, next.height))
+            resize(held)
+            withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: duration), completionCriteria: .removed) {
+                shown = next
+            } completion: {
+                guard current == turn else { return }
+                held = next
+                resize(next)
+            }
+        }
     }
 
     private func header(_ mode: WalyCapsuleLayout, words: String, fade: Bool) -> some View {
@@ -100,7 +143,8 @@ struct WalyCapsule: View {
         let stop = listening || mode.busy
         let expand = mode != .chat
         let face: Bloom.Expression = mode.busy && controller.state == .resting ? .working : controller.expression
-        return HStack(spacing: mode.busy ? 20 : 8) {
+        // Working: the three buttons are centred, and in the narrow capsule they reach both margins.
+        return HStack(spacing: mode.busy ? 32 : 8) {
             if mode.busy { voiceButton(mode) }
             Button {
                 if stop { Task { await controller.expandChat() } } else { controller.tap() }
@@ -132,8 +176,8 @@ struct WalyCapsule: View {
                     .transition(still ? .identity : .asymmetric(insertion: .opacity, removal: .scale(scale: 1.12, anchor: .leading).combined(with: .opacity)))
                     .accessibilityLabel(words)
                 } else {
-                    Text("Waly").font(.system(size: 15, weight: .semibold))
-                    Spacer(minLength: 0)
+                    Text("Waly").font(WalyCapsuleLayout.titleFont)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 voiceButton(mode)
                 if listening {
@@ -148,13 +192,13 @@ struct WalyCapsule: View {
             .focusable()
             .accessibilityLabel(expand ? "Expand chat" : "Collapse chat")
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, inset)
     }
 
     private func voiceButton(_ mode: WalyCapsuleLayout) -> some View {
         let stop = mode.busy || mode == .listening
         return roundButton(stop ? "stop.fill" : "mic", mode.busy ? "Stop all tasks" : (stop ? "Stop listening" : "Start listening"),
-                           highlighted: !stop) {
+                           highlighted: !stop && mode != .chat) {
             if mode.busy { controller.stopAllWork() }
             else if stop { Task { await controller.keepListeningAsDraft() } }
             else { controller.tap() }
@@ -165,12 +209,7 @@ struct WalyCapsule: View {
     private func roundButton(_ symbol: String, _ title: String, highlighted: Bool = false,
                              size: CGFloat = 36, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(highlighted ? Color.black : .white)
-                .frame(width: size, height: size)
-                .background(highlighted ? accent : dim, in: Circle())
-                .contentShape(.circle)
+            RoundFace(symbol: symbol, highlighted: highlighted, size: size)
         }
         .help(title).accessibilityLabel(title)
     }
@@ -183,6 +222,110 @@ struct WalyCapsule: View {
                 .shadow(color: accent.opacity(still ? 0 : 0.38), radius: still ? 0 : 7)
                 .scaleEffect(still ? 1 : 0.9 + phase * 0.16)
                 .opacity(still ? 1 : 0.38 + phase * 0.62)
+        }
+    }
+
+    /// Everything under the header. All of its text starts at the same left edge.
+    private func content(_ mode: WalyCapsuleLayout, items: [WalyWorkItem]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if mode == .chat {
+                chat.modifier(Reveal(still: still))
+            } else {
+                if mode.busy {
+                    summary(items, expanded: mode == .list)
+                    if mode == .list {
+                        workList(items).modifier(Reveal(still: still))
+                    }
+                }
+                if controller.prompt != nil
+                    || WalyCapsuleLayout.showsReply(mode: mode, chatOpen: controller.chatOpen, hasReply: controller.reply != nil) {
+                    if let question {
+                        compactQuestion(question, listening: mode == .listening)
+                    } else if let reply = controller.reply {
+                        replyView(reply)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func replyView(_ reply: WalyReply) -> some View {
+        Button {
+            if controller.resultIsShowing { controller.openResult() }
+            else { Task { await controller.expandChat() } }
+        } label: {
+            ScrollView {
+                // The whole reply sets the size, so the capsule opens once while the words type in.
+                Text(reply.text).hidden()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .topLeading) { WalyBubble(text: reply.text) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { replyTextHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.never)
+            .frame(height: min(replyTextHeight, WalyCapsuleLayout.replyHeight))
+            .modifier(EdgeFade(bottom: replyTextHeight > WalyCapsuleLayout.replyHeight))
+            .contentShape(.rect)
+        }
+        .onHover { controller.setResultHover($0) }
+        .onDisappear { controller.setResultHover(false) }
+        .padding(.horizontal, inset).padding(.top, 4).padding(.bottom, inset)
+    }
+
+    /// The question, its answers, and where to type a different one.
+    private func compactQuestion(_ text: String, listening: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // A reason Waly gave just before asking stays above the question.
+            if let reply = controller.reply, controller.prompt != nil, reply.text != text {
+                Text(reply.text).foregroundStyle(quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            questionGroup(text, capped: true)
+            if !listening {
+                Button { Task { await controller.expandChat() } } label: {
+                    Text("Type an answer, or tap ⌥")
+                        .foregroundStyle(quiet)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, pad)
+                        .frame(height: 41)
+                        .modifier(FieldBox(border: dim))
+                        .contentShape(.capsule)
+                }
+                .focusable()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, inset).padding(.top, 4).padding(.bottom, inset)
+    }
+
+    /// What Waly asks, with the ways to answer it directly underneath. In the small capsule a very
+    /// long question scrolls, so the answers stay in view; in the chat the conversation scrolls.
+    private func questionGroup(_ text: String, capped: Bool = false) -> some View {
+        let asked = Text(text).font(WalyCapsuleLayout.questionFont)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 10) {
+            if capped {
+                ScrollView {
+                    asked.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.never)
+                .frame(height: min(questionHeight, WalyCapsuleLayout.replyHeight))
+                .modifier(EdgeFade(bottom: questionHeight > WalyCapsuleLayout.replyHeight))
+            } else {
+                asked
+            }
+            if let prompt = controller.prompt {
+                VStack(spacing: 6) {
+                    ForEach(Array(prompt.answers.enumerated()), id: \.offset) { _, answer in
+                        WalyAnswerButton(answer: answer)
+                    }
+                }
+            }
         }
     }
 
@@ -200,12 +343,15 @@ struct WalyCapsule: View {
         } label: {
             HStack(spacing: 8) {
                 WalyDots(moving: count > 0)
-                Text(title)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
                 if !items.isEmpty {
                     Image(systemName: "chevron.down").font(.caption.bold()).rotationEffect(.degrees(expanded ? 180 : 0))
                 }
             }
-            .frame(maxWidth: .infinity).frame(height: WalyCapsuleLayout.summaryHeight).contentShape(.rect)
+            .font(WalyCapsuleLayout.strongFont)
+            .padding(.horizontal, inset)
+            .frame(height: WalyCapsuleLayout.summaryHeight).contentShape(.rect)
         }
         .disabled(items.isEmpty)
         .focusable()
@@ -219,19 +365,21 @@ struct WalyCapsule: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    HStack(spacing: 9) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: item.symbol)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(item.waiting ? Color.white.opacity(0.45) : accent)
                             .frame(width: 16)
-                        Text(item.title).layoutPriority(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(WalyCapsuleLayout.strongFont)
+                            Text(item.status).font(WalyCapsuleLayout.captionFont)
+                                .foregroundStyle(item.waiting ? Color.white.opacity(0.45) : quiet)
+                        }
                         Spacer(minLength: 0)
-                        Text(item.status).font(.system(size: 12)).foregroundStyle(.white.opacity(item.waiting ? 0.45 : 0.75))
-                            .frame(minWidth: 60, maxWidth: 118, alignment: .trailing)
                     }
-                    .lineLimit(1).frame(height: 28).font(.system(size: 13, weight: .medium))
+                    .lineLimit(1).frame(height: WalyCapsuleLayout.rowHeight)
                     .overlay(alignment: .top) {
-                        if index > 0 { Rectangle().fill(dim).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(dim).frame(height: 1).padding(.leading, 26) }
                     }
                     .help("\(item.title) — \(item.status)")
                     .focusable()
@@ -241,58 +389,217 @@ struct WalyCapsule: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.never)
         .frame(height: WalyCapsuleLayout.rowsHeight(items.count))
-        .padding(.horizontal, 18).padding(.bottom, 12)
+        .padding(.horizontal, inset).padding(.bottom, 10)
     }
 
     private var chat: some View {
-        @Bindable var waly = controller
-        return VStack(spacing: 9) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(waly.messages) { line in
-                        Text(line.text)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, line.fromUser ? 14 : 0)
-                            .padding(.vertical, line.fromUser ? 6 : 0)
-                            .background(line.fromUser ? dim : .clear, in: .rect(cornerRadius: 19))
-                            .frame(maxWidth: .infinity, alignment: line.fromUser ? .trailing : .leading)
-                    }
-                }
-            }
-            .defaultScrollAnchor(.bottom)
-            if let prompt = waly.prompt {
-                HStack(spacing: 8) {
-                    Button(prompt.acceptTitle, action: prompt.accept)
-                        .buttonStyle(.borderedProminent)
-                    Button(prompt.declineTitle, action: prompt.decline)
-                        .buttonStyle(.bordered)
-                }
-            }
-            HStack(spacing: 8) {
-                TextField("", text: $waly.draft, selection: $selection,
-                          prompt: Text("Message Waly").foregroundStyle(.white.opacity(0.65)), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(.white)
-                    .lineLimit(1...4)
-                    .focused($editing)
-                    .modifier(DraftAnchor(enabled: !still, space: zoom))
-                    .task {
-                        editing = true
-                        await Task.yield()
-                        selection = TextSelection(insertionPoint: controller.draft.endIndex)
-                    }
-                roundButton("arrow.up", "Send", highlighted: true, size: 29) { controller.sendDraft() }
-                    .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
-            .background(.white.opacity(0.1), in: .rect(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(editing ? accent : dim))
-            .layoutPriority(1)
+        let asked = question
+        var lines = controller.messages
+        // The open question is drawn with its answers, so it is not also a line above them.
+        if let asked, let index = lines.lastIndex(where: { !$0.fromUser && $0.text == asked }) {
+            lines.remove(at: index)
         }
-        .padding(.horizontal, 13).padding(.bottom, 12).padding(.top, 7)
-        .frame(height: WalyCapsuleLayout.chatHeight + (controller.prompt == nil ? 0 : 36))
+        // The composer stays put; the conversation takes what is left and scrolls.
+        let most = max(0, min(WalyCapsuleLayout.historyHeight,
+                              room.height - WalyCapsuleLayout.header - composerHeight - 4 - 14 - inset))
+        // Turns stand apart. Lines of one turn stay close.
+        let turn: CGFloat = 18
+        let within: CGFloat = 6
+        return VStack(alignment: .leading, spacing: 14) {
+            if !lines.isEmpty || asked != nil {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            message(line)
+                                .padding(.top, index == 0 ? 0 : lines[index - 1].fromUser == line.fromUser ? within : turn)
+                        }
+                        if let asked {
+                            questionGroup(asked)
+                                .padding(.top, lines.last.map { $0.fromUser ? turn : within } ?? 0)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { historyHeight = $0 }
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.never)
+                .frame(height: min(historyHeight, most))
+                .modifier(EdgeFade(top: historyHeight > most))
+            }
+            composer(asked: asked != nil)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+        }
+        .padding(.horizontal, inset).padding(.top, 4).padding(.bottom, inset)
     }
+
+    /// The owner's words sit on the right in a bubble that hugs them; Waly's sit on the left.
+    @ViewBuilder private func message(_ line: WalyController.Message) -> some View {
+        let text = Text(line.text)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        if line.fromUser {
+            text
+                .padding(.horizontal, pad).padding(.vertical, 8)
+                .background(dim, in: .rect(cornerRadius: 16, style: .circular))
+                .frame(maxWidth: WalyCapsuleLayout.bubbleWidth, alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            text
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 28)
+        }
+    }
+
+    private func composer(asked: Bool) -> some View {
+        @Bindable var waly = controller
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("", text: $waly.draft, selection: $selection,
+                      prompt: Text(asked ? "Type your answer" : "Message Waly").foregroundStyle(quiet), axis: .vertical)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.white)
+                .lineLimit(1...4)
+                .padding(.vertical, 6)
+                .focused($editing)
+                .modifier(DraftAnchor(enabled: !still, space: zoom))
+                .task {
+                    editing = true
+                    await Task.yield()
+                    selection = TextSelection(insertionPoint: controller.draft.endIndex)
+                }
+            roundButton("arrow.up", "Send", highlighted: true, size: 29) { controller.sendDraft() }
+                .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.leading, pad).padding(.trailing, 6).padding(.vertical, 6)
+        .modifier(FieldBox(border: editing ? .white.opacity(0.34) : dim))
+    }
+}
+
+private struct RoundFace: View {
+    let symbol: String
+    let highlighted: Bool
+    let size: CGFloat
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        // Only a button that can be pressed carries the accent.
+        let lit = highlighted && enabled
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(lit ? Color.black : .white.opacity(enabled ? 1 : 0.4))
+            .frame(width: size, height: size)
+            .background(lit ? OrionColor.dayBreakBlue.color : Color.white.opacity(0.13), in: Circle())
+            .contentShape(.circle)
+    }
+}
+
+/// One of the answers to a question. They look alike: Waly recommends none of them.
+struct WalyAnswerButton: View {
+    let answer: WalyController.WalyAnswer
+    @State private var hovered = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(answer.title, action: answer.choose)
+            .buttonStyle(Style(hovered: hovered, focused: focused))
+            .onHover { hovered = $0 }
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.return, .space]) { _ in
+                answer.choose()
+                return .handled
+            }
+    }
+
+    private struct Style: ButtonStyle {
+        let hovered: Bool
+        let focused: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            WalyAnswerFace(label: configuration.label, hovered: hovered,
+                           pressed: configuration.isPressed, focused: focused)
+        }
+    }
+}
+
+struct WalyAnswerFace<Label: View>: View {
+    let label: Label
+    var hovered = false
+    var pressed = false
+    var focused = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .circular)
+        label
+            .font(WalyCapsuleLayout.strongFont)
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, WalyCapsuleLayout.boxPadding).padding(.vertical, 8)
+            .background(Color.white.opacity(pressed ? 0.28 : hovered ? 0.17 : 0.06), in: shape)
+            .overlay(shape.strokeBorder(focused ? OrionColor.dayBreakBlue.color : .white.opacity(hovered || pressed ? 0.42 : 0.18),
+                                        lineWidth: focused ? 2 : 1))
+            .contentShape(shape)
+            .scaleEffect(pressed ? 0.98 : 1)
+    }
+}
+
+/// Fades what has scrolled out of sight instead of cutting a line in half.
+private struct EdgeFade: ViewModifier {
+    var top = false
+    var bottom = false
+
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                if top { LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom).frame(height: 24) }
+                Color.white
+                if bottom { LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24) }
+            }
+        }
+    }
+}
+
+/// The composer's box, also used where a question points to it.
+private struct FieldBox: ViewModifier {
+    let border: Color
+    private let shape = RoundedRectangle(cornerRadius: 20, style: .circular)
+
+    func body(content: Content) -> some View {
+        content
+            .background(.white.opacity(0.1), in: shape)
+            .overlay(shape.strokeBorder(border))
+    }
+}
+
+/// The design's entrance for the chat and the list: they drop in just after the capsule starts to open.
+private struct Reveal: ViewModifier {
+    let still: Bool
+    @State private var arrived = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(still || arrived ? 1 : 0)
+            .offset(y: still || arrived ? 0 : -11)
+            .onAppear { withAnimation(.easeOut(duration: 0.32).delay(0.13)) { arrived = true } }
+    }
+}
+
+/// AppKit caches a window's shadow, so it is redrawn on each frame of a glide.
+private struct EveryFrame: ViewModifier, Animatable {
+    var size: CGSize
+    let action: @MainActor () -> Void
+
+    nonisolated var animatableData: CGSize.AnimatableData {
+        get { MainActor.assumeIsolated { size.animatableData } }
+        set { MainActor.assumeIsolated { size.animatableData = newValue; action() } }
+    }
+
+    func body(content: Content) -> some View { content }
 }
 
 /// Three dots, bouncing while work is actually running. Reduce Motion holds them still.

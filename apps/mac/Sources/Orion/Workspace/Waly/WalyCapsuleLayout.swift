@@ -1,5 +1,6 @@
 import AppKit
 import OrionAppCore
+import SwiftUI
 
 struct WalyWorkItem: Identifiable, Equatable {
     let id: Int
@@ -70,21 +71,27 @@ enum WalyCapsuleLayout: Equatable {
         state == .resting && !busy
     }
 
-    static let chatHeight: CGFloat = 178
-    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * 28 }
-
-    func depth(itemCount: Int) -> CGFloat {
-        switch self {
-        case .idle, .listening: 0
-        case .chat: Self.chatHeight
-        case .working: Self.summaryHeight
-        case .list: Self.summaryHeight + Self.rowsHeight(itemCount) + 12
-        }
-    }
+    /// The most the conversation takes above the composer before it scrolls.
+    static let historyHeight: CGFloat = 300
+    static let rowHeight: CGFloat = 40
+    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * rowHeight }
 
     static let summaryHeight: CGFloat = 34
     static let replyHeight: CGFloat = 120
     static let header: CGFloat = 58
+    /// The side margin of everything in the capsule.
+    static let inset: CGFloat = 14
+    /// The space between a box's edge and the text in it.
+    static let boxPadding: CGFloat = 12
+    /// The widest one of the owner's messages gets before it wraps.
+    static let bubbleWidth: CGFloat = 264
+    /// The name and the live words are 15, everything else that is read is 14, small labels are 12.
+    /// Messages are regular; names of things and answers are medium; Waly's question is semibold.
+    static let titleFont = Font.system(size: 15, weight: .semibold)
+    static let bodyFont = Font.system(size: 14)
+    static let strongFont = Font.system(size: 14, weight: .medium)
+    static let questionFont = Font.system(size: 14, weight: .semibold)
+    static let captionFont = Font.system(size: 12)
     static var transcriptFont: NSFont { .systemFont(ofSize: 15, weight: .semibold) }
 
     struct Transcript: Equatable {
@@ -94,7 +101,7 @@ enum WalyCapsuleLayout: Equatable {
         init(_ text: String, available: CGFloat) {
             let measured = ceil((text as NSString).size(withAttributes: [.font: transcriptFont]).width)
             // Bloom, Stop, Send, Expand, insets, gaps and the trailing caret.
-            let desired = measured + 212
+            let desired = measured + 218
             width = min(available, 524, max(250, desired))
             fadesLeadingEdge = desired > width
         }
