@@ -1,6 +1,9 @@
 import type { ActiveTaskLease } from "@meld/contracts";
 
+const MIN_ACK_TIMEOUT_MS = 15_000;
+
 interface HeartbeatCoordinatorOptions {
+  onTimeout(): void;
   intervalMs: number;
   getActiveTasks(): ActiveTaskLease[];
   sendHeartbeat(activeTasks: ActiveTaskLease[]): void;
@@ -9,7 +12,7 @@ interface HeartbeatCoordinatorOptions {
 
 export interface HeartbeatCoordinator {
   start(): void;
-  acknowledge(renewedTasks: ActiveTaskLease[]): void;
+  acknowledge(renewedTasks: ActiveTaskLease[]): boolean;
   stop(): void;
 }
 
@@ -19,6 +22,7 @@ function leaseKey({ taskId, attemptId }: ActiveTaskLease): string {
 
 export function createHeartbeatCoordinator({
   intervalMs,
+  onTimeout,
   getActiveTasks,
   sendHeartbeat,
   onLeaseOmitted,
@@ -35,6 +39,16 @@ export function createHeartbeatCoordinator({
     inFlightSnapshot = getActiveTasks().map(
       ({ taskId, attemptId }) => ({ taskId, attemptId }),
     );
+    function expire(): void {
+      running = false;
+      inFlightSnapshot = undefined;
+      onTimeout();
+    }
+    // Match the gateway's two heartbeat periods. Give a queued ack a poll
+    // cycle before expiring, even if a stall held the event loop past deadline.
+    timer = setTimeout(() => {
+      timer = setTimeout(expire, 250);
+    }, Math.max(MIN_ACK_TIMEOUT_MS, intervalMs * 2));
     sendHeartbeat(inFlightSnapshot);
   }
 
@@ -50,8 +64,9 @@ export function createHeartbeatCoordinator({
     acknowledge(renewedTasks) {
       const sentTasks = inFlightSnapshot;
       if (!running || !sentTasks) {
-        return;
+        return false;
       }
+      clearTimeout(timer);
       inFlightSnapshot = undefined;
 
       const renewed = new Set(renewedTasks.map(leaseKey));
@@ -64,6 +79,7 @@ export function createHeartbeatCoordinator({
       if (running) {
         timer = setTimeout(sendNext, intervalMs);
       }
+      return true;
     },
 
     stop() {

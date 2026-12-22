@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { nodeCommandRunner } from "../launchd/command-runner";
 import type {
   CommandResult,
   CommandRunner,
@@ -783,4 +784,14 @@ describe("keychain credential store", () => {
     expect(String(result)).not.toContain(RUNNER_OUTPUT);
     expect(String(result)).not.toContain(RUNNER_CAUSE);
   });
+});
+
+it("kills a read that is cancelled", async () => {
+  // Stands in for a `security` process stuck behind a Keychain prompt.
+  const runner: CommandRunner = {
+    run: (_command, _args, options) => nodeCommandRunner.run("/bin/sleep", ["30"], options),
+  };
+  const started = performance.now();
+  await expect(new KeychainStore(runner, "device").read(AbortSignal.timeout(100))).rejects.toThrow("Keychain read failed.");
+  expect(performance.now() - started).toBeLessThan(5_000);
 });

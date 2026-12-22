@@ -51,7 +51,7 @@ const EventSchema = z.object({
   event: z.object({ type: z.string(), payload: z.unknown() }),
 });
 
-const TERMINAL = new Map<string, Extract<BuildStatus, "done" | "failed" | "cancelled">>([
+export const TERMINAL = new Map<string, Extract<BuildStatus, "done" | "failed" | "cancelled">>([
   ["completed", "done"], ["failed", "failed"], ["cancelled", "cancelled"],
   ["interrupted", "cancelled"], ["rolled_back", "cancelled"],
 ]);

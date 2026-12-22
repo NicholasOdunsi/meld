@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import {
   DeviceToServerMessageSchema,
   ProviderSetupStageSchema,
@@ -15,14 +16,38 @@ import {
 } from "@meld/contracts";
 import WebSocket, { type RawData } from "ws";
 import type { CredentialStore } from "../pairing/credential-store";
+import { CONNECTOR_VERSION } from "../version";
 import { nextBackoffDelay } from "./backoff";
 import {
   createHeartbeatCoordinator,
   type HeartbeatCoordinator,
 } from "./heartbeat";
 
-const CONNECTOR_VERSION = "meld-connector/0.0.0";
 const REPAIR_REQUIRED = "re-pair required";
+
+const RECONNECT_GRACE_MS = 8_000;
+const MAX_REPLAY_BYTES = 2 * 1024 * 1024;
+const CHECK_MS = 5_000;
+const RESUME_LOG_MS = 30_000;
+/** How long the build engine may still be working after its task lost the gateway. */
+const DETACHED_BUILD_MS = 10 * 60_000;
+/** Long enough to unlock the Keychain if macOS asks. */
+const CREDENTIAL_TIMEOUT_MS = 30_000;
+const SESSION_TIMEOUT_MS = 20_000;
+const PING_INTERVAL_MS = 20_000;
+const PONG_TIMEOUT_MS = 10_000;
+
+function networkSnapshot(): string {
+  try {
+    return Object.entries(networkInterfaces())
+      .flatMap(([name, addresses]) => (addresses ?? [])
+        .filter((address) => !address.internal)
+        .map(({ address }) => name + ":" + address))
+      .sort().join(",");
+  } catch {
+    return "";
+  }
+}
 
 /** The forward-only order the gateway records setup stages in. */
 const SETUP_STAGE_ORDER: readonly ProviderSetupStage[] =
@@ -46,6 +71,9 @@ interface GatewayResponse {
 
 export interface GatewaySocket {
   readonly readyState: number;
+  ping(): void;
+  terminate(): void;
+  on(event: "pong", listener: () => void): this;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   on(event: "message", listener: (data: RawData) => void): this;
@@ -137,6 +165,10 @@ export interface GatewayClientOptions {
   gatewayUrl: string;
   credentialStore: CredentialStore;
   requestedProvider?: Provider;
+  onConnected?(): void;
+  updateRequested?(busy: boolean): boolean;
+  diagnostic?(line: string): void;
+  networkSnapshot?(): string;
   createSocket?: GatewaySocketFactory;
   createProviderSetup(): ProviderSetupLike;
   createTaskExecutor(): TaskExecutorLike;
@@ -153,6 +185,9 @@ type ActiveTaskRun = {
   abortController: AbortController;
   nextSequence: number;
   terminalSent: boolean;
+  // Only provider work with a bounded, complete unacknowledged suffix can resume.
+  replay?: { frames: Map<number, string>; bytes: number };
+  suspended?: NodeJS.Timeout;
   cleanup(): Promise<void>;
   cancel?(): Promise<void>;
 };
@@ -238,11 +273,21 @@ function setupFailure(error: unknown): {
   return { code: "unknown", message: fallbackMessage };
 }
 
+class CredentialTimeout extends Error {}
+
 export class GatewayClient {
   readonly gatewayUrl: string;
   stoppedReason: string | undefined;
 
   private readonly credentialStore: CredentialStore;
+  private drainTimer?: NodeJS.Timeout;
+  private draining = false;
+  private detachedBuildUntil = 0;
+  private readonly updateRequested?: (busy: boolean) => boolean;
+  private onConnected?: () => void;
+  private readonly diagnostic: (line: string) => void;
+  private readonly readNetwork: () => string;
+  private watchdog?: NodeJS.Timeout;
   private readonly createSocket: GatewaySocketFactory;
   private readonly setup: ProviderSetupLike;
   private readonly executor: TaskExecutorLike;
@@ -266,6 +311,10 @@ export class GatewayClient {
   constructor({
     gatewayUrl,
     credentialStore,
+    onConnected,
+    updateRequested,
+    diagnostic = () => undefined,
+    networkSnapshot: readNetwork = networkSnapshot,
     createSocket = defaultSocketFactory,
     createProviderSetup,
     createTaskExecutor,
@@ -276,6 +325,10 @@ export class GatewayClient {
   }: GatewayClientOptions) {
     this.gatewayUrl = gatewayUrl;
     this.credentialStore = credentialStore;
+    this.onConnected = onConnected;
+    this.updateRequested = updateRequested;
+    this.diagnostic = diagnostic;
+    this.readNetwork = readNetwork;
     this.createSocket = createSocket;
     this.setup = createProviderSetup();
     this.executor = createTaskExecutor();
@@ -291,6 +344,16 @@ export class GatewayClient {
     }
 
     this.running = true;
+    if (this.updateRequested) {
+      const check = () => {
+        const busy = this.claiming.size > 0 || this.runs.size > 0 ||
+          performance.now() < this.detachedBuildUntil ||
+          [...this.setups.values()].some((setup) => !setup.settled);
+        this.draining = this.updateRequested!(busy);
+      };
+      check();
+      this.drainTimer = setInterval(check, 1_000);
+    }
     const lifecycle = ++this.lifecycleGeneration;
     this.stoppedReason = undefined;
     this.retryAttempt = 0;
@@ -299,10 +362,11 @@ export class GatewayClient {
 
   stop(): void {
     this.running = false;
+    clearInterval(this.drainTimer);
     this.lifecycleGeneration += 1;
     this.connectionGeneration += 1;
     this.clearRetry();
-    this.stopHeartbeat();
+    this.stopMonitoring();
     this.abortAllRuns();
     this.abortAllSetups();
     this.emittedAttempts.clear();
@@ -311,6 +375,7 @@ export class GatewayClient {
     const socket = this.socket;
     this.socket = undefined;
     if (socket) {
+      this.diagnostic("disconnect stopped");
       this.retireSocket(socket, 1000, "Gateway client stopped");
     }
   }
@@ -321,7 +386,17 @@ export class GatewayClient {
     }
 
     const connection = ++this.connectionGeneration;
-    const credential = await this.credentialStore.read();
+    let credential;
+    try {
+      credential = await this.readCredential();
+    } catch (error) {
+      // Keychain can be temporarily inaccessible on wake.
+      if (this.isCurrentConnection(lifecycle, connection)) {
+        this.diagnostic(`disconnect ${error instanceof CredentialTimeout ? "credential-read-timeout" : "credential-read-error"}`);
+        this.scheduleReconnect(lifecycle);
+      }
+      return;
+    }
     if (!this.isCurrentConnection(lifecycle, connection)) {
       return;
     }
@@ -339,6 +414,7 @@ export class GatewayClient {
       });
     } catch {
       if (this.isCurrentConnection(lifecycle, connection)) {
+        this.diagnostic("disconnect socket-create-error");
         this.scheduleReconnect(lifecycle);
       }
       return;
@@ -351,19 +427,71 @@ export class GatewayClient {
 
     this.socket = socket;
     let failed = false;
-    const failConnection = (closeSocket = true): void => {
+    const failConnection = (reason: string): void => {
       if (failed || !this.isCurrentSocket(socket, lifecycle, connection)) {
         return;
       }
       failed = true;
+      this.diagnostic(`disconnect ${reason}`);
 
-      this.stopHeartbeat();
-      this.abortAllRuns();
+      // Losing the gateway ends our build run, not the engine's.
+      if ([...this.runs.values()].some((run) => run.cancel)) {
+        this.detachedBuildUntil = performance.now() + DETACHED_BUILD_MS;
+      }
+      if (reason === "error" || reason === "close" || reason === "pong-timeout") {
+        this.suspendProviderRuns();
+      } else {
+        this.abortAllRuns();
+      }
+      this.stopMonitoring();
       this.abortAllSetups();
       this.claiming.clear();
-      this.retireCurrentSocket(socket, lifecycle, connection, closeSocket);
+      this.retireCurrentSocket(socket, lifecycle, connection, reason !== "close");
       this.scheduleReconnect(lifecycle);
     };
+
+    // Bound the handshake too: an open socket may never receive session.accepted.
+    const started = performance.now();
+    let lastTick = started;
+    let lastPing = started;
+    let pendingPing: number | undefined;
+    let network = this.readNetwork();
+    socket.on("pong", () => {
+      pendingPing = undefined;
+    });
+    this.watchdog = setInterval(() => {
+      // Node's monotonic clock ignores clock edits but, on macOS, keeps running
+      // through sleep. A gap is therefore sleep or a blocked event loop, and
+      // only the gateway can say whether the connection survived it.
+      const now = performance.now();
+      const elapsed = now - lastTick;
+      const resumed = elapsed > CHECK_MS + 1_000;
+      lastTick = now;
+      if (elapsed >= RESUME_LOG_MS) {
+        this.diagnostic(`resume after ${Math.round(elapsed / 1_000)}s, probing`);
+      }
+      if (!this.heartbeat) {
+        // Give a buffered session.accepted a poll cycle after a gap.
+        if (!resumed && now - started >= SESSION_TIMEOUT_MS) failConnection("session-timeout");
+        return;
+      }
+      if (pendingPing !== undefined && !resumed) {
+        if (now - pendingPing >= PONG_TIMEOUT_MS) failConnection("pong-timeout");
+        return;
+      }
+      // Probe on interface changes. A VPN or temporary address can change
+      // without breaking the route, so don't abort healthy active tasks.
+      const current = this.readNetwork();
+      if (!resumed && network === current && now - lastPing < PING_INTERVAL_MS) return;
+      network = current;
+      pendingPing = now;
+      lastPing = now;
+      try {
+        socket.ping();
+      } catch {
+        failConnection("ping-error");
+      }
+    }, CHECK_MS);
 
     socket.on("unexpected-response", (_request, response) => {
       if (!this.isCurrentSocket(socket, lifecycle, connection)) {
@@ -375,10 +503,10 @@ export class GatewayClient {
         this.stopTerminal(REPAIR_REQUIRED);
         return;
       }
-      failConnection();
+      failConnection("unexpected-response");
     });
-    socket.on("error", () => failConnection());
-    socket.on("close", () => failConnection(false));
+    socket.on("error", () => failConnection("error"));
+    socket.on("close", () => failConnection("close"));
     socket.on("message", (data) => {
       if (!this.isCurrentSocket(socket, lifecycle, connection)) {
         return;
@@ -388,14 +516,33 @@ export class GatewayClient {
         if (!this.isCurrentSocket(socket, lifecycle, connection)) {
           return;
         }
-        this.handleMessage(message);
+        this.handleMessage(message, failConnection);
       } catch {
         if (this.isCurrentSocket(socket, lifecycle, connection)) {
           socket.close(1008, "Invalid gateway protocol frame");
-          failConnection();
+          failConnection("invalid-frame");
         }
       }
     });
+  }
+
+  /** Runs before the watchdog starts, so it needs its own limit. */
+  private async readCredential() {
+    const abort = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.credentialStore.read(abort.signal),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new CredentialTimeout());
+            abort.abort();
+          }, CREDENTIAL_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private scheduleReconnect(lifecycle: number): void {
@@ -415,11 +562,12 @@ export class GatewayClient {
 
   private stopTerminal(reason: string): void {
     this.running = false;
+    clearInterval(this.drainTimer);
     this.lifecycleGeneration += 1;
     this.connectionGeneration += 1;
     this.stoppedReason = reason;
     this.clearRetry();
-    this.stopHeartbeat();
+    this.stopMonitoring();
     this.abortAllRuns();
     this.abortAllSetups();
     this.emittedAttempts.clear();
@@ -427,6 +575,7 @@ export class GatewayClient {
     const socket = this.socket;
     this.socket = undefined;
     if (socket) {
+      this.diagnostic("disconnect terminal");
       this.retireSocket(socket, 1008, reason);
     }
     this.onTerminal(reason);
@@ -474,11 +623,13 @@ export class GatewayClient {
     reason?: string,
     closeSocket = true,
   ): void {
+    socket.removeAllListeners?.("pong");
     socket.removeAllListeners?.("message");
     socket.removeAllListeners?.("unexpected-response");
     socket.removeAllListeners?.("close");
     if (closeSocket) {
-      socket.close(code, reason);
+      if (code === undefined) socket.terminate();
+      else socket.close(code, reason);
     }
   }
 
@@ -490,20 +641,73 @@ export class GatewayClient {
     this.retryTimer = undefined;
   }
 
-  private stopHeartbeat(): void {
+  private stopMonitoring(): void {
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
     this.heartbeat?.stop();
     this.heartbeat = undefined;
   }
 
-  /** Aborts every in-flight task and drops it; kills each process group. */
+  private abortRun(run: ActiveTaskRun): void {
+    // Keep emittedAttempts across socket loss. An already streamed attempt
+    // must never launch a second provider process.
+    this.runs.delete(runKey(run));
+    clearTimeout(run.suspended);
+    run.abortController.abort();
+    void run.cleanup().catch(() => undefined);
+  }
+
   private abortAllRuns(): void {
+    for (const run of this.runs.values()) this.abortRun(run);
+  }
+
+  private suspendProviderRuns(): void {
     for (const run of this.runs.values()) {
-      run.abortController.abort();
-      void run.cleanup().catch(() => undefined);
+      if (!run.replay) {
+        this.abortRun(run);
+      } else if (!run.suspended) {
+        // A failed retry must not extend the grace period.
+        run.suspended = setTimeout(() => this.abortRun(run), RECONNECT_GRACE_MS);
+      }
     }
-    this.runs.clear();
-    // `emittedAttempts` is intentionally preserved across a lost socket so a
-    // reconnect does not restart an attempt that already produced events.
+  }
+
+  private resumeRenewedRuns(leases: ActiveTaskLease[]): void {
+    for (const lease of leases) {
+      const run = this.runs.get(runKey(lease));
+      if (!run?.suspended || !run.replay) continue;
+      clearTimeout(run.suspended);
+      run.suspended = undefined;
+      // append_ai_task_event accepts the same sequence and payload twice.
+      for (const frame of run.replay.frames.values()) this.socket?.send(frame);
+    }
+  }
+
+  private sendTaskFrame(run: ActiveTaskRun, message: DeviceToServerMessage): void {
+    if (!run.replay) return this.trySend(message);
+    const key = message.type === "task.event" ? message.sequence : 0;
+    const parsed = DeviceToServerMessageSchema.safeParse(message);
+    if (!parsed.success) {
+      this.diagnostic("task-frame rejected by local schema");
+      this.abortRun(run);
+      return;
+    }
+    const frame = JSON.stringify(parsed.data);
+    run.replay.bytes += Buffer.byteLength(frame);
+    if (run.replay.bytes > MAX_REPLAY_BYTES) {
+      run.replay = undefined;
+      if (run.suspended) return this.abortRun(run);
+    } else {
+      run.replay.frames.set(key, frame);
+    }
+    if (!run.suspended) {
+      try {
+        this.socket?.send(frame);
+      } catch {
+        // Keep the original frame for replay after the close event.
+        this.socket?.terminate();
+      }
+    }
   }
 
   /** Cooperatively aborts every in-flight setup and drops it. */
@@ -544,20 +748,26 @@ export class GatewayClient {
     }));
   }
 
-  private handleMessage(message: ServerToDeviceMessage): void {
+  private handleMessage(message: ServerToDeviceMessage, fail: (reason: string) => void): void {
     switch (message.type) {
       case "session.accepted":
-        this.retryAttempt = 0;
-        this.startHeartbeat(message.heartbeatSeconds);
+        this.diagnostic("connect session.accepted");
+        this.startHeartbeat(message.heartbeatSeconds, fail);
         this.publishProviderStatus();
         return;
 
       case "heartbeat.ack":
-        this.heartbeat?.acknowledge(message.renewedTasks);
+        this.retryAttempt = 0;
+        if (this.heartbeat?.acknowledge(message.renewedTasks)) {
+          this.resumeRenewedRuns(message.renewedTasks);
+          this.onConnected?.();
+          this.onConnected = undefined;
+        }
         return;
 
       case "task.available":
         if (
+          this.draining ||
           this.claiming.has(message.taskId) ||
           [...this.runs.values()].some((run) => run.taskId === message.taskId)
         ) {
@@ -565,6 +775,7 @@ export class GatewayClient {
         }
         this.claiming.add(message.taskId);
         this.send({ type: "task.claim", taskId: message.taskId });
+        this.diagnostic(`task-claim ${message.taskId}`);
         return;
 
       case "task.payload":
@@ -584,8 +795,15 @@ export class GatewayClient {
         return;
       }
 
-      case "task.event_ack":
+      case "task.event_ack": {
+        const replay = this.runs.get(runKey(message))?.replay;
+        const frame = replay?.frames.get(message.sequence);
+        if (replay && frame && message.sequence > 0) {
+          replay.frames.delete(message.sequence);
+          replay.bytes -= Buffer.byteLength(frame);
+        }
         return;
+      }
 
       case "task.terminal_ack":
         this.disposeRun(runKey(message));
@@ -600,6 +818,7 @@ export class GatewayClient {
         return;
 
       case "provider.setup":
+        if (this.draining) return;
         this.startSetupRun(message.requestId, message.provider);
         return;
 
@@ -609,13 +828,14 @@ export class GatewayClient {
     }
   }
 
-  private startHeartbeat(heartbeatSeconds: number): void {
-    this.stopHeartbeat();
+  private startHeartbeat(heartbeatSeconds: number, fail: (reason: string) => void): void {
+    this.heartbeat?.stop();
     this.heartbeat = createHeartbeatCoordinator({
+      onTimeout: () => fail("heartbeat-timeout"),
       intervalMs: heartbeatSeconds * 1_000,
       getActiveTasks: () => this.activeTasks(),
       sendHeartbeat: (activeTasks) => {
-        this.send({
+        this.trySend({
           type: "heartbeat",
           connectorVersion: CONNECTOR_VERSION,
           activeTasks,
@@ -635,8 +855,10 @@ export class GatewayClient {
 
   /** Publishes both providers' status; called after acceptance and setup. */
   private publishProviderStatus(): void {
+    const connection = this.connectionGeneration;
     void this.detectProviders()
       .then((providers) => {
+        if (connection !== this.connectionGeneration) return;
         this.trySend({ type: "provider.status", providers });
       })
       .catch(() => {
@@ -666,6 +888,7 @@ export class GatewayClient {
       abortController,
       nextSequence: 1,
       terminalSent: false,
+      replay: !isBuild && this.heartbeat ? { frames: new Map(), bytes: 0 } : undefined,
       cleanup: isBuild ? async () => {} : () => this.executor.cleanup(message.taskId, message.attemptId),
       cancel: build ? () => build.cancel(message.taskId) : undefined,
     };
@@ -678,7 +901,7 @@ export class GatewayClient {
       const sequence = run.nextSequence;
       run.nextSequence += 1;
       this.emittedAttempts.add(key);
-      this.trySend({ type: "task.event", ...lease, sequence, event });
+      this.sendTaskFrame(run, { type: "task.event", ...lease, sequence, event });
     };
 
     const payload: TaskPayload = {
@@ -697,13 +920,13 @@ export class GatewayClient {
         if (this.runs.get(key) !== run || run.terminalSent) {
           return;
         }
-        // A cancelled, fenced, or socket-lost run has an aborted signal and
+        // A cancelled or fenced run has an aborted signal and
         // must never emit a completion.
         if (abortController.signal.aborted) {
           return;
         }
         run.terminalSent = true;
-        this.trySend({ type: "task.complete", ...lease, result: envelope });
+        this.sendTaskFrame(run, { type: "task.complete", ...lease, result: envelope });
       })
       .catch((error: unknown) => {
         if (this.runs.get(key) !== run || run.terminalSent) {
@@ -721,7 +944,7 @@ export class GatewayClient {
         const { code, message: failMessage } = isBuild
           ? { code: "unknown" as const, message: "Your Mac could not complete this Build mode task." }
           : taskFailure(error);
-        this.trySend({
+        this.sendTaskFrame(run, {
           type: "task.fail",
           ...lease,
           code,
@@ -733,13 +956,8 @@ export class GatewayClient {
   /** Aborts a task run, drops it, and disposes its workspace after settlement. */
   private disposeRun(key: string): void {
     const run = this.runs.get(key);
-    this.runs.delete(key);
     this.emittedAttempts.delete(key);
-    if (!run) {
-      return;
-    }
-    run.abortController.abort();
-    void run.cleanup().catch(() => undefined);
+    if (run) this.abortRun(run);
   }
 
   private startSetupRun(requestId: string, provider: Provider): void {
@@ -779,8 +997,12 @@ export class GatewayClient {
 
     const promise = this.setup
       .connect(provider, onProgress, controller.signal)
-      .then((status) => this.settleSetupComplete(requestId, status))
-      .catch((error: unknown) => this.settleSetupFailed(requestId, error));
+      .then((status) => {
+        if (!record.settled) this.settleSetupComplete(requestId, status);
+      })
+      .catch((error: unknown) => {
+        if (!record.settled) this.settleSetupFailed(requestId, error);
+      });
 
     record.run = { requestId, provider, promise };
     this.setups.set(requestId, record);

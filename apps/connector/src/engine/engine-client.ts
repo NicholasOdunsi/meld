@@ -29,6 +29,13 @@ const FrameSchema = z.discriminatedUnion("_tag", [
   z.object({ _tag: z.literal("Chunk"), requestId: z.number().int().nonnegative(), values: z.array(z.unknown()).max(1_024) }),
 ]);
 
+/** The engine answered and said no, unlike a lost connection or a timeout. */
+export class EngineRejection extends Error {
+  constructor() {
+    super("The build engine rejected the request.");
+  }
+}
+
 type Exit = z.infer<typeof ExitSchema>;
 type Pending = {
   exit(result: Exit): void;
@@ -82,7 +89,7 @@ class EngineConnection {
         exit: (result) => {
           clearTimeout(timer);
           if (result._tag === "Success") resolve(result.value);
-          else reject(new Error("The build engine rejected the request."));
+          else reject(new EngineRejection());
         },
         fail: (error) => { clearTimeout(timer); reject(error); },
       });
