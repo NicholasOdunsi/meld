@@ -398,8 +398,8 @@ struct ShapePanel: View {
 
     private func deleteSelection() {
         let selection = store.selection
-        store.edit { BoardEditing.delete(selection, in: &$0, ids: store.ids) }
-        store.select([])
+        store.requestDelete(selection)
+        if store.pendingDelete == nil { store.select([]) }
     }
 
     /// One undo step, through the same move the arrow keys use. Ignored once another element is selected.
