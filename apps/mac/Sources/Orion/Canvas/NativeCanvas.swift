@@ -81,12 +81,19 @@ struct NativeCanvasHost: View {
     /// The website places every built design that isn't on the board yet. With the
     /// native board on, that page isn't mounted, so the Mac does it.
     private func placeMissingDesigns(in store: BoardStore) {
+        if let stream = frame.visibleStream, stream.roomID == store.roomID {
+            store.noteServerLive(BoardDesignItems(
+                screenIDs: Set(stream.screens.map { $0.id.lowercased() }),
+                flowIDs: Set(stream.flows.map { $0.id.lowercased() })))
+        }
         guard store.load == .ready, store.canEdit else { return }
         let added = BoardScreenFrames.missing(
             screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids,
             flows: frame.visibleStream?.flows ?? [])
+            // A screen or flow removed from this board stays removed, even before the stream drops it.
+            .filter { !store.isDismissed($0) }
         guard !added.isEmpty else { return }
-        store.edit { $0.append(contentsOf: added) }
+        store.place { $0.append(contentsOf: added) }
     }
 
     /// Changes when a Star's site flows arrive, or a Star area's site starts running.
@@ -113,10 +120,10 @@ struct NativeCanvasHost: View {
         let siteFlows = stream.flows.filter { $0.kind == .site }
         let stars = Set(siteFlows.compactMap { $0.starID?.lowercased() })
         for star in stars.sorted() {
-            let ids = siteFlows.filter { $0.starID?.lowercased() == star }.map(\.id)
+            let ids = siteFlows.filter { $0.starID?.lowercased() == star && !store.isDismissed(flowID: $0.id) }.map(\.id)
             guard let next = SiteFlowPlacement.place(starID: star, flowIDs: ids, elements: store.elements, ids: store.ids)
             else { continue }
-            store.edit { $0 = next }
+            store.place { $0 = next }
         }
     }
 

@@ -72,6 +72,7 @@ struct NativeCanvasView: View {
             revealPromoted()
         }
         .onDisappear {
+            store.cancelPendingDelete()
             Task { await store.flushSave() }
             live.sleep()
         }
@@ -104,6 +105,7 @@ struct NativeCanvasView: View {
             BoardTextEditor(store: store, interaction: interaction)
             BoardChrome(store: store, interaction: interaction, onImage: pickImage, frame: frame, onPlayApp: wholeAppPlay)
             StarPreviewLayer(store: store, frame: frame)
+            FlowDeleteCover(store: store, frame: frame)
         }
         .background(OrionColorRole.canvas.resolve(in: scheme))
         .clipped()

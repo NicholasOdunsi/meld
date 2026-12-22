@@ -781,7 +781,18 @@ export async function createSupabaseRoomBackend(): Promise<RoomBackend> {
       );
       await repository.deleteRoom(input.roomId);
       if (storagePaths.length > 0) {
-        await attachmentStorage().remove(storagePaths);
+        // The room is already gone, so a failed cleanup must not fail the delete; it leaves
+        // orphaned files, which are logged so they can be found and removed.
+        const removed = await attachmentStorage()
+          .remove(storagePaths)
+          .catch((error: unknown) => ({ error }));
+        if (removed.error) {
+          console.error("deleteRoom attachment cleanup failed", {
+            roomId: input.roomId,
+            storagePaths,
+            error: removed.error,
+          });
+        }
       }
     },
 

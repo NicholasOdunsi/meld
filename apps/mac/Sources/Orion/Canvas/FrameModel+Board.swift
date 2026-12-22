@@ -6,6 +6,8 @@ import OrionAppCore
 protocol BoardSource: AnyObject {
     func readBoard(roomID: String) async -> BoardReadResult
     func saveBoard(roomID: String, expectedRevision: Int, document: Data) async -> BoardSaveResult
+    /// Removes (or restores) design screens and flows whose frames left (or came back to) the board.
+    func setItemsDeleted(roomID: String, screenIDs: [String], flowIDs: [String], deleted: Bool) async -> Bool
 }
 
 /// The page already open for this project does the reading and saving, through the
@@ -27,6 +29,11 @@ extension FrameModel: BoardSource {
             arguments: ["roomId": roomID, "expectedRevision": expectedRevision, "document": String(decoding: document, as: UTF8.self)]
         )
         return reply.map(BoardSaveResult.parse) ?? .failed
+    }
+
+    /// The page has no handler for this; only the site's route does. The store tries again later.
+    func setItemsDeleted(roomID: String, screenIDs: [String], flowIDs: [String], deleted: Bool) async -> Bool {
+        false
     }
 
     /// No answer from the page (another chat showing, or the page reloading) is `.pending`,
