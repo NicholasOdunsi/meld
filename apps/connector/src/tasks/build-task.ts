@@ -5,8 +5,8 @@ import { BuildTaskContextSchema, isBuildProvider, type BuildEvent, type BuildPro
 import { z } from "zod";
 import type { ManagedFileSystem } from "../config/connector-config";
 import type { ConnectorPaths } from "../config/paths";
-import { approvalId, BuildProjection } from "../engine/build-projection";
-import type { BuildModel, EngineClient } from "../engine/engine-client";
+import { approvalId, BuildProjection, TERMINAL } from "../engine/build-projection";
+import { EngineRejection, type BuildModel, type EngineClient } from "../engine/engine-client";
 import type { CommandRunner } from "../launchd/command-runner";
 import { RELEASES } from "../providers/release-manifest";
 import type { TaskEmit, TaskPayload } from "../transport/gateway-client";
@@ -14,6 +14,7 @@ import type { TaskEmit, TaskPayload } from "../transport/gateway-client";
 const LocalProjectSchema = z.object({ root: z.string().refine(path.isAbsolute), baseRef: z.string().min(1) });
 const LocalTurnSchema = z.object({ branch: z.string(), runId: z.string().optional() });
 const RunSchema = z.object({ id: z.string(), userMessageId: z.string().nullish() });
+const RunStatusSchema = RunSchema.extend({ status: z.string() });
 const RuntimeRequestSchema = z.object({ id: z.string(), status: z.string() });
 
 type LocalProject = z.infer<typeof LocalProjectSchema>;
@@ -35,6 +36,8 @@ function commandId(key: string): string {
 
 export class BuildTaskRunner {
   private readonly running = new Map<string, RunningTurn>();
+  /** Turns we stopped following before the engine finished them. */
+  private readonly detached = new Map<string, RunningTurn>();
   private readonly reservedBranches = new Map<string, Set<string>>();
 
   constructor(private readonly deps: {
@@ -42,6 +45,8 @@ export class BuildTaskRunner {
     fileSystem: ManagedFileSystem;
     runner: CommandRunner;
     getEngine(): Promise<Engine>;
+    /** Unlike getEngine, never starts one. */
+    engineRunning(): boolean;
   }) {}
 
   async execute(payload: TaskPayload, signal: AbortSignal | undefined, emit: TaskEmit): Promise<BuildTaskResult> {
@@ -79,6 +84,27 @@ export class BuildTaskRunner {
     await turn.dispatching?.catch(() => {});
     const runId = turn.runId ?? await this.findRun(engine, turn.threadId, taskId);
     if (runId) await engine.interruptBuild({ commandId: commandId(`${taskId}:cancel`), threadId: turn.threadId, runId });
+  }
+
+  /** Whether stopping the engine now would kill a build. Throws if it can't tell. */
+  async hasActiveBuild(): Promise<boolean> {
+    if (this.running.size > 0) return true;
+    if (!this.deps.engineRunning()) return false;
+    for (const [taskId, turn] of this.detached) {
+      const engine = await this.deps.getEngine();
+      let runs: z.infer<typeof RunStatusSchema>[] = [];
+      try {
+        const projection = await engine.getThreadProjection(turn.threadId);
+        runs = z.object({ runs: z.array(RunStatusSchema) }).parse(projection).runs;
+      } catch (error) {
+        // The engine doesn't know the thread, so the build never started.
+        if (!(error instanceof EngineRejection) || turn.runId) throw error;
+      }
+      const run = runs.find((item) => item.id === turn.runId || item.userMessageId === taskId);
+      if (run && !TERMINAL.has(run.status)) return true;
+      this.detached.delete(taskId);
+    }
+    return false;
   }
 
   private async link(engine: Engine, taskId: string, context: Extract<BuildTaskContext, { kind: "code_link" }>, signal?: AbortSignal) {
@@ -170,6 +196,7 @@ export class BuildTaskRunner {
     if (!project) throw new Error("The linked code is unavailable on this Mac.");
     const running: RunningTurn = { threadId };
     this.running.set(taskId, running);
+    let finished = false;
     try {
       let state = await this.read(stateFile, LocalTurnSchema);
       const title = context.text.trim().split("\n", 1)[0]!.slice(0, 120);
@@ -214,6 +241,7 @@ export class BuildTaskRunner {
             }
             for (const event of projection.read(item)) emit(event);
             if (projection.terminal) {
+              finished = true;
               if (projection.terminal.status === "done") {
                 // The engine creates the worktree after launch, so the events may never carry its path.
                 const worktree = projection.worktreePath ?? await this.worktreeOf(engine, threadId);
@@ -238,6 +266,8 @@ export class BuildTaskRunner {
       throw new Error("The build engine connection was lost.");
     } finally {
       this.running.delete(taskId);
+      if (finished) this.detached.delete(taskId);
+      else if (running.dispatching || running.runId) this.detached.set(taskId, running);
     }
   }
 

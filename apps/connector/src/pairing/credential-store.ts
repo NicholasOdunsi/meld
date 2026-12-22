@@ -5,7 +5,7 @@ export interface DeviceCredential {
 
 export interface CredentialStore {
   save(credential: DeviceCredential): Promise<void>;
-  read(): Promise<DeviceCredential | null>;
+  read(signal?: AbortSignal): Promise<DeviceCredential | null>;
   delete(): Promise<void>;
   probe(): Promise<boolean>;
 }

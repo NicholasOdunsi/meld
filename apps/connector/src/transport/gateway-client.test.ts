@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { updateDrain, updateProbe } from "../update-probe";
 import { EventEmitter } from "node:events";
 import type {
   ActiveTaskLease,
@@ -30,6 +34,7 @@ import {
 
 const DEVICE_ID = "40000000-0000-0000-0000-000000000001";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_TASK_ID = "77777777-7777-4777-8777-777777777777";
 const ATTEMPT_ID = "22222222-2222-4222-8222-222222222222";
 const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
 
@@ -91,6 +96,20 @@ function taskPayloadMessage(
   };
 }
 
+function buildPayloadMessage(): Extract<ServerToDeviceMessage, { type: "task.payload" }> {
+  return {
+    ...taskPayloadMessage(),
+    context: {
+      kind: "build_turn",
+      starTaskId: TASK_ID,
+      sourceMessageId: REQUEST_ID,
+      projectId: OTHER_TASK_ID,
+      engineProjectId: "project",
+      text: "Build it",
+    },
+  };
+}
+
 class RecordingSocket extends EventEmitter implements GatewaySocket {
   readonly sent: DeviceToServerMessage[] = [];
   readonly closeCalls: Array<{
@@ -98,6 +117,10 @@ class RecordingSocket extends EventEmitter implements GatewaySocket {
     reason: string | undefined;
   }> = [];
   readyState = 1;
+  ping = vi.fn();
+  terminate = vi.fn(() => {
+    this.readyState = 3;
+  });
 
   constructor(
     readonly url: string,
@@ -230,6 +253,8 @@ async function credentialStore(): Promise<MemoryCredentialStore> {
   return store;
 }
 
+const noEngine = { hasActiveBuild: async () => false, stop: async () => undefined };
+
 interface Harness {
   client: GatewayClient;
   sockets: ReturnType<typeof recordingSocketFactory>;
@@ -237,6 +262,8 @@ interface Harness {
   executor: ReturnType<typeof fakeTaskExecutor>;
   detectProviders: ReturnType<typeof vi.fn>;
 }
+
+const clients = new Set<GatewayClient>();
 
 async function makeClient(
   overrides: Partial<GatewayClientOptions> = {},
@@ -249,6 +276,7 @@ async function makeClient(
   const client = new GatewayClient({
     gatewayUrl: "ws://127.0.0.1:8787/ws",
     credentialStore: await credentialStore(),
+    networkSnapshot: () => "wifi",
     createSocket: sockets.create,
     requestedProvider: "codex",
     createProviderSetup: () => setup.setup,
@@ -256,6 +284,7 @@ async function makeClient(
     detectProviders,
     ...overrides,
   });
+  clients.add(client);
   return { client, sockets, setup, executor, detectProviders };
 }
 
@@ -266,6 +295,8 @@ async function flush(): Promise<void> {
 }
 
 afterEach(() => {
+  for (const client of clients) client.stop();
+  clients.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -336,6 +367,298 @@ describe("GatewayClient lifecycle", () => {
     expect(sockets.last().headers.authorization).toBe(
       `Device ${DEVICE_ID}.current_secret`,
     );
+  });
+
+  it("confirms the startup challenge only after a real heartbeat round trip", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "meld-update-"));
+    try {
+      const token = join(root, "update-token");
+      const ack = join(root, "update-ack");
+      expect(updateProbe(root)).toBeUndefined();
+      writeFileSync(token, "previous");
+      const stale = updateProbe(root);
+      writeFileSync(token, "current");
+      stale?.();
+      expect(existsSync(ack)).toBe(false);
+
+      const { client, sockets } = await makeClient({ onConnected: updateProbe(root) });
+      await client.start();
+      const socket = sockets.last();
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 1 });
+      expect(existsSync(ack)).toBe(false);
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      expect(readFileSync(ack, "utf8")).toBe("current");
+      rmSync(ack);
+      await vi.advanceTimersByTimeAsync(1_000);
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+      expect(existsSync(ack)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps claiming while busy and pauses only once it reports idle", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "meld-drain-"));
+    try {
+      const request = join(root, "update-drain");
+      const status = () => readFileSync(join(root, "update-state"), "utf8");
+      const { client, sockets } = await makeClient({ updateRequested: updateDrain(root, noEngine) });
+      await client.start();
+      const socket = sockets.last();
+      socket.emitMessage({ type: "task.available", taskId: TASK_ID });
+      writeFileSync(request, `${process.pid}:update`);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(status()).toMatch(/:busy$/);
+      socket.emitMessage(taskPayloadMessage());
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(status()).toMatch(/:busy$/);
+
+      // A build waiting for approval finishes only if its approval is claimed.
+      socket.emitMessage({ type: "task.available", taskId: OTHER_TASK_ID });
+      expect(socket.sentOfType("task.claim")).toHaveLength(2);
+      socket.emitMessage({ type: "task.claim_rejected", taskId: OTHER_TASK_ID, reason: "claim_lost" });
+
+      socket.emitMessage({ type: "task.terminal_ack", taskId: TASK_ID, attemptId: ATTEMPT_ID, status: "completed" });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(status()).toMatch(/:idle$/);
+      socket.emitMessage({ type: "task.available", taskId: TASK_ID });
+      expect(socket.sentOfType("task.claim")).toHaveLength(2);
+      rmSync(request);
+      await vi.advanceTimersByTimeAsync(1_000);
+      socket.emitMessage({ type: "task.available", taskId: TASK_ID });
+      expect(socket.sentOfType("task.claim")).toHaveLength(3);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stays busy after losing the gateway during a build the engine is still running", async () => {
+    vi.useFakeTimers();
+    const updateRequested = vi.fn(() => false);
+    const { client, sockets } = await makeClient({
+      updateRequested,
+      buildTaskExecutor: { execute: () => new Promise(() => undefined), cancel: async () => undefined },
+    });
+    await client.start();
+    const socket = sockets.last();
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(buildPayloadMessage());
+    socket.emit("close");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(updateRequested).toHaveBeenLastCalledWith(true);
+    sockets.last().emitMessage({ type: "session.accepted", heartbeatSeconds: 3_600 });
+    sockets.last().ping.mockImplementation(() => { sockets.last().emit("pong"); });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(updateRequested).toHaveBeenLastCalledWith(false);
+  });
+
+  it("terminates a silent gateway, registers again and reclaims pending work", async () => {
+    vi.useFakeTimers();
+    const diagnostic = vi.fn();
+    const { client, sockets } = await makeClient({ diagnostic });
+    await client.start();
+    const first = sockets.last();
+    const accepted = { type: "session.accepted", heartbeatSeconds: 30 } as const;
+    const available = { type: "task.available", taskId: TASK_ID } as const;
+    first.emitMessage(accepted);
+    first.emitMessage(available);
+    first.ping.mockImplementation(() => { first.emit("pong"); });
+    await vi.advanceTimersByTimeAsync(60_250);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(diagnostic).toHaveBeenCalledWith("disconnect heartbeat-timeout");
+    expect(sockets.created).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets.created).toHaveLength(2);
+    const second = sockets.last();
+    expect(second.headers.authorization).toBe(first.headers.authorization);
+    second.emitMessage(accepted);
+    second.emitMessage(available);
+    await flush();
+    expect(second.sentOfType("heartbeat")).toHaveLength(1);
+    expect(second.sentOfType("provider.status")).toHaveLength(1);
+    expect(second.sentOfType("task.claim")).toEqual([{ type: "task.claim", taskId: TASK_ID }]);
+    expect(diagnostic).toHaveBeenCalledWith(`task-claim ${TASK_ID}`);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("dt_secret");
+    client.stop();
+  });
+
+  it("ignores wall-clock changes in either direction", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const socket = sockets.last();
+    socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(taskPayloadMessage());
+    for (const change of [600_000, -1_200_000]) {
+      vi.setSystemTime(Date.now() + change);
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(socket.terminate).not.toHaveBeenCalled();
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  // Node's macOS clock keeps running through sleep, so sleep and a blocked
+  // event loop look the same. Only the gateway's answer tells them apart.
+  it.each(["dead", "healthy"])("probes at once after a long gap with a %s connection", async (state) => {
+    vi.useFakeTimers();
+    const diagnostic = vi.fn();
+    const { client, sockets, executor } = await makeClient({ diagnostic });
+    await client.start();
+    const socket = sockets.last();
+    const lease = { taskId: TASK_ID, attemptId: ATTEMPT_ID };
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 3_600 });
+    socket.emitMessage(taskPayloadMessage());
+    socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [lease] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.ping).not.toHaveBeenCalled();
+
+    const clock = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => clock() + 600_000);
+    if (state === "healthy") socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.ping).toHaveBeenCalledOnce();
+    expect(diagnostic).toHaveBeenCalledWith("resume after 605s, probing");
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(socket.terminate).toHaveBeenCalledTimes(state === "dead" ? 1 : 0);
+    expect(sockets.created).toHaveLength(state === "dead" ? 2 : 1);
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  it("logs and retries a Keychain read that hangs, and stops the old read", async () => {
+    vi.useFakeTimers();
+    const diagnostic = vi.fn();
+    const store: CredentialStore = await credentialStore();
+    const signals: Array<AbortSignal | undefined> = [];
+    const read = vi.spyOn(store, "read").mockImplementationOnce((signal) => {
+      signals.push(signal);
+      return new Promise(() => undefined);
+    });
+    const { client, sockets } = await makeClient({ credentialStore: store, diagnostic });
+    void client.start();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(diagnostic).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(diagnostic).toHaveBeenCalledWith("disconnect credential-read-timeout");
+    expect(signals[0]?.aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(sockets.created).toHaveLength(1);
+  });
+
+  it("renews a long task over multiple heartbeat periods and reports a version", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const socket = sockets.last();
+    socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    socket.emitMessage(taskPayloadMessage());
+    const lease = { taskId: TASK_ID, attemptId: ATTEMPT_ID };
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      const request = socket.sentOfType("heartbeat").at(-1)!;
+      expect(request.connectorVersion).toMatch(/^meld-connector\/(?!0\.0\.0).+/);
+      expect(request.activeTasks).toEqual([lease]);
+      socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [lease] });
+    }
+    expect(socket.sentOfType("heartbeat")).toHaveLength(5);
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  it("fences a task on a missing heartbeat ack even when pongs continue", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const socket = sockets.last();
+    socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(taskPayloadMessage());
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(251);
+    expect(executor.invocations[0]!.signal?.aborted).toBe(true);
+    expect(socket.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("lets buffered acks and pongs run after an event-loop stall and ignores clock edits", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const socket = sockets.last();
+    socket.emitMessage({ type: "session.accepted", heartbeatSeconds: 30 });
+    socket.emitMessage(taskPayloadMessage());
+    vi.setSystemTime(Date.now() + 10_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.setSystemTime(Date.now() - 5_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socket.ping).toHaveBeenCalledOnce();
+    // Jump both clocks without running intermediate timer callbacks.
+    const clock = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => clock() + 35_000);
+    vi.setSystemTime(Date.now() + 35_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    socket.emit("pong");
+    socket.ping.mockImplementation(() => { socket.emit("pong"); });
+    await vi.advanceTimersByTimeAsync(35_000);
+    socket.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(socket.terminate).not.toHaveBeenCalled();
+    expect(executor.invocations[0]!.signal?.aborted).toBe(false);
+  });
+
+  it("probes a network change and reconnects only when a pong is lost", async () => {
+    vi.useFakeTimers();
+    let network = "wifi";
+    const { client, sockets } = await makeClient({ networkSnapshot: () => network });
+    await client.start();
+    const first = sockets.last();
+    first.emitMessage({ type: "session.accepted", heartbeatSeconds: 60 });
+    first.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    network = "ethernet";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(first.ping).toHaveBeenCalledOnce();
+    first.emit("pong");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(first.terminate).not.toHaveBeenCalled();
+    expect(first.ping).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(sockets.created).toHaveLength(2);
+    client.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds a connection that never receives session acceptance", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await makeClient();
+    await client.start();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(sockets.created).toHaveLength(2);
+    client.stop();
+  });
+
+  it("ignores stale setup completion when the new session repeats a request", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, setup } = await makeClient();
+    await client.start();
+    const request = { type: "provider.setup", requestId: REQUEST_ID, provider: "codex" } as const;
+    sockets.last().emitMessage(request);
+    sockets.last().emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = sockets.last();
+    second.emitMessage(request);
+    setup.invocations[0]!.resolve(CODEX_STATUS);
+    await flush();
+    expect(second.sentOfType("provider.setup.complete")).toHaveLength(0);
+    setup.invocations[1]!.resolve(CODEX_STATUS);
+    await flush();
+    expect(second.sentOfType("provider.setup.complete")).toHaveLength(1);
   });
 
   it("keeps retrying when the gateway is merely unreachable", async () => {
@@ -715,7 +1038,60 @@ describe("GatewayClient task execution", () => {
     expect(socket.sentOfType("task.event")).toHaveLength(eventCount);
   });
 
-  it("aborts active provider work when the socket is lost", async () => {
+  it("resumes only a renewed attempt and replays unacknowledged output in order", async () => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const first = sockets.last();
+    const accepted = { type: "session.accepted", heartbeatSeconds: 30 } as const;
+    const lease = { taskId: TASK_ID, attemptId: ATTEMPT_ID };
+    first.emitMessage(accepted);
+    first.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    first.emitMessage(taskPayloadMessage());
+    const task = executor.invocations[0]!;
+    task.emit({ type: "text.delta", text: "A" });
+    first.emitMessage({ type: "task.event_ack", ...lease, sequence: 1 });
+    task.emit({ type: "text.delta", text: "B" });
+    first.emit("close");
+    task.emit({ type: "text.delta", text: "C" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = sockets.last();
+    second.emitMessage(accepted);
+    expect(second.sentOfType("heartbeat")[0]?.activeTasks).toEqual([lease]);
+    task.resolve({ kind: "room_reply", payload: roomReply("ABC"), partial: false });
+    await flush();
+    expect(second.sentOfType("task.event")).toHaveLength(0);
+    expect(second.sentOfType("task.complete")).toHaveLength(0);
+    second.emitMessage({ type: "heartbeat.ack", renewedTasks: [lease] });
+    expect(second.sentOfType("task.event").map((frame) => frame.sequence)).toEqual([2, 3]);
+    expect(second.sentOfType("task.complete")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(task.signal?.aborted).toBe(false);
+    expect(executor.execute).toHaveBeenCalledOnce();
+  });
+
+  it.each(["omitted", "expired"])("stops suspended work if renewal is %s", async (reason) => {
+    vi.useFakeTimers();
+    const { client, sockets, executor } = await makeClient();
+    await client.start();
+    const first = sockets.last();
+    const accepted = { type: "session.accepted", heartbeatSeconds: 30 } as const;
+    first.emitMessage(accepted);
+    first.emitMessage(taskPayloadMessage());
+    const task = executor.invocations[0]!;
+    first.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = sockets.last();
+    second.emitMessage(accepted);
+    expect(task.signal?.aborted).toBe(false);
+    task.emit({ type: "text.delta", text: "held" });
+    if (reason === "omitted") second.emitMessage({ type: "heartbeat.ack", renewedTasks: [] });
+    else await vi.advanceTimersByTimeAsync(7_000);
+    expect(task.signal?.aborted).toBe(true);
+    expect(second.sentOfType("task.event")).toHaveLength(0);
+  });
+
+  it("aborts work without an accepted session when the socket is lost", async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0);
     const { client, sockets, executor } = await makeClient();

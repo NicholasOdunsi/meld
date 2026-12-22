@@ -36,6 +36,15 @@ cp -R "$MARKS" "$APP/Contents/Resources/"
 cp -R "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Orion"
 
+# Ship the paired LaunchAgent and Settings CLI from this exact release.
+# Local and preview builds must not replace a user's installed connector.
+if [[ "$MODE" == "release" ]]; then
+  MELD_RELEASE_BUILD="$BUILD_NUMBER" pnpm --filter @meld/connector test:bundle
+  mkdir -p "$APP/Contents/Resources/Connector"
+  cp ../connector/dist/{agent,cli}.mjs "$APP/Contents/Resources/Connector/"
+  git rev-list --skip=1 HEAD > "$APP/Contents/Resources/Connector/ancestors"
+fi
+
 # Sign inside-out. Only the outer app gets entitlements: with the hardened runtime
 # and a self-signed certificate (no Team ID), dyld refuses to load Sparkle unless
 # library validation is disabled.

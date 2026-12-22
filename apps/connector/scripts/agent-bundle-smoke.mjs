@@ -60,6 +60,10 @@ try {
   const invokedAgent = await realpath(relocatedAgent);
 
   const source = await readFile(relocatedAgent, "utf8");
+  const header = /^\/\/ meld-build (\d+) (\d+) ([a-f0-9]+)\n/.exec(source);
+  assert.ok(header, "connector has no build metadata");
+  assert.equal(header[1], process.env.MELD_RELEASE_BUILD ?? "0");
+  const version = header[1] === "0" ? header[3] : `1.0.${header[1]}+${header[3]}`;
   assert.deepEqual(
     bareModuleSpecifiers(source),
     [],
@@ -101,6 +105,8 @@ try {
   assert.equal(result.error, undefined);
   assert.notEqual(result.status, 0);
   assert.match(diagnostic, /Meld connector is not configured/);
+  const log = await readFile(path.join(temporaryHome, "Library/Application Support/Meld/logs/agent.log"), "utf8");
+  assert.ok(log.includes(`startup meld-connector/${version}`));
   assert.doesNotMatch(diagnostic, /ERR_MODULE_NOT_FOUND/);
 
   const installedCli = path.join(

@@ -98,7 +98,7 @@ export class KeychainStore implements CredentialStore {
     this.deviceId = credential.deviceId;
   }
 
-  async read(): Promise<DeviceCredential | null> {
+  async read(signal?: AbortSignal): Promise<DeviceCredential | null> {
     if (this.deviceId === undefined) {
       return null;
     }
@@ -114,6 +114,7 @@ export class KeychainStore implements CredentialStore {
         "-w",
       ],
       [0, ITEM_NOT_FOUND],
+      signal,
     );
 
     if (result.code === ITEM_NOT_FOUND) {
@@ -278,10 +279,13 @@ export class KeychainStore implements CredentialStore {
     operation: string,
     args: string[],
     acceptedCodes: number[] = [0],
+    signal?: AbortSignal,
   ): Promise<CommandResult> {
     let result: CommandResult;
     try {
-      result = await this.runner.run(SECURITY, args);
+      result = await (signal
+        ? this.runner.run(SECURITY, args, { signal })
+        : this.runner.run(SECURITY, args));
     } catch {
       throw new Error(`Keychain ${operation} failed.`);
     }

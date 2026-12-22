@@ -17,6 +17,7 @@ describe("createHeartbeatCoordinator", () => {
     const sendHeartbeat = vi.fn();
     const onLeaseOmitted = vi.fn();
     const coordinator = createHeartbeatCoordinator({
+      onTimeout: vi.fn(),
       intervalMs: 30_000,
       getActiveTasks: () => activeTasks,
       sendHeartbeat,
@@ -39,26 +40,27 @@ describe("createHeartbeatCoordinator", () => {
     expect(onLeaseOmitted).toHaveBeenCalledWith(LEASE);
   });
 
-  it("never sends another heartbeat while one is awaiting acknowledgement", () => {
+  it("expires a silent request once and ignores late acknowledgements", () => {
     vi.useFakeTimers();
     const sendHeartbeat = vi.fn();
+    const onTimeout = vi.fn();
+    const onLeaseOmitted = vi.fn();
     const coordinator = createHeartbeatCoordinator({
-      intervalMs: 30_000,
+      intervalMs: 1_000,
       getActiveTasks: () => [LEASE],
       sendHeartbeat,
-      onLeaseOmitted: vi.fn(),
+      onTimeout,
+      onLeaseOmitted,
     });
 
     coordinator.start();
-    vi.advanceTimersByTime(150_000);
-
-    expect(sendHeartbeat).toHaveBeenCalledOnce();
-
-    coordinator.acknowledge([LEASE]);
+    vi.advanceTimersByTime(14_999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(251);
+    expect(onTimeout).toHaveBeenCalledOnce();
+    coordinator.acknowledge([]);
     vi.advanceTimersByTime(30_000);
-    expect(sendHeartbeat).toHaveBeenCalledTimes(2);
-
-    vi.advanceTimersByTime(150_000);
-    expect(sendHeartbeat).toHaveBeenCalledTimes(2);
+    expect(onLeaseOmitted).not.toHaveBeenCalled();
+    expect(sendHeartbeat).toHaveBeenCalledOnce();
   });
 });
