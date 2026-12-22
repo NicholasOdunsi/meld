@@ -80,7 +80,7 @@ extension BoardInteraction {
             store.applyLive { BoardEditing.assignFrames([id], in: &$0, ids: ids) }
             store.endChange()
         case .erasing:
-            store.endChange()
+            store.endChange(explicitDelete: true)
         default:
             break
         }
@@ -184,7 +184,9 @@ extension BoardInteraction {
 
     private func eraseAt(_ scene: CGPoint) {
         guard case .erasing(var erased) = drag,
-              let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: tolerance) else { return }
+              let hit = BoardGeometry.topmostHit(scene, in: store.elements, tolerance: tolerance),
+              // A flow card takes its screens with it, so it is deleted only with a confirmation.
+              BoardFactory.flowID(fromLink: store.document.element(id: hit)?.link) == nil else { return }
         erased.insert(hit)
         let ids = store.ids
         store.applyLive { BoardEditing.delete([hit], in: &$0, ids: ids) }

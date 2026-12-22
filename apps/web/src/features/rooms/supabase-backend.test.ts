@@ -594,3 +594,50 @@ describe("createSupabaseRoomBackend page data", () => {
     expect(page?.designHandoff).toEqual(handoff);
   });
 });
+
+describe("createSupabaseRoomBackend deleteRoom", () => {
+  async function backendWithStorage(remove: () => Promise<unknown>) {
+    const fake = createSupabaseStub({ tableResults: {}, people: [] });
+    fake.supabase.storage.from = vi.fn(() => ({ remove })) as never;
+    const repository = {
+      listAttachmentStoragePaths: vi.fn(async () => [`${ROOM_ID}/brief.pdf`]),
+      deleteRoom: vi.fn(async () => undefined),
+    };
+    mocks.getAuthenticatedRepository.mockResolvedValue({
+      supabase: fake.supabase,
+      user: { id: AUTHOR_A },
+      repository,
+    });
+    return { backend: await createSupabaseRoomBackend(), repository };
+  }
+
+  it("still deletes the room when removing its files fails, and logs the leftovers", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { backend, repository } = await backendWithStorage(async () => ({
+      data: null,
+      error: { message: "storage down" },
+    }));
+    await expect(backend.deleteRoom({ workspaceId: WORKSPACE_ID, roomId: ROOM_ID })).resolves.toBeUndefined();
+    expect(repository.deleteRoom).toHaveBeenCalledWith(ROOM_ID);
+    expect(log).toHaveBeenCalledWith(
+      "deleteRoom attachment cleanup failed",
+      expect.objectContaining({ roomId: ROOM_ID, storagePaths: [`${ROOM_ID}/brief.pdf`] }),
+    );
+  });
+
+  it("logs a cleanup that throws", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { backend } = await backendWithStorage(async () => {
+      throw new Error("network");
+    });
+    await backend.deleteRoom({ workspaceId: WORKSPACE_ID, roomId: ROOM_ID });
+    expect(log).toHaveBeenCalledWith("deleteRoom attachment cleanup failed", expect.anything());
+  });
+
+  it("stays quiet when the files are removed", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { backend } = await backendWithStorage(async () => ({ data: [], error: null }));
+    await backend.deleteRoom({ workspaceId: WORKSPACE_ID, roomId: ROOM_ID });
+    expect(log).not.toHaveBeenCalled();
+  });
+});

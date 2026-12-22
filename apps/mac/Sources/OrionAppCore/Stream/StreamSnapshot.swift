@@ -122,6 +122,8 @@ public struct StreamSnapshot: Equatable, Sendable {
     public let constellations: [String]
     /// Stored flows (Part 2 design flows, Part 3 site flows). Empty when the web sends none.
     public let flows: [StreamFlow]
+    /// The signed-in account. Nil from an older site.
+    public var currentUserID: String?
 
     public static func decode(_ fields: [String: Any]) -> Self? {
         guard let roomID = fields["roomId"] as? String, !roomID.isEmpty,
@@ -198,7 +200,7 @@ public struct StreamSnapshot: Equatable, Sendable {
                                   retryable: row["retryable"] as? Bool ?? false)
         }
         let flows = (fields["flows"] as? [[String: Any]] ?? []).compactMap(StreamFlow.decode)
-        return Self(roomID: roomID, projectID: projectID, currentUserName: currentUserName,
+        var snapshot = Self(roomID: roomID, projectID: projectID, currentUserName: currentUserName,
                     orionBusy: fields["orionBusy"] as? Bool ?? false,
                     canSend: send["canSend"] as? Bool ?? false, blockedReason: send["reason"] as? String,
                     defaultProvider: fields["defaultProvider"] as? String,
@@ -207,6 +209,8 @@ public struct StreamSnapshot: Equatable, Sendable {
                     screens: screens, activity: activity,
                     constellations: fields["constellations"] as? [String] ?? [],
                     flows: flows)
+        snapshot.currentUserID = (fields["currentUserId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return snapshot
     }
 
     /// The same snapshot, with one screen's version replaced. No change when that screen isn't here.
@@ -214,11 +218,13 @@ public struct StreamSnapshot: Equatable, Sendable {
         guard let index = screens.firstIndex(where: { $0.id.lowercased() == screenID.lowercased() }) else { return self }
         var next = screens
         next[index] = next[index].with(versionID: versionID)
-        return StreamSnapshot(
+        var copy = StreamSnapshot(
             roomID: roomID, projectID: projectID, currentUserName: currentUserName, orionBusy: orionBusy,
             canSend: canSend, blockedReason: blockedReason, defaultProvider: defaultProvider, choices: choices,
             messages: messages, stars: stars, buildCodeName: buildCodeName, artifacts: artifacts, screens: next,
             activity: activity, constellations: constellations, flows: flows)
+        copy.currentUserID = currentUserID
+        return copy
     }
 
     /// Three or more screens made close together read as one group.
