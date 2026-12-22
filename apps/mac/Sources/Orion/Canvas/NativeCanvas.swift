@@ -88,7 +88,7 @@ struct NativeCanvasHost: View {
             // A screen or flow removed from this board stays removed, even before the stream drops it.
             .filter { !store.isDismissed($0) }
         guard !added.isEmpty else { return }
-        store.edit { $0.append(contentsOf: added) }
+        store.place { $0.append(contentsOf: added) }
     }
 
     /// Changes when a Star's site flows arrive, or a Star area's site starts running.
@@ -118,7 +118,7 @@ struct NativeCanvasHost: View {
             let ids = siteFlows.filter { $0.starID?.lowercased() == star && !store.isDismissed(flowID: $0.id) }.map(\.id)
             guard let next = SiteFlowPlacement.place(starID: star, flowIDs: ids, elements: store.elements, ids: store.ids)
             else { continue }
-            store.edit { $0 = next }
+            store.place { $0 = next }
         }
     }
 

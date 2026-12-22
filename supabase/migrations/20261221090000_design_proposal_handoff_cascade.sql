@@ -11,6 +11,12 @@
 -- The mapping only means something while its message, screen and task exist,
 -- so it goes with them.
 
+-- Adding the keys briefly locks messages, design_screens and ai_tasks. Give up
+-- rather than queue behind a long transaction and stall every chat; the failed
+-- deploy is simply run again (the migration is not recorded until it succeeds).
+-- SET LOCAL keeps the limit to this migration's transaction; outside one it is a no-op.
+set local lock_timeout = '10s';
+
 alter table public.design_proposal_handoffs
   drop constraint design_proposal_handoffs_message_id_fkey,
   drop constraint design_proposal_handoffs_screen_id_fkey,

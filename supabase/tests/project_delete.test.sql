@@ -5,7 +5,7 @@
 -- ON DELETE RESTRICT.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(10);
 
 insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at,
   raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -86,6 +86,29 @@ where h.message_id = 'de000000-0000-4000-8000-000000000001';
 update public.design_screens s set current_version_id = v.id
 from public.design_screen_versions v
 where v.screen_id = s.id and s.room_id = 'dd000000-0000-4000-8000-000000000001';
+-- A layout version and a handoff snapshot, both immutable while the chat exists.
+insert into public.design_layouts (id, room_id, workspace_id, name, created_by)
+values ('d3000000-0000-4000-8000-000000000001', 'dd000000-0000-4000-8000-000000000001',
+  'db000000-0000-4000-8000-000000000001', 'Shell', 'da000000-0000-4000-8000-000000000001');
+insert into public.design_layout_versions (layout_id, room_id, workspace_id, shell_markup, shell_styles,
+  actions_json, created_by)
+values ('d3000000-0000-4000-8000-000000000001', 'dd000000-0000-4000-8000-000000000001',
+  'db000000-0000-4000-8000-000000000001', '<main></main>', '', '[]', 'da000000-0000-4000-8000-000000000001');
+insert into public.design_handoff_snapshots (room_id, workspace_id, manifest_json, created_by)
+values ('dd000000-0000-4000-8000-000000000001', 'db000000-0000-4000-8000-000000000001', '{}',
+  'da000000-0000-4000-8000-000000000001');
+-- A task still running when the project is deleted.
+insert into public.ai_tasks (id, initiating_user_id, workspace_id, room_id, device_id,
+  provider, kind, status, instruction, context_manifest_json)
+values ('d1000000-0000-4000-8000-000000000002',
+  'da000000-0000-4000-8000-000000000001',
+  'db000000-0000-4000-8000-000000000001',
+  'dd000000-0000-4000-8000-000000000001',
+  'd0000000-0000-4000-8000-000000000001',
+  'codex', 'room_reply', 'queued', 'Still working',
+  '{"messageIds":[],"attachmentIds":[],"evidenceIds":[],"decisionIds":[]}');
+update public.ai_tasks set status = 'running'
+where id = 'd1000000-0000-4000-8000-000000000002';
 insert into public.room_excalidraw_boards (room_id, revision, document, updated_by)
 values ('dd000000-0000-4000-8000-000000000001', 3,
   '{"version":1,"elements":[],"screens":[]}', 'da000000-0000-4000-8000-000000000001');
@@ -102,6 +125,19 @@ select throws_ok(
   'P0001', 'design_screen_version_immutable',
   'a saved version still cannot be deleted while its chat exists'
 );
+
+select throws_ok(
+  $$ delete from public.design_layout_versions where room_id = 'dd000000-0000-4000-8000-000000000001' $$,
+  'P0001', 'design_layout_version_immutable',
+  'a layout version still cannot be deleted while its chat exists'
+);
+select throws_ok(
+  $$ delete from public.design_handoff_snapshots where room_id = 'dd000000-0000-4000-8000-000000000001' $$,
+  'P0001', 'design_handoff_immutable',
+  'a handoff snapshot still cannot be deleted while its chat exists'
+);
+select is((select status::text from public.ai_tasks where id = 'd1000000-0000-4000-8000-000000000002'),
+  'running', 'a task is still running');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'da000000-0000-4000-8000-000000000001', true);

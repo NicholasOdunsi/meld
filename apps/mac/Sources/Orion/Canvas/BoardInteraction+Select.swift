@@ -89,9 +89,8 @@ extension BoardInteraction {
     func deleteSelection() {
         let selection = store.selection
         guard !selection.isEmpty else { return }
-        let ids = store.ids
-        store.edit { BoardEditing.delete(selection, in: &$0, ids: ids) }
-        store.select([])
+        store.requestDelete(selection)
+        if store.pendingDelete == nil { store.select([]) }
     }
 
     func duplicateSelection() {

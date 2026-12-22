@@ -42,3 +42,25 @@ final class BoardHTTPSource: BoardSource {
         return object["status"] as? String == "ok"
     }
 }
+
+/// Keeps a board's deleted screens and flows, and the requests the server still owes, across launches.
+struct BoardItemSyncStore {
+    let defaults: UserDefaults
+    let roomID: String
+
+    private var key: String { "orion.boardItems." + roomID.lowercased() }
+
+    func load() -> BoardItemSync {
+        guard let data = defaults.data(forKey: key),
+              let items = try? JSONDecoder().decode(BoardItemSync.self, from: data) else { return BoardItemSync() }
+        return items
+    }
+
+    func save(_ items: BoardItemSync) {
+        if items == BoardItemSync() {
+            defaults.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(items) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
