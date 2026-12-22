@@ -13,6 +13,7 @@ public enum WalyPlanReview {
     /// From this many screens, Waly asks first unless the request named them.
     public static let manyScreens = 3
     static let changeAll = "Change all"
+    static let changeNone = "No, ask me what to change"
     static let documentOnly = "The owner asked only for a document. Return the doc step, and no step that makes or changes a screen."
 
     /// `ran` holds the steps that worked in this request. `mayRetry` is false once it has planned again.
@@ -36,6 +37,14 @@ public enum WalyPlanReview {
         if let original = editedOriginal(plan, ran: ran, names: names, snapshot: snapshot) {
             plan.steps.removeAll { original.steps.contains($0) }
             plan.say = "I left the original \(original.name) as it is."
+        }
+
+        // The owner said no to changing many screens, so this request edits none of them.
+        if history.contains(where: { $0.tool == "ask" && $0.detail == "Owner answered: \(changeNone)" }),
+           plan.steps.contains(where: { $0.tool == "edit_screen" }) {
+            plan.steps.removeAll { $0.tool == "edit_screen" }
+            plan.say = nil
+            if plan.steps.isEmpty { plan.steps = [.say("I haven't changed any screens. Tell me what to change.")] }
         }
 
         if let question = manyScreensQuestion(plan, request: request, history: history, ran: ran, names: names) {
@@ -108,7 +117,8 @@ public enum WalyPlanReview {
 
     private static func manyScreensQuestion(_ plan: WalyStepPlan, request: String, history: [WalyStepRecord],
                                             ran: [WalyAgentStep], names: [String: String]) -> WalyAgentStep? {
-        guard !history.contains(where: { $0.tool == "ask" && $0.detail.contains(changeAll) }) else { return nil }
+        // Only the answer counts: Waly's own question says "Change all" too.
+        guard !history.contains(where: { $0.tool == "ask" && $0.detail.hasPrefix("Owner answered: \(changeAll)") }) else { return nil }
         var ids: [String] = []
         for case .editScreen(let id, _) in ran + plan.steps where !ids.contains(id.lowercased()) { ids.append(id.lowercased()) }
         guard ids.count >= manyScreens else { return nil }
@@ -121,7 +131,7 @@ public enum WalyPlanReview {
         let rest = titles.count - 3
         let list = capped(rest > 0 ? "\(shown) and \(rest) more" : shown, 120)
         return .ask(question: "That would change \(ids.count) screens: \(list). Change all of them?",
-                    answers: ["\(changeAll) \(ids.count)", "No, ask me what to change"])
+                    answers: ["\(changeAll) \(ids.count)", changeNone])
     }
 
     /// Key to name, from the snapshot's "Screen home: Home (mobile)" lines.

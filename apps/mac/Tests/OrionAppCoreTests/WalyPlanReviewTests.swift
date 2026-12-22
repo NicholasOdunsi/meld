@@ -150,6 +150,17 @@ struct WalyPlanReviewTests {
         #expect(review(everyScreen, request, history: yes) == .run(everyScreen))
     }
 
+    /// The history after an answer holds Waly's own question too, which says "Change all".
+    @Test func sayingNoStillProtectsTheScreens() {
+        let asked = WalyStepRecord(tool: "ask", ok: true,
+                                   detail: "That would change 5 screens: Welcome, Home, Login and 2 more. Change all of them?")
+        let no = [asked, WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: No, ask me what to change")]
+        #expect(review(everyScreen, "make it better", history: no)
+                == .run(plan(.say("I haven't changed any screens. Tell me what to change."))))
+        let yes = [asked, WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: Change all 5")]
+        #expect(review(everyScreen, "make it better", history: yes) == .run(everyScreen))
+    }
+
     @Test func aClearRequestForManyScreensRuns() {
         #expect(review(everyScreen, "make the entire app dark") == .run(everyScreen))
         #expect(review(everyScreen, "make welcome, home, login, profile and settings dark") == .run(everyScreen))
