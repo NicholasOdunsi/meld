@@ -62,6 +62,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
                         self.size = value
                         self.resize()
                     })
+                host.appearance = NSAppearance(named: .darkAqua)
                 host.sizingOptions = []
                 panel.contentView = host
             }
@@ -93,6 +94,8 @@ struct WalyPanelAnchor: NSViewRepresentable {
             collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             hidesOnDeactivate = false
             isMovable = false
+            // The capsule stays black in both appearances, so AppKit text stays white.
+            appearance = NSAppearance(named: .darkAqua)
         }
 
         func updateFocus(editing: Bool) {
@@ -101,12 +104,17 @@ struct WalyPanelAnchor: NSViewRepresentable {
         }
 
         override func sendEvent(_ event: NSEvent) {
-            if event.type == .keyDown, event.keyCode == 53, controller?.collapse() == true { return }
-            if event.type == .keyDown, [36, 76].contains(event.keyCode),
-               event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-               let field = firstResponder as? NSTextView, !field.hasMarkedText() {
-                controller?.sendDraft()
-                return
+            if event.type == .keyDown,
+               let command = WalyCapsuleKeys.command(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                                     editing: firstResponder is NSTextView,
+                                                     marked: (firstResponder as? NSTextView)?.hasMarkedText() == true) {
+                switch command {
+                case .collapse:
+                    if controller?.collapse() == true { return }
+                case .send:
+                    controller?.sendDraft()
+                    return
+                }
             }
             super.sendEvent(event)
         }

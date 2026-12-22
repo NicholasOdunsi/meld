@@ -5,7 +5,15 @@ struct WalyWorkItem: Identifiable, Equatable {
     let id: Int
     let title: String
     let status: String
+    let tool: String
     let waiting: Bool
+
+    /// A small mark for the row. Item threads are not opened from here.
+    var symbol: String {
+        if tool.contains("doc") { return "doc.text" }
+        if tool.contains("screen") || tool == "draw" || tool == "variations" { return "photo" }
+        return "list.bullet"
+    }
 
     static func items(_ jobs: WalyJobs) -> [Self] {
         let queued = Set(jobs.waiting.map(\.session))
@@ -13,11 +21,25 @@ struct WalyWorkItem: Identifiable, Equatable {
             let progress = job.progress.split(separator: "\n").first.map(String.init) ?? ""
             return Self(id: job.session, title: job.title,
                         status: progress.isEmpty || progress == job.title ? "Working" : progress,
-                        waiting: false)
+                        tool: job.tool, waiting: false)
         }
         return active + jobs.waiting.map {
-            Self(id: $0.session, title: $0.title, status: "Queued", waiting: true)
+            Self(id: $0.session, title: $0.title, status: "Queued", tool: $0.tool, waiting: true)
         }
+    }
+}
+
+/// Esc collapses the chat or the work list. Return sends the draft. Shift-Return stays a newline.
+enum WalyCapsuleCommand: Equatable {
+    case collapse, send
+}
+
+enum WalyCapsuleKeys {
+    static func command(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, editing: Bool, marked: Bool) -> WalyCapsuleCommand? {
+        let extra = modifiers.intersection([.shift, .command, .option, .control])
+        if keyCode == 53, extra.isEmpty { return .collapse }
+        if editing, !marked, extra.isEmpty, keyCode == 36 || keyCode == 76 { return .send }
+        return nil
     }
 }
 

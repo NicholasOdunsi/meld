@@ -1,5 +1,6 @@
 import AppKit
 import OrionAppCore
+import SwiftUI
 import Testing
 @testable import Orion
 
@@ -81,8 +82,98 @@ struct WalyCapsuleTests {
         let items = WalyWorkItem.items(waly.jobs)
         #expect(items.map(\.title) == ["Home", "Pricing"])
         #expect(items.map(\.status) == ["Drawing", "Queued"])
+        #expect(items.map(\.symbol) == ["photo", "photo"])
         #expect(items.filter { !$0.waiting }.count == 1)
+        #expect(WalyWorkItem(id: 9, title: "Notes", status: "Writing", tool: "write_doc", waiting: false).symbol == "doc.text")
+        #expect(WalyWorkItem(id: 8, title: "Flow", status: "Working", tool: "design_flow", waiting: false).symbol == "list.bullet")
         waly.endJob(session: 1)
         #expect(WalyWorkItem.items(waly.jobs).map(\.id) == [3])
+    }
+
+    @Test func escapeCollapsesAndReturnSendsTheDraft() {
+        #expect(WalyCapsuleKeys.command(keyCode: 53, modifiers: [], editing: false, marked: false) == .collapse)
+        #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: [], editing: true, marked: false) == .send)
+        #expect(WalyCapsuleKeys.command(keyCode: 76, modifiers: [], editing: true, marked: false) == .send)
+        #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: .shift, editing: true, marked: false) == nil)
+        #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: [], editing: false, marked: false) == nil)
+        #expect(WalyCapsuleKeys.command(keyCode: 36, modifiers: [], editing: true, marked: true) == nil)
+        #expect(WalyCapsuleKeys.command(keyCode: 53, modifiers: .command, editing: true, marked: false) == nil)
+    }
+
+    /// Local only: `WALY_CAPSULE_SNAPSHOTS=/path swift test --filter renderCapsuleStates`.
+    @Test func renderCapsuleStates() async throws {
+        guard let root = ProcessInfo.processInfo.environment["WALY_CAPSULE_SNAPSHOTS"] else { return }
+        let dir = URL(fileURLWithPath: root, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let listener = FakeListener()
+        let listening = WalyController(listener: listener, cursor: { _ in })
+        listening.apply(.tap)
+        listening.apply(.ready)
+        listener.transcript = "Include the latest feedback"
+        try await capture(listening, name: "listening", in: dir, settle: 0.8)
+
+        listener.transcript = "Include the latest feedback from design and highlight the three biggest changes since our last review."
+        try await capture(listening, name: "talking", in: dir, settle: 1.8)
+
+        let idle = WalyController(listener: FakeListener(), cursor: { _ in })
+        try await capture(idle, name: "idle", in: dir, settle: 0.4)
+
+        let busy = workingController()
+        try await capture(busy, name: "working", in: dir, settle: 0.4)
+        busy.listOpen = true
+        try await capture(busy, name: "list", in: dir, settle: 0.3)
+
+        let chat = WalyController(listener: FakeListener(), cursor: { _ in })
+        chat.expandChat()
+        chat.draft = "What changed on the home page?"
+        chat.sendDraft()
+        await chat.settle()
+        chat.say(.init(text: "I updated the headline and the pricing section.", style: .bubble))
+        chat.cancel()
+        chat.expandChat()
+        chat.draft = "Include the latest feedback from design and highlight the three biggest changes since our last review."
+        try await capture(chat, name: "chat", in: dir, settle: 0.6)
+
+        chat.draft = String(repeating: "Keep going until the composer scrolls. ", count: 8)
+        try await capture(chat, name: "chat-scroll", in: dir, settle: 0.5)
+        try await capture(chat, name: "chat-light", in: dir, settle: 0.3, appearance: NSAppearance(named: .aqua))
+    }
+
+    private func workingController() -> WalyController {
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        waly.apply(.working)
+        waly.beginJob(session: 0, title: "Home page", tool: "edit_screen", targets: [], progress: "Editing")
+        waly.beginJob(session: 2, title: "Review notes", tool: "write_doc", targets: [], progress: "Outlining")
+        waly.beginJob(session: 3, title: "Checkout flow", tool: "design_flow", targets: [], progress: "Screen 2 of 5")
+        return waly
+    }
+
+    private func capture(_ controller: WalyController, name: String, in dir: URL, settle: TimeInterval,
+                         appearance: NSAppearance? = NSAppearance(named: .darkAqua)) async throws {
+        let host = NSHostingView(rootView: WalyCapsule(controller: controller, available: 1200).fixedSize())
+        host.appearance = appearance
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 560)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = appearance
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .seconds(settle))
+        let size = host.fittingSize
+        host.frame.size = CGSize(width: max(size.width, 1), height: max(size.height, 1))
+        window.setContentSize(host.frame.size)
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            Issue.record("No bitmap for \(name)")
+            window.orderOut(nil)
+            return
+        }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try data.write(to: dir.appendingPathComponent("\(name).png"))
+        window.orderOut(nil)
     }
 }
