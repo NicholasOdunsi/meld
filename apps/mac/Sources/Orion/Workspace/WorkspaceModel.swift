@@ -174,6 +174,7 @@ final class WorkspaceModel {
     func dismissWalyActions() {
         stagedLink = nil
         walyQuestion = nil
+        // The capsule chat clears its buttons when `walyQuestion` goes away.
         walyDocUndo = nil
         developmentSetup = nil
         developmentSetupID = nil

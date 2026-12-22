@@ -466,7 +466,10 @@ enum WalyAgent {
         }
         guard stillWanted() else { return .cancelled }
         if let failure = waly.takeJobFailure(session: session) {
-            if waly.isCurrent(session), waly.state == .needsYou { model.walyQuestion = nil }
+            if waly.isCurrent(session), waly.state == .needsYou {
+                model.walyQuestion = nil
+                waly.clearPrompt()
+            }
             return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
@@ -478,6 +481,7 @@ enum WalyAgent {
         if waly.isCurrent(session), waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
+            waly.clearPrompt()
             return note(text, failed: true)
         }
         return note(waly.reply?.text ?? "Done", failed: false)

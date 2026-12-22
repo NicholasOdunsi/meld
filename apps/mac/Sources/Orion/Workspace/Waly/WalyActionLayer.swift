@@ -148,11 +148,13 @@ struct WalyActionLayer: View {
             VStack(alignment: .leading, spacing: OrionSpacing.xs) {
                 Button(question.button) {
                     model.walyQuestion = nil
+                    waly.clearPrompt()
                     waly.beginSetup(question.accept)
                 }
                 .buttonStyle(.borderedProminent)
                 Button(question.decline) {
                     model.walyQuestion = nil
+                    waly.clearPrompt()
                     waly.beginSetup(question.answer)
                 }
                 .buttonStyle(.bordered)

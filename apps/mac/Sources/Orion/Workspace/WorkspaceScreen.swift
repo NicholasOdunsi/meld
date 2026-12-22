@@ -161,6 +161,7 @@ struct WorkspaceScreen: View {
                 let session = controller.session
                 let model = frame.workspace(for: project.id)
                 model.walyQuestion = nil
+                controller.clearPrompt()
                 model.walyDocUndo = nil
                 let intent = WalyIntent.parse(transcript)
                 let spoken = intent.rest
@@ -403,14 +404,18 @@ struct WorkspaceScreen: View {
                 await send(session, false)
             }
         }
-        // Orion went to the background: the microphone turns off.
+        // Orion went to the background: hide is the panel's job. Keep the words and circles as the draft.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            // Not while summoned: the first summon's microphone / Speech Recognition
-            // prompts come from another process and make Orion resign active.
-            if waly.state == .listening || waly.state == .pointing { waly.cancel() }
+            waly.applicationResignedActive()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            waly.applicationBecameActive()
         }
         .onChange(of: waly.state) { _, state in
-            model.presentPendingWalyQuestion(state: state)
+            Self.presentPendingQuestion(model: model, waly: waly, state: state)
+        }
+        .onChange(of: model.walyQuestion?.message) { _, message in
+            if message == nil { waly.clearPrompt() }
         }
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
@@ -545,14 +550,25 @@ struct WorkspaceScreen: View {
                     waly.prompt = nil
                     waly.beginSetup(question.answer)
                 })
-            Task { await waly.expandChat() }
+            Task { await waly.expandChat(focus: false) }
             return
         }
         model.pendingWalyQuestion = question
         if model.waly == nil {
             model.waly = WalyReply(text: question.message, style: .bubble)
         }
-        model.presentPendingWalyQuestion(state: waly.state)
+        presentPendingQuestion(model: model, waly: waly, state: waly.state)
+    }
+
+    /// A background job's question uses the same chat path as `offer()`.
+    @MainActor
+    static func presentPendingQuestion(model: WorkspaceModel, waly: WalyController, state: WalyState) {
+        guard let pending = model.pendingWalyQuestion else { return }
+        guard !state.isListening, state != .thinking, state != .working, state != .needsYou else { return }
+        guard model.walyQuestion == nil else { return }
+        model.pendingWalyQuestion = nil
+        if model.waly?.text == pending.message { model.waly = nil }
+        offer(pending, model: model, waly: waly, session: waly.session)
     }
 
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.

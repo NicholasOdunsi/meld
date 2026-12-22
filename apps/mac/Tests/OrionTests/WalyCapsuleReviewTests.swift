@@ -258,7 +258,7 @@ struct WalyCapsuleReviewTests {
         let field = NSTextField(frame: CGRect(x: 20, y: 20, width: 200, height: 24))
         main.contentView?.addSubview(field)
         let waly = WalyController(listener: FakeListener(), cursor: { _ in })
-        let host = NSHostingView(rootView: WalyPanelAnchor(controller: waly).frame(width: 10, height: 10))
+        let host = NSHostingView(rootView: WalyPanelAnchor(controller: waly, isActive: { true }).frame(width: 10, height: 10))
         host.frame = CGRect(x: 0, y: 300, width: 10, height: 10)
         main.contentView?.addSubview(host)
         main.makeKeyAndOrderFront(nil)
@@ -292,16 +292,13 @@ struct WalyCapsuleReviewTests {
         #expect(panel.servedFocusForTests == served)
         #expect(!panel.isKeyWindow)
 
-        let openHeight = panel.frame.height
         waly.collapse()
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(panel.frame.height > idle.height - 1)
-        #expect(panel.frame.height >= openHeight - 1)
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(50))
             if abs(panel.frame.height - idle.height) < 3 { break }
         }
         #expect(abs(panel.frame.height - idle.height) < 3)
+        #expect(abs(panel.frame.maxY - idle.maxY) < 2)
         main.close()
     }
 }

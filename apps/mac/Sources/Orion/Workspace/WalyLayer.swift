@@ -55,7 +55,9 @@ struct WalyInputObserver: NSViewRepresentable {
 
         /// Returns true when the event was used up and must not reach the view under it.
         private func observe(_ event: NSEvent) -> Bool {
-            guard event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor else {
+            let fromCapsule = event.window is WalyPanelAnchor.Panel
+            guard (event.window === window || fromCapsule), (window?.isKeyWindow == true || fromCapsule),
+                  !isHiddenOrHasHiddenAncestor else {
                 if event.type == .leftMouseDown, controller?.state.isListening == true {
                     WalyDebugLog.write("mouseDown skipped while \(controller?.state.rawValue ?? "?"): sameWindow=\(event.window === window) key=\(window?.isKeyWindow == true) hidden=\(isHiddenOrHasHiddenAncestor)")
                 }
@@ -84,6 +86,23 @@ struct WalyInputObserver: NSViewRepresentable {
                 }
                 if trackStroke(event.type, at: point) { return true }
                 if event.type == .keyDown, event.keyCode == 53, escape?() == true { return true }
+                if event.type == .keyDown,
+                   let command = WalyCapsuleKeys.command(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                                         editing: false, marked: false) {
+                    switch command {
+                    case .expand:
+                        Task { await controller?.expandChat() }
+                        return true
+                    case .list:
+                        if controller?.jobs.running.isEmpty == false {
+                            controller?.listOpen.toggle()
+                            if controller?.listOpen == true { controller?.requestListFocus() }
+                        }
+                        return controller?.jobs.running.isEmpty == false
+                    case .collapse, .send:
+                        break
+                    }
+                }
             }
             return false
         }

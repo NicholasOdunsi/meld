@@ -1,31 +1,45 @@
 import SwiftUI
 
-/// Keep the panel on the workspace's display even when the workspace is windowed.
-/// Only chat takes key focus, so drawing and the second Option tap still reach the workspace.
+/// Keep the capsule inside Orion's window. It is a child of that window, at normal level,
+/// and it hides when Orion is inactive. Only a user action takes the keyboard.
 struct WalyPanelAnchor: NSViewRepresentable {
     let controller: WalyController
+    /// Tests inject this. Production uses whether Orion is the active app.
+    var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
+
+    /// True in the running app when Orion is frontmost. Tests usually have no active app,
+    /// so they treat the process as active unless a test injects otherwise.
+    @MainActor
+    static func orionIsActive() -> Bool {
+        if NSClassFromString("XCTestCase") != nil { return true }
+        return NSApp.isActive
+    }
 
     func makeNSView(context: Context) -> Anchor {
         let anchor = Anchor()
         anchor.panel.controller = controller
+        anchor.isActive = isActive
+        anchor.panel.isActive = isActive
         anchor.watch()
         return anchor
     }
 
     func updateNSView(_ view: Anchor, context: Context) {
         view.panel.controller = controller
+        view.isActive = isActive
+        view.panel.isActive = isActive
         view.refresh()
         view.panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
-                             request: controller.focusRequest)
+                             request: controller.focusRequest, active: isActive())
     }
 
     static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.detach() }
 
     final class Anchor: NSView {
         let panel = Panel()
+        var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
         private var available: CGFloat = 0
         private var size = CGSize(width: 210, height: WalyCapsuleLayout.header)
-        private var shrink: Task<Void, Never>?
         private var watching = false
 
         override func viewDidMoveToWindow() {
@@ -35,11 +49,16 @@ struct WalyPanelAnchor: NSViewRepresentable {
             let center = NotificationCenter.default
             for name in [NSWindow.didChangeScreenNotification, NSWindow.didDeminiaturizeNotification,
                          NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
-                         NSWindow.didBecomeMainNotification] {
+                         NSWindow.didBecomeMainNotification, NSWindow.didMoveNotification,
+                         NSWindow.didResizeNotification] {
                 center.addObserver(self, selector: #selector(place), name: name, object: window)
             }
             center.addObserver(self, selector: #selector(place),
                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            center.addObserver(self, selector: #selector(place),
+                               name: NSApplication.didBecomeActiveNotification, object: nil)
+            center.addObserver(self, selector: #selector(hideForInactive),
+                               name: NSApplication.didResignActiveNotification, object: nil)
             for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
                 center.addObserver(self, selector: #selector(hidePanel), name: name, object: window)
             }
@@ -49,6 +68,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
         func detach() {
             NotificationCenter.default.removeObserver(self)
             hidePanel()
+            if panel.parent != nil { panel.parent?.removeChildWindow(panel) }
             panel.contentView = nil
             available = 0
             watching = false
@@ -69,6 +89,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
                 _ = controller.jobs.running.count
                 _ = controller.listener.transcript
                 _ = controller.focusRequest
+                _ = controller.finishing
             } onChange: { [weak self] in
                 Task { @MainActor in
                     self?.watching = false
@@ -76,7 +97,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
                     self?.watch()
                     if let controller = self?.panel.controller {
                         self?.panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
-                                              request: controller.focusRequest)
+                                              request: controller.focusRequest, active: self?.isActive() == true)
                     }
                 }
             }
@@ -84,8 +105,8 @@ struct WalyPanelAnchor: NSViewRepresentable {
 
         func refresh() {
             guard available > 0, let controller = panel.controller,
-                  let host = panel.contentView as? NSHostingView<AnyView> else { return }
-            host.rootView = capsule(controller)
+                  let host = panel.contentView as? CapsuleHost else { return }
+            host.show(capsule(controller))
         }
 
         private func capsule(_ controller: WalyController) -> AnyView {
@@ -101,75 +122,93 @@ struct WalyPanelAnchor: NSViewRepresentable {
 
         @objc private func hidePanel() { panel.orderOut(nil) }
 
-        @objc private func place() {
-            guard let window, !window.isMiniaturized, let screen = window.screen,
-                  let controller = panel.controller else { return }
-            let width = screen.visibleFrame.width - 24
+        /// Hide without tearing the capsule down, so the draft, chat and jobs survive.
+        @objc private func hideForInactive() { panel.orderOut(nil) }
+
+        @objc func place() {
+            guard let window, !window.isMiniaturized, window.isOnActiveSpace, isActive(),
+                  let controller = panel.controller else {
+                panel.orderOut(nil)
+                return
+            }
+            let content = window.contentView?.bounds ?? window.frame
+            let width = max(0, content.width - 24)
             if available != width {
                 available = width
-                let host = NSHostingView(rootView: capsule(controller))
+                let host = CapsuleHost()
                 host.appearance = NSAppearance(named: .darkAqua)
-                host.sizingOptions = []
+                host.show(capsule(controller))
                 panel.contentView = host
             } else {
                 refresh()
             }
-            resize(animated: false)
+            if panel.parent !== window {
+                panel.parent?.removeChildWindow(panel)
+                window.addChildWindow(panel, ordered: .above)
+            }
+            resize()
             panel.orderFront(nil)
             watch()
             panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
-                             request: controller.focusRequest)
+                             request: controller.focusRequest, active: isActive())
         }
 
-        /// Grow with the content. On close, keep the window until the capsule has finished shrinking,
-        /// so the collapse does not flash a square and the open does not drop then rise.
+        /// Grow and shrink at once. The content stays pinned to the top so the corners stay round.
         private func contentChanged(to value: CGSize) {
-            let shrinking = value.width < size.width - 0.5 || value.height < size.height - 0.5
-            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if shrinking, !reduce {
-                shrink?.cancel()
-                shrink = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(480))
-                    guard let self, !Task.isCancelled else { return }
-                    self.size = value
-                    self.resize(animated: false)
-                }
-                return
-            }
-            shrink?.cancel()
             size = value
-            resize(animated: !reduce && (value.height > panel.frame.height + 1 || value.width > panel.frame.width + 1))
+            resize()
         }
 
-        private func resize(animated: Bool) {
-            guard let screen = window?.screen else { return }
-            let top = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top) - 12
-            let frame = NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height,
-                               width: size.width, height: size.height).integral
+        private func resize() {
+            guard let window, let content = window.contentView else { return }
+            let contentRect = window.convertToScreen(content.convert(content.bounds, to: nil))
+            let capped = min(size.width, max(0, contentRect.width - 24))
+            let top = contentRect.maxY - 12
+            let frame = NSRect(x: contentRect.midX - capped / 2, y: top - size.height,
+                               width: capped, height: size.height).integral
             guard frame != panel.frame else { return }
-            if animated {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.46
-                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-                    panel.animator().setFrame(frame, display: true)
-                }
-                // AppKit animations can stall until the next display pass. Land on the
-                // final frame so the capsule never stays at the old size.
-                Task { [weak panel] in
-                    try? await Task.sleep(for: .milliseconds(480))
-                    guard let panel, panel.frame.size != frame.size else { return }
-                    panel.setFrame(frame, display: true)
-                }
+            panel.setFrame(frame, display: true)
+            panel.contentView?.needsLayout = true
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Pins the capsule to the top of the panel so a shrinking window never shows square corners.
+    final class CapsuleHost: NSView {
+        private var hosting: NSHostingView<AnyView>?
+        override var isOpaque: Bool { false }
+
+        func show(_ root: AnyView) {
+            if let hosting {
+                hosting.rootView = root
             } else {
-                panel.setFrame(frame, display: true)
+                let view = NSHostingView(rootView: root)
+                view.sizingOptions = [.intrinsicContentSize]
+                view.wantsLayer = true
+                view.layer?.isOpaque = false
+                view.layer?.backgroundColor = NSColor.clear.cgColor
+                addSubview(view)
+                hosting = view
             }
+            wantsLayer = true
+            layer?.isOpaque = false
+            layer?.backgroundColor = NSColor.clear.cgColor
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+
+        override func layout() {
+            super.layout()
+            guard let hosting else { return }
+            hosting.frame = bounds
         }
     }
 
     final class Panel: NSPanel {
         weak var controller: WalyController?
-        private var servedFocus = 0
-        var servedFocusForTests: Int { servedFocus }
+        var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
+        private var servedFocus: Int?
+        var servedFocusForTests: Int { servedFocus ?? 0 }
         /// The capsule can take keys when the user opens or clicks the chat or the task list.
         override var canBecomeKey: Bool { controller?.chatOpen == true || controller?.listOpen == true }
 
@@ -179,16 +218,30 @@ struct WalyPanelAnchor: NSViewRepresentable {
             backgroundColor = .clear
             isOpaque = false
             hasShadow = true
-            level = .floating
-            collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            level = .normal
+            collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
             hidesOnDeactivate = false
             isMovable = false
             // The capsule stays black in both appearances, so AppKit text stays white.
             appearance = NSAppearance(named: .darkAqua)
         }
 
-        func syncFocus(chatOpen: Bool, listOpen: Bool, request: Int) {
-            if (chatOpen || listOpen), request != servedFocus, isVisible {
+        func syncFocus(chatOpen: Bool, listOpen: Bool, request: Int, active: Bool) {
+            // A rebuilt panel starts at the current request, so opening a dialog does not steal the keyboard.
+            if servedFocus == nil {
+                servedFocus = request
+                return
+            }
+            // Hidden or inactive: remember the request, but do not take the keyboard on return.
+            guard active, isVisible else {
+                servedFocus = request
+                if isKeyWindow {
+                    resignKey()
+                    NSApp.mainWindow?.makeKey()
+                }
+                return
+            }
+            if (chatOpen || listOpen), request != servedFocus {
                 servedFocus = request
                 makeKey()
             }
@@ -200,10 +253,10 @@ struct WalyPanelAnchor: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             // A click is the user asking for the chat or the list. Becoming main later is not.
-            if controller?.chatOpen == true {
+            if isActive(), controller?.chatOpen == true {
                 controller?.requestChatFocus()
                 makeKey()
-            } else if controller?.listOpen == true {
+            } else if isActive(), controller?.listOpen == true {
                 makeKey()
             }
             super.mouseDown(with: event)
@@ -219,6 +272,15 @@ struct WalyPanelAnchor: NSViewRepresentable {
                     if controller?.collapse() == true { return }
                 case .send:
                     controller?.sendDraft()
+                    return
+                case .expand:
+                    Task { await controller?.expandChat() }
+                    return
+                case .list:
+                    if controller?.jobs.running.isEmpty == false {
+                        controller?.listOpen.toggle()
+                        if controller?.listOpen == true { controller?.requestListFocus() }
+                    }
                     return
                 }
             }

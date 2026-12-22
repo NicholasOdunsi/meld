@@ -165,7 +165,7 @@ struct WalyCapsuleTests {
                             styleMask: [.titled], backing: .buffered, defer: false)
         main.isReleasedWhenClosed = false
         main.appearance = appearance
-        let host = NSHostingView(rootView: WalyPanelAnchor(controller: controller).frame(width: 10, height: 10))
+        let host = NSHostingView(rootView: WalyPanelAnchor(controller: controller, isActive: { true }).frame(width: 10, height: 10))
         host.frame = CGRect(x: 0, y: 360, width: 10, height: 10)
         main.contentView?.addSubview(host)
         main.orderFrontRegardless()

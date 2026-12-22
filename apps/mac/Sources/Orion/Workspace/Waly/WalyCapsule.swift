@@ -23,7 +23,8 @@ struct WalyCapsule: View {
         let items = WalyWorkItem.items(controller.jobs)
         let mode = WalyCapsuleLayout(state: controller.state, chat: controller.chatOpen,
                                      list: controller.listOpen, hasItems: !items.isEmpty)
-        let words = spoken.isEmpty ? (controller.state == .summoned ? "Preparing…" : "Listening…") : spoken
+        let words = controller.finishing ? "Finishing…"
+            : spoken.isEmpty ? (controller.state == .summoned ? "Preparing…" : "Listening…") : spoken
         let transcript = WalyCapsuleLayout.Transcript(words, available: available)
         let width = controller.reply != nil && mode != .chat && mode != .listening
             ? min(available, max(mode.width(transcript: transcript, available: available), 360))
@@ -49,9 +50,12 @@ struct WalyCapsule: View {
                     if controller.resultIsShowing { controller.openResult() }
                     else { Task { await controller.expandChat() } }
                 } label: {
-                    WalyBubble(text: reply.text).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 20).padding(.bottom, 14)
+                    ScrollView {
+                        WalyBubble(text: reply.text).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 20).padding(.bottom, 14)
+                    }
+                    .frame(maxHeight: WalyCapsuleLayout.replyHeight)
                 }
                 .onHover { controller.setResultHover($0) }
                 .onDisappear { controller.setResultHover(false) }
@@ -66,8 +70,9 @@ struct WalyCapsule: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(dim))
         .preferredColorScheme(.dark)
-        .animation(still ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.29), value: width)
-        .animation(still ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.46), value: mode)
+        // The panel grows at once. Animating width or mode inside that window drops the capsule, then lifts it.
+        .animation(nil, value: width)
+        .animation(nil, value: mode)
         .onChange(of: mode) {
             editing = mode == .chat
             if mode != .list { controller.listOpen = false }
@@ -133,7 +138,7 @@ struct WalyCapsule: View {
                 voiceButton(mode)
                 if listening {
                     roundButton("arrow.up", "Send", highlighted: true) { controller.tap() }
-                        .disabled(controller.listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(controller.finishing || controller.listener.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             roundButton(expand ? "arrow.down.left.and.arrow.up.right" : "arrow.up.right.and.arrow.down.left",
@@ -154,6 +159,7 @@ struct WalyCapsule: View {
             else if stop { Task { await controller.keepListeningAsDraft() } }
             else { controller.tap() }
         }
+        .disabled(controller.finishing && !mode.busy)
     }
 
     private func roundButton(_ symbol: String, _ title: String, highlighted: Bool = false,

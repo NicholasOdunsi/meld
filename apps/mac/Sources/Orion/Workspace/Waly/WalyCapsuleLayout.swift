@@ -31,7 +31,7 @@ struct WalyWorkItem: Identifiable, Equatable {
 
 /// Esc collapses the chat or the work list. Return sends the draft. Shift-Return stays a newline.
 enum WalyCapsuleCommand: Equatable {
-    case collapse, send
+    case collapse, send, expand, list
 }
 
 enum WalyCapsuleKeys {
@@ -40,6 +40,9 @@ enum WalyCapsuleKeys {
         // Esc cancels an unfinished Japanese or Chinese composition. It must not close the chat.
         if keyCode == 53, extra.isEmpty, !marked { return .collapse }
         if editing, !marked, extra.isEmpty, keyCode == 36 || keyCode == 76 { return .send }
+        // ⌘E expands or collapses the chat. ⌘L opens or closes the task list.
+        if extra == .command, keyCode == 14 { return .expand }
+        if extra == .command, keyCode == 37 { return .list }
         return nil
     }
 }
@@ -80,6 +83,7 @@ enum WalyCapsuleLayout: Equatable {
     }
 
     static let summaryHeight: CGFloat = 34
+    static let replyHeight: CGFloat = 120
     static let header: CGFloat = 58
     static var transcriptFont: NSFont { .systemFont(ofSize: 15, weight: .semibold) }
 
