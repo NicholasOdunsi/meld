@@ -45,6 +45,8 @@ export class BuildTaskRunner {
     fileSystem: ManagedFileSystem;
     runner: CommandRunner;
     getEngine(): Promise<Engine>;
+    /** Unlike getEngine, never starts one. */
+    engineRunning(): boolean;
   }) {}
 
   async execute(payload: TaskPayload, signal: AbortSignal | undefined, emit: TaskEmit): Promise<BuildTaskResult> {
@@ -87,6 +89,7 @@ export class BuildTaskRunner {
   /** Whether stopping the engine now would kill a build. Throws if it can't tell. */
   async hasActiveBuild(): Promise<boolean> {
     if (this.running.size > 0) return true;
+    if (!this.deps.engineRunning()) return false;
     for (const [taskId, turn] of this.detached) {
       const engine = await this.deps.getEngine();
       let runs: z.infer<typeof RunStatusSchema>[] = [];

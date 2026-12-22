@@ -50,7 +50,7 @@ function harness() {
     code: 0, stdout: args.includes("--show-toplevel") ? root : args.includes("for-each-ref") ? "orion/add-a-line" : "main",
   })) };
   return { engine, fileSystem, files, runner, build: new BuildTaskRunner({
-    paths, fileSystem, runner, getEngine: async () => engine,
+    paths, fileSystem, runner, getEngine: async () => engine, engineRunning: () => true,
   }) };
 }
 

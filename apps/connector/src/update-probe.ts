@@ -60,7 +60,7 @@ export function updateDrain(directory: string, engine: DrainableEngine): (busy: 
       });
     } else if (current.engine === "clear") {
       current.engine = "stopping";
-      current.pausedAt = now;
+      current.pausedAt ??= now;
       void engine.stop().then(
         () => { current.engine = "stopped"; },
         () => { current.engine = "clear"; },

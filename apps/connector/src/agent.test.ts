@@ -1,9 +1,13 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectorFileSystem } from "./config/connector-config";
 import { connectorPaths } from "./config/paths";
 import type { CommandRunner } from "./launchd/command-runner";
 import type { CredentialStore } from "./pairing/credential-store";
 import { startAgent, type AgentDependencies } from "./agent";
+import { updateDrain } from "./update-probe";
 
 const paths = connectorPaths("/Users/ada");
 const config = {
@@ -116,6 +120,58 @@ describe("background agent", () => {
     await expect(engine.hasActiveBuild()).resolves.toBe(false);
     await engine.stop();
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("answers idle after a build whose engine never started, without launching it", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "meld-agent-"));
+    try {
+      const id = "10000000-0000-4000-8000-000000000001";
+      const files = new Map([[path.join(paths.engineRoot, "projects", `${id}.json`), JSON.stringify({ root: "/repo", baseRef: "main" })]]);
+      const run = vi.fn<CommandRunner["run"]>(async (command) => {
+        if (command === "/usr/bin/git") return { code: 0, stdout: "main" };
+        throw new Error("npm is unavailable");
+      });
+      const launches = () => run.mock.calls.filter(([command]) => command === paths.runtimeNpm).length;
+      const createGatewayClient = vi.fn<NonNullable<AgentDependencies["createGatewayClient"]>>(() => ({ start: vi.fn() }));
+      await startAgent({
+        paths,
+        runner: { run },
+        fileSystem: configuredFileSystem([]),
+        managedFileSystem: {
+          exists: async (file) => files.has(file),
+          readText: async (file) => files.get(file)!,
+          writePrivateText: async (file, value) => { files.set(file, value); },
+          rename: async (from, to) => { files.set(to, files.get(from)!); files.delete(from); },
+          removeTree: async (file) => { files.delete(file); },
+          makeDirectory: vi.fn(),
+          copyFile: vi.fn(),
+          createSymlink: vi.fn(),
+          readSymlink: vi.fn(),
+          openPrivateFile: vi.fn(),
+        },
+        createUpdateDrain: (engine) => updateDrain(root, engine),
+        createGatewayClient,
+        sweepAbandonedWorkspaces: async () => [],
+        ensureSecurityShim: () => Promise.resolve(),
+      });
+      const options = createGatewayClient.mock.calls[0]![0];
+      await expect(options.buildTaskExecutor!.execute({
+        taskId: id, attemptId: "attempt", provider: "claude",
+        context: {
+          kind: "build_turn", projectId: id, engineProjectId: id, starTaskId: id, sourceMessageId: id, text: "Add a line",
+        },
+      }, new AbortController().signal, vi.fn())).rejects.toThrow();
+      expect(launches()).toBe(1);
+
+      writeFileSync(path.join(root, "update-drain"), `${process.pid}:update`);
+      await vi.waitFor(() => {
+        options.updateRequested!(false);
+        expect(readFileSync(path.join(root, "update-state"), "utf8")).toMatch(/:idle$/);
+      });
+      expect(launches()).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("emits an actionable diagnostic for terminal authentication", async () => {

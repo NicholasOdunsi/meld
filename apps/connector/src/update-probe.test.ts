@@ -72,6 +72,15 @@ it("checks the engine again if work arrives before the pause", async () => {
   expect(reply()).toBe("idle");
 });
 
+it("releases the pause if the engine never stops", async () => {
+  engine.stop.mockRejectedValue(new Error("not permitted"));
+  const drain = updateDrain(root, engine);
+  ask("update");
+  expect(await poll(drain, 4 * 60)).toBe(true);
+  expect(await poll(drain, 65)).toBe(false);
+  expect(reply()).toBe("busy");
+});
+
 it("releases the pause if Orion never finishes", async () => {
   const drain = updateDrain(root, engine);
   ask("update");

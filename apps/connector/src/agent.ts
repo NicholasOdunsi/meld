@@ -223,7 +223,7 @@ export async function startAgent(
     fetch,
   });
   const buildTaskExecutor = new BuildTaskRunner({ paths, fileSystem, runner: dependencies.runner,
-    getEngine: async () => client });
+    getEngine: async () => client, engineRunning: () => engine.current() !== null });
   const stopEngine = async () => {
     client.close();
     await engine.stop();
