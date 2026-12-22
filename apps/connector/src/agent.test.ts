@@ -3,7 +3,7 @@ import type { ConnectorFileSystem } from "./config/connector-config";
 import { connectorPaths } from "./config/paths";
 import type { CommandRunner } from "./launchd/command-runner";
 import type { CredentialStore } from "./pairing/credential-store";
-import { startAgent } from "./agent";
+import { startAgent, type AgentDependencies } from "./agent";
 
 const paths = connectorPaths("/Users/ada");
 const config = {
@@ -95,6 +95,27 @@ describe("background agent", () => {
       `create gateway:${config.gatewayUrl}`,
       "start gateway",
     ]);
+  });
+
+  it("lets an update check and stop the build engine without starting it", async () => {
+    const run = vi.fn();
+    const updateRequested = vi.fn(() => false);
+    const createUpdateDrain = vi.fn<NonNullable<AgentDependencies["createUpdateDrain"]>>(() => updateRequested);
+    const createGatewayClient = vi.fn<NonNullable<AgentDependencies["createGatewayClient"]>>(() => ({ start: vi.fn() }));
+    await startAgent({
+      paths,
+      runner: { run },
+      fileSystem: configuredFileSystem([]),
+      createUpdateDrain,
+      createGatewayClient,
+      sweepAbandonedWorkspaces: async () => [],
+      ensureSecurityShim: () => Promise.resolve(),
+    });
+    expect(createGatewayClient.mock.calls[0]![0].updateRequested).toBe(updateRequested);
+    const engine = createUpdateDrain.mock.calls[0]![0];
+    await expect(engine.hasActiveBuild()).resolves.toBe(false);
+    await engine.stop();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("emits an actionable diagnostic for terminal authentication", async () => {

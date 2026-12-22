@@ -1,6 +1,6 @@
 import { CONNECTOR_VERSION } from "./version";
 import { agentLog } from "./agent-log";
-import { updateDrain, updateProbe } from "./update-probe";
+import { updateDrain, updateProbe, type DrainableEngine } from "./update-probe";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arch as osArch, homedir, platform as osPlatform } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -88,7 +88,7 @@ export interface AgentDependencies {
   sweepAbandonedWorkspaces?(paths: ConnectorPaths): Promise<unknown>;
   ensureSecurityShim?(paths: ConnectorPaths): Promise<void>;
   onConnected?(): void;
-  updateRequested?(busy: boolean): boolean;
+  createUpdateDrain?(engine: DrainableEngine): (busy: boolean) => boolean;
   diagnostic?(line: string): void;
 }
 
@@ -100,7 +100,7 @@ function runtimeDependencies(): AgentDependencies {
     paths,
     diagnostic,
     onConnected: updateProbe(paths.bundleDir),
-    updateRequested: updateDrain(paths.bundleDir),
+    createUpdateDrain: (engine) => updateDrain(paths.bundleDir, engine),
     runner: nodeCommandRunner,
     fileSystem: nodeConnectorFileSystem,
   };
@@ -231,7 +231,11 @@ export async function startAgent(
 
   const gatewayOptions: GatewayOptions = {
     onConnected: dependencies.onConnected,
-    updateRequested: dependencies.updateRequested,
+    // Stop only the process: the client reconnects if the update is abandoned.
+    updateRequested: dependencies.createUpdateDrain?.({
+      hasActiveBuild: () => buildTaskExecutor.hasActiveBuild(),
+      stop: () => engine.stop(),
+    }),
     diagnostic,
     gatewayUrl: config.gatewayUrl,
     credentialStore,

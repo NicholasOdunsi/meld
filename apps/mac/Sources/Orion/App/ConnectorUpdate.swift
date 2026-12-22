@@ -48,20 +48,25 @@ struct ConnectorUpdate: Sendable {
                 // Never kill an old process which cannot report its work.
                 if let saved = try? String(contentsOf: legacy, encoding: .utf8),
                    let pid = Int32(saved), try runningPID() == pid { return }
-                try await drain.acquire(replyWithin: replyTimeout)
+                // The new agent may have only just started, as at login.
+                try await waitForConnection()
                 guard files.fileExists(atPath: pending.path) else { return }
-                guard connected else { return try await rollback() }
+                if !connected {
+                    try await drain.acquire(replyWithin: replyTimeout)
+                    guard files.fileExists(atPath: pending.path) else { return }
+                    guard connected else { return try await rollback() }
+                }
                 try commit(interrupted)
             }
         }
-        let installed = files.fileExists(atPath: stamp.path) ? try String(contentsOf: stamp, encoding: .utf8) : nil
+        let agent = current.appending(path: "agent.mjs")
+        let oldAgent = try Data(contentsOf: agent)
+        let installed = try installedVersion(of: oldAgent)
         if let number = installed.flatMap(Int.init), number >= build { return }
 
-        let agent = current.appending(path: "agent.mjs")
         let cli = current.appending(path: "cli.mjs")
         let newAgent = try Data(contentsOf: bundle.appending(path: "agent.mjs"))
         let newCLI = try Data(contentsOf: bundle.appending(path: "cli.mjs"))
-        let oldAgent = try Data(contentsOf: agent)
         // Source builds do not share the release counter. Only a strict
         // descendant (in the signed release's Git history) may replace one.
         if let installed, Int(installed) == nil {
@@ -114,12 +119,9 @@ struct ConnectorUpdate: Sendable {
             } else {
                 try await restart()
             }
-            let deadline = ContinuousClock.now + healthTimeout
-            while !connected {
-                guard files.fileExists(atPath: pending.path) else { return }
-                guard ContinuousClock.now < deadline else { throw Failure.connectionTimeout }
-                try await Task.sleep(for: .milliseconds(500))
-            }
+            try await waitForConnection()
+            guard files.fileExists(atPath: pending.path) else { return }
+            guard connected else { throw Failure.connectionTimeout }
         } catch {
             guard files.fileExists(atPath: pending.path) else { return }
             if let legacyPID, kill(legacyPID, 0) == 0 {
@@ -144,6 +146,25 @@ struct ConnectorUpdate: Sendable {
             throw Failure.invalidVersion
         }
         return value
+    }
+
+    /// The script says what is really installed, even if it was copied in by
+    /// hand. Only agents from before the build header rely on the stamp.
+    private func installedVersion(of agent: Data) throws -> String? {
+        let header = String(decoding: agent.prefix(200), as: UTF8.self).prefix { $0 != "\n" }
+        if let match = header.wholeMatch(of: /\/\/ meld-build (\d+) (\d+) ([a-f0-9]+)/) {
+            return match.1 == "0" ? "source:\(match.2):\(match.3)" : String(match.1)
+        }
+        return files.fileExists(atPath: stamp.path) ? try String(contentsOf: stamp, encoding: .utf8) : nil
+    }
+
+    /// Returns once the new agent connects, the time runs out, or a new
+    /// pairing replaces the update. Time the Mac spends asleep doesn't count.
+    private func waitForConnection() async throws {
+        let deadline = SuspendingClock.now + healthTimeout
+        while !connected, files.fileExists(atPath: pending.path), SuspendingClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     private var connected: Bool {

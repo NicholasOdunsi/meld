@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ManagedFileSystem } from "../config/connector-config";
 import { connectorPaths } from "../config/paths";
 import { approvalId } from "../engine/build-projection";
+import { EngineRejection } from "../engine/engine-client";
 import { BuildTaskRunner } from "./build-task";
 
 const fixtures = (name: string) => readFileSync(new URL(`../engine/fixtures/${name}.jsonl`, import.meta.url), "utf8")
@@ -116,6 +117,59 @@ describe("BuildTaskRunner", () => {
       kind: "build_turn", projectId, engineProjectId: projectId, starTaskId: taskId, sourceMessageId, text: "Add a line",
     } }, undefined, vi.fn());
     expect(JSON.parse(files.get(path.join(paths.engineRoot, "previews", `${taskId}.json`))!)).toEqual({ worktree });
+  });
+
+  it("knows a build is still running after the connector stops following it", async () => {
+    const { build, engine } = harness();
+    await build.execute({ ...base, context: {
+      kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
+    } }, undefined, vi.fn());
+    const turn = { ...base, context: {
+      kind: "build_turn", projectId, engineProjectId: projectId, starTaskId: taskId, sourceMessageId, text: "Add a line",
+    } };
+    const finished = engine.subscribeThread;
+    engine.subscribeThread = async function* (...args: unknown[]) {
+      const signal = args[2] as AbortSignal;
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      yield* [];
+      throw new Error("cancelled");
+    } as typeof engine.subscribeThread;
+    const abort = new AbortController();
+    const running = build.execute(turn, abort.signal, vi.fn());
+    await vi.waitFor(() => expect(engine.startBuild).toHaveBeenCalled());
+    await expect(build.hasActiveBuild()).resolves.toBe(true);
+    expect(engine.getThreadProjection).not.toHaveBeenCalled();
+    abort.abort();
+    await expect(running).rejects.toThrow();
+
+    const run = { id: "run", userMessageId: taskId, status: "waiting" };
+    engine.getThreadProjection.mockResolvedValue({ runs: [run] });
+    await expect(build.hasActiveBuild()).resolves.toBe(true);
+    engine.getThreadProjection.mockRejectedValueOnce(new Error("offline"));
+    await expect(build.hasActiveBuild()).rejects.toThrow("offline");
+    engine.getThreadProjection.mockResolvedValue({ runs: [{ ...run, status: "completed" }] });
+    await expect(build.hasActiveBuild()).resolves.toBe(false);
+
+    // Nothing left to ask about, so an idle check never starts the engine.
+    engine.getThreadProjection.mockClear();
+    engine.subscribeThread = finished;
+    await build.execute(turn, undefined, vi.fn());
+    engine.getThreadProjection.mockClear();
+    await expect(build.hasActiveBuild()).resolves.toBe(false);
+    expect(engine.getThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("does not count a build the engine refused to start", async () => {
+    const { build, engine } = harness();
+    await build.execute({ ...base, context: {
+      kind: "code_link", projectId, target: { kind: "folder", localSelectionId: selectionId },
+    } }, undefined, vi.fn());
+    engine.startBuild.mockRejectedValueOnce(new EngineRejection());
+    await expect(build.execute({ ...base, context: {
+      kind: "build_turn", projectId, engineProjectId: projectId, starTaskId: taskId, sourceMessageId, text: "Add a line",
+    } }, undefined, vi.fn())).rejects.toThrow();
+    engine.getThreadProjection.mockRejectedValue(new EngineRejection());
+    await expect(build.hasActiveBuild()).resolves.toBe(false);
   });
 
   it("answers only a pending request with the matching opaque ID", async () => {

@@ -177,21 +177,22 @@ struct ConnectorUpdateTests {
         try Data("old".utf8).write(to: previous.appending(path: "agent.mjs"))
         try Data("2".utf8).write(to: previous.appending(path: "pending"))
         let runner = Runner(current, .connected)
-        try await ConnectorUpdate(root: root, runner: runner, runningPID: { nil }).install(from: root, build: 2)
+        try await ConnectorUpdate(root: root, runner: runner, healthTimeout: .zero, runningPID: { nil })
+            .install(from: root, build: 2)
         #expect(await runner.started == ["old"])
         #expect(!files.fileExists(atPath: previous.appending(path: "pending").path))
     }
 
     /// An installed agent that understands draining, and a release to replace it.
-    private func drainable() throws -> (root: URL, current: URL, old: Data) {
+    private func drainable(build: Int = 1) throws -> (root: URL, current: URL, old: Data) {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
         let current = root.appending(path: "connector/current")
         try files.createDirectory(at: current, withIntermediateDirectories: true)
-        let old = Data("// meld-build 1 100 abc\n".utf8)
+        let old = Data("// meld-build \(build) 100 abc\n".utf8)
         try Data("{}".utf8).write(to: root.appending(path: "config.json"))
         try old.write(to: current.appending(path: "agent.mjs"))
-        try Data("1".utf8).write(to: current.appending(path: "orion-build"))
+        try Data(String(build).utf8).write(to: current.appending(path: "orion-build"))
         try Data("// meld-build 2 200 def\n".utf8).write(to: root.appending(path: "agent.mjs"))
         try Data("cli".utf8).write(to: root.appending(path: "cli.mjs"))
         return (root, current, old)
@@ -260,7 +261,7 @@ struct ConnectorUpdateTests {
 
     @Test func interruptionBeforeTheAgentWasReplacedNeedsNoRestart() async throws {
         let files = FileManager.default
-        let (root, current, old) = try drainable()
+        let (root, current, old) = try drainable(build: 3)
         defer { try? files.removeItem(at: root) }
         let previous = root.appending(path: "connector/previous")
         try files.createDirectory(at: previous, withIntermediateDirectories: true)
@@ -270,10 +271,71 @@ struct ConnectorUpdateTests {
         try Data("2".utf8).write(to: previous.appending(path: "pending"))
         let runner = Runner(current, .connected)
         // The installed build is already newer, so only the recovery should run.
-        try Data("3".utf8).write(to: current.appending(path: "orion-build"))
         try await ConnectorUpdate(root: root, runner: runner, runningPID: { 42 }).install(from: root, build: 2)
         #expect(await runner.calls.isEmpty)
         #expect(try Data(contentsOf: current.appending(path: "cli.mjs")) == Data("old-cli".utf8))
         #expect(!files.fileExists(atPath: previous.appending(path: "pending").path))
+    }
+
+    /// Orion reopened during the connection wait, or both started at login
+    /// before the network was up. The new agent answers idle but isn't online.
+    @Test(arguments: ["connects", "paired", "offline"])
+    func reopeningOrionGivesTheNewAgentTimeToConnect(_ outcome: String) async throws {
+        let files = FileManager.default
+        let (root, current, old) = try drainable()
+        defer { try? files.removeItem(at: root) }
+        let previous = root.appending(path: "connector/previous")
+        let pending = previous.appending(path: "pending")
+        let agent = current.appending(path: "agent.mjs")
+        let new = try Data(contentsOf: root.appending(path: "agent.mjs"))
+        try files.createDirectory(at: previous, withIntermediateDirectories: true)
+        try old.write(to: previous.appending(path: "agent.mjs"))
+        try new.write(to: agent)
+        try Data("2".utf8).write(to: pending)
+        let token = UUID().uuidString
+        try token.write(to: current.appending(path: "update-token"), atomically: true, encoding: .utf8)
+        let runner = Runner(current, .connected)
+        let updater = ConnectorUpdate(
+            root: root, runner: runner, healthTimeout: outcome == "offline" ? .milliseconds(300) : .seconds(10),
+            runningPID: { 42 }, poll: .milliseconds(10)
+        )
+        // A live agent answers every request, including one before a rollback.
+        let live = Task {
+            while !Task.isCancelled {
+                if let asked = try? String(contentsOf: current.appending(path: "update-drain"), encoding: .utf8) {
+                    try? answer("\(asked):42:idle", in: current)
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        defer { live.cancel() }
+        let update = Task { try await updater.install(from: root, build: 2) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await runner.calls.isEmpty)
+        switch outcome {
+        case "connects": try token.write(to: current.appending(path: "update-ack"), atomically: true, encoding: .utf8)
+        case "paired": try files.removeItem(at: pending)
+        default: break
+        }
+        try await update.value
+        #expect(await runner.calls.count == (outcome == "offline" ? 1 : 0))
+        #expect(try Data(contentsOf: agent) == (outcome == "offline" ? old : new))
+        #expect(!files.fileExists(atPath: pending.path))
+        let stamp = try String(contentsOf: current.appending(path: "orion-build"), encoding: .utf8)
+        #expect(stamp == (outcome == "connects" ? "2" : "1"))
+    }
+
+    @Test(arguments: ["// meld-build 9 900 fff\n", "// meld-build 0 900 fff\n"])
+    func keepsANewerAgentCopiedInByHand(_ header: String) async throws {
+        let (root, current, _) = try drainable()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The stamp still names the build that was there before.
+        let agent = current.appending(path: "agent.mjs")
+        try Data(header.utf8).write(to: agent)
+        try Data("abc\n".utf8).write(to: root.appending(path: "ancestors"))
+        let runner = Runner(current, .connected)
+        try await ConnectorUpdate(root: root, runner: runner, runningPID: { nil }).install(from: root, build: 2)
+        #expect(await runner.calls.isEmpty)
+        #expect(try Data(contentsOf: agent) == Data(header.utf8))
     }
 }

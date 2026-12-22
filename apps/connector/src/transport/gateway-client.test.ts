@@ -253,6 +253,8 @@ async function credentialStore(): Promise<MemoryCredentialStore> {
   return store;
 }
 
+const noEngine = { hasActiveBuild: async () => false, stop: async () => undefined };
+
 interface Harness {
   client: GatewayClient;
   sockets: ReturnType<typeof recordingSocketFactory>;
@@ -403,7 +405,7 @@ describe("GatewayClient lifecycle", () => {
     try {
       const request = join(root, "update-drain");
       const status = () => readFileSync(join(root, "update-state"), "utf8");
-      const { client, sockets } = await makeClient({ updateRequested: updateDrain(root) });
+      const { client, sockets } = await makeClient({ updateRequested: updateDrain(root, noEngine) });
       await client.start();
       const socket = sockets.last();
       socket.emitMessage({ type: "task.available", taskId: TASK_ID });
@@ -420,7 +422,7 @@ describe("GatewayClient lifecycle", () => {
       socket.emitMessage({ type: "task.claim_rejected", taskId: OTHER_TASK_ID, reason: "claim_lost" });
 
       socket.emitMessage({ type: "task.terminal_ack", taskId: TASK_ID, attemptId: ATTEMPT_ID, status: "completed" });
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
       expect(status()).toMatch(/:idle$/);
       socket.emitMessage({ type: "task.available", taskId: TASK_ID });
       expect(socket.sentOfType("task.claim")).toHaveLength(2);
@@ -528,29 +530,24 @@ describe("GatewayClient lifecycle", () => {
     expect(executor.invocations[0]!.signal?.aborted).toBe(false);
   });
 
-  it("releases the update pause if Orion never finishes", async () => {
+  it("logs and retries a Keychain read that hangs, and stops the old read", async () => {
     vi.useFakeTimers();
-    const root = mkdtempSync(join(tmpdir(), "meld-drain-"));
-    try {
-      const request = join(root, "update-drain");
-      const status = () => readFileSync(join(root, "update-state"), "utf8");
-      writeFileSync(request, `${process.pid}:update`);
-      const drain = updateDrain(root);
-      expect(drain(false)).toBe(true);
-      await vi.advanceTimersByTimeAsync(4 * 60_000);
-      expect(drain(false)).toBe(true);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(drain(false)).toBe(false);
-      expect(status()).toMatch(/:busy$/);
-      writeFileSync(request, `${process.pid}:retry`);
-      expect(drain(false)).toBe(true);
-      expect(status()).toBe(`${process.pid}:retry:${process.pid}:idle`);
-      // A request left behind by an Orion that has exited is ignored.
-      writeFileSync(request, "99999999:gone");
-      expect(drain(false)).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const diagnostic = vi.fn();
+    const store: CredentialStore = await credentialStore();
+    const signals: Array<AbortSignal | undefined> = [];
+    const read = vi.spyOn(store, "read").mockImplementationOnce((signal) => {
+      signals.push(signal);
+      return new Promise(() => undefined);
+    });
+    const { client, sockets } = await makeClient({ credentialStore: store, diagnostic });
+    void client.start();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(diagnostic).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(diagnostic).toHaveBeenCalledWith("disconnect credential-read-timeout");
+    expect(signals[0]?.aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(sockets.created).toHaveLength(1);
   });
 
   it("renews a long task over multiple heartbeat periods and reports a version", async () => {

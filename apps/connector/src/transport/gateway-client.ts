@@ -31,6 +31,8 @@ const CHECK_MS = 5_000;
 const RESUME_LOG_MS = 30_000;
 /** How long the build engine may still be working after its task lost the gateway. */
 const DETACHED_BUILD_MS = 10 * 60_000;
+/** Long enough to unlock the Keychain if macOS asks. */
+const CREDENTIAL_TIMEOUT_MS = 30_000;
 const SESSION_TIMEOUT_MS = 20_000;
 const PING_INTERVAL_MS = 20_000;
 const PONG_TIMEOUT_MS = 10_000;
@@ -271,6 +273,8 @@ function setupFailure(error: unknown): {
   return { code: "unknown", message: fallbackMessage };
 }
 
+class CredentialTimeout extends Error {}
+
 export class GatewayClient {
   readonly gatewayUrl: string;
   stoppedReason: string | undefined;
@@ -384,11 +388,11 @@ export class GatewayClient {
     const connection = ++this.connectionGeneration;
     let credential;
     try {
-      credential = await this.credentialStore.read();
-    } catch {
+      credential = await this.readCredential();
+    } catch (error) {
       // Keychain can be temporarily inaccessible on wake.
       if (this.isCurrentConnection(lifecycle, connection)) {
-        this.diagnostic("disconnect credential-read-error");
+        this.diagnostic(`disconnect ${error instanceof CredentialTimeout ? "credential-read-timeout" : "credential-read-error"}`);
         this.scheduleReconnect(lifecycle);
       }
       return;
@@ -520,6 +524,25 @@ export class GatewayClient {
         }
       }
     });
+  }
+
+  /** Runs before the watchdog starts, so it needs its own limit. */
+  private async readCredential() {
+    const abort = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.credentialStore.read(abort.signal),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new CredentialTimeout());
+            abort.abort();
+          }, CREDENTIAL_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private scheduleReconnect(lifecycle: number): void {
