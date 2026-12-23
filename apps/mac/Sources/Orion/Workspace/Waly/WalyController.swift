@@ -108,6 +108,15 @@ final class WalyController {
          cursor: @escaping @MainActor (Bool) -> Void = { $0 ? WalyCursor.push() : WalyCursor.pop() }) {
         self.listener = listener
         self.cursor = cursor
+        listener.whenMicrophoneLost { [weak self] in self?.microphoneLost() }
+    }
+
+    static let microphoneLostMessage = "The microphone changed and I can't hear it anymore. Tap ⌥ to send what I heard."
+
+    /// The microphone went away mid-recording and could not be reopened. Waly keeps what it heard.
+    private func microphoneLost() {
+        guard micOpen, state.isListening else { return }
+        say(WalyReply(text: Self.microphoneLostMessage, style: .bubble))
     }
 
     /// ⌥ was tapped.
