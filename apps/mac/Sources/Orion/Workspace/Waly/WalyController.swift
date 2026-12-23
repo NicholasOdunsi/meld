@@ -262,6 +262,8 @@ final class WalyController {
             }
             micOpen = false
             showCursor(false)
+            // The words are in the draft now, and ⌥ would start a new recording.
+            if reply?.text == Self.microphoneLostMessage { reply = nil }
             await waitForCircles()
             guard session == requestSession else {
                 endFinish()

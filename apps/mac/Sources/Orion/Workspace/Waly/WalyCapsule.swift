@@ -109,8 +109,12 @@ struct WalyCapsule: View {
             if mode != .list { controller.listOpen = false }
         }
         // The field cannot take focus until there is room under the header for it.
+        // Focusing it must not take the keyboard: only opening or clicking the chat does that.
         .onChange(of: mode == .chat && below > 0) { _, ready in
             if ready { Task { await focusComposer() } }
+        }
+        .onChange(of: keyboard) { _, hasKeyboard in
+            if hasKeyboard, mode == .chat, below > 0 { Task { await focusComposer() } }
         }
         .task(id: partial) {
             let text = partial
@@ -128,6 +132,7 @@ struct WalyCapsule: View {
     /// The cursor goes after the draft. Focus alone selects it all, and the next key would erase it.
     /// This does not take the keyboard: only the panel does that, when the user opens or clicks the chat.
     private func focusComposer() async {
+        guard keyboard else { return }
         editing = true
         await Task.yield()
         selection = TextSelection(insertionPoint: controller.draft.endIndex)

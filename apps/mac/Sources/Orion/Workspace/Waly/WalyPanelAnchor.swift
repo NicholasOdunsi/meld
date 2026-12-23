@@ -163,6 +163,9 @@ struct WalyPanelAnchor: NSViewRepresentable {
             if !showing {
                 showing = true
                 controller.applicationBecameActive()
+                // Coming back is not the user opening the chat, so a request made while hidden
+                // must not take the keyboard.
+                panel.adoptFocusRequest(controller.focusRequest)
             }
             watch()
             panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
@@ -245,6 +248,11 @@ struct WalyPanelAnchor: NSViewRepresentable {
             isMovable = false
             // The capsule stays black in both appearances, so AppKit text stays white.
             appearance = NSAppearance(named: .darkAqua)
+        }
+
+        /// Records the current request without taking the keyboard.
+        func adoptFocusRequest(_ request: Int) {
+            servedFocus = request
         }
 
         func syncFocus(chatOpen: Bool, listOpen: Bool, request: Int, active: Bool) {
