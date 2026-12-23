@@ -64,6 +64,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
             for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
                 center.addObserver(self, selector: #selector(hide), name: name, object: window)
             }
+            panel.keyChanged = { [weak self] in self?.refresh() }
             place()
         }
 
@@ -121,7 +122,8 @@ struct WalyPanelAnchor: NSViewRepresentable {
                             },
                             moved: { [weak self] in
                                 DispatchQueue.main.async { self?.panel.invalidateShadow() }
-                            })
+                            },
+                            keyboard: panel.isKeyWindow)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             )
         }
@@ -218,6 +220,16 @@ struct WalyPanelAnchor: NSViewRepresentable {
         var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
         private var servedFocus: Int?
         var servedFocusForTests: Int { servedFocus ?? 0 }
+        /// The keyboard arrived or left, so the field's outline has to follow.
+        var keyChanged: (@MainActor () -> Void)?
+        override func becomeKey() {
+            super.becomeKey()
+            keyChanged?()
+        }
+        override func resignKey() {
+            super.resignKey()
+            keyChanged?()
+        }
         /// The capsule can take keys when the user opens or clicks the chat or the task list.
         override var canBecomeKey: Bool { controller?.chatOpen == true || controller?.listOpen == true }
 

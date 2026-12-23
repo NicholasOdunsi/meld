@@ -74,7 +74,8 @@ enum WalyCapsuleLayout: Equatable {
     /// The most the conversation takes above the composer before it scrolls.
     static let historyHeight: CGFloat = 300
     static let rowHeight: CGFloat = 40
-    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * rowHeight }
+    /// Five rows. With more, part of the sixth shows, faded, to say the list scrolls.
+    static func rowsHeight(_ count: Int) -> CGFloat { CGFloat(min(5, count)) * rowHeight + (count > 5 ? 24 : 0) }
 
     static let summaryHeight: CGFloat = 34
     static let replyHeight: CGFloat = 120

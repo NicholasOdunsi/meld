@@ -372,4 +372,160 @@ struct WalyRound3RegressionTests {
         #expect(waly.messages.map(\.text) == ["Which page should I change?", "Checkout"])
         #expect(waly.messages.map(\.fromUser) == [false, true])
     }
+
+    @Test(arguments: ["", "Move it"], [0, 8])
+    func typingAfterOpeningTheChatAddsToTheDraft(draft: String, turns: Int) async throws {
+        let waly = WalyController(listener: MicListener(), cursor: { _ in })
+        let main = stage(waly)
+        try await wait(300)
+        waly.draft = draft
+        for n in 0..<turns { waly.note("Reply \(n)") }
+        await waly.expandChat()
+        let capsule = try panel(main)
+        try await until { capsule.firstResponder is NSTextView }
+        try await wait(300)
+        for (character, code) in [("h", UInt16(4)), ("i", 34)] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                      timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: capsule.windowNumber, context: nil,
+                                                      characters: character, charactersIgnoringModifiers: character,
+                                                      isARepeat: false, keyCode: code))
+            capsule.sendEvent(event)
+        }
+        try await until { waly.draft.hasSuffix("hi") }
+        #expect(waly.draft == draft + "hi")
+        waly.cancelAll()
+        close(main)
+    }
+
+    /// The scroll view in the capsule that has more than it can show.
+    private func overflowing(_ view: NSView) -> NSScrollView? {
+        for child in view.subviews {
+            if let found = overflowing(child) { return found }
+        }
+        guard let scroll = view as? NSScrollView,
+              (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1 else { return nil }
+        return scroll
+    }
+
+    /// The brightest pixel in a band of the scroll view, counted in points from its top or bottom edge.
+    private func brightest(_ capsule: WalyPanelAnchor.Panel, _ scroll: NSScrollView,
+                           _ band: ClosedRange<CGFloat>, fromTop: Bool) throws -> CGFloat {
+        let view = try #require(capsule.contentView)
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let frame = scroll.convert(scroll.bounds, to: nil)
+        let scale = CGFloat(rep.pixelsHigh) / view.bounds.height
+        // The window counts up from the bottom; the picture counts down from the top.
+        let edge = view.bounds.height - (fromTop ? frame.maxY : frame.minY)
+        var best: CGFloat = 0
+        for step in Int(band.lowerBound * scale)...Int(band.upperBound * scale) {
+            let y = Int(edge * scale) + (fromTop ? step : -step)
+            for x in Int(frame.minX * scale)..<Int(frame.maxX * scale) {
+                best = max(best, rep.colorAt(x: x, y: y)?.brightnessComponent ?? 0)
+            }
+        }
+        return best
+    }
+
+    private func scroll(_ view: NSScrollView, toEnd: Bool) async throws {
+        let document = try #require(view.documentView)
+        let bottom = max(0, document.frame.height - view.contentView.bounds.height)
+        view.contentView.scroll(to: CGPoint(x: 0, y: toEnd == document.isFlipped ? bottom : 0))
+        view.reflectScrolledClipView(view.contentView)
+        try await wait(300)
+    }
+
+    @Test func anEdgeFadesOnlyWhileThereIsMorePastIt() async throws {
+        let waly = WalyController(listener: MicListener(), cursor: { _ in })
+        for _ in 0..<14 {
+            waly.noteAnswer("MMMMMMMM")
+            waly.note("MMMMMMMM")
+        }
+        let main = stage(waly)
+        try await wait(300)
+        await waly.expandChat()
+        try await wait(1200)
+        let capsule = try panel(main)
+        let historyView = try #require(capsule.contentView)
+        let history = try #require(overflowing(historyView))
+
+        try await scroll(history, toEnd: false)
+        #expect(try brightest(capsule, history, 11...16, fromTop: true) > 0.85) // the first message
+        #expect(try brightest(capsule, history, 4...9, fromTop: false) < 0.6)
+        try await scroll(history, toEnd: true)
+        #expect(try brightest(capsule, history, 11...16, fromTop: true) < 0.85)
+        #expect(try brightest(capsule, history, 4...9, fromTop: false) > 0.85) // the last one
+        waly.cancelAll()
+        close(main)
+    }
+
+    @Test func theLastLineOfALongQuestionIsClear() async throws {
+        let waly = WalyController(listener: MicListener(), cursor: { _ in })
+        let main = stage(waly)
+        try await wait(300)
+        waly.say(.init(text: String(repeating: "I found this text in several places. ", count: 14) + "MMMMMMMM?",
+                       style: .bubble))
+        try await wait(1200)
+        let capsule = try panel(main)
+        let questionView = try #require(capsule.contentView)
+        let question = try #require(overflowing(questionView))
+        try await scroll(question, toEnd: false)
+        #expect(try brightest(capsule, question, 4...9, fromTop: false) < 0.6)
+        try await scroll(question, toEnd: true)
+        #expect(try brightest(capsule, question, 4...9, fromTop: false) > 0.85)
+        waly.cancelAll()
+        close(main)
+    }
+
+    /// Only three jobs are listed at once. The others' answers still reach the chat.
+    @Test func fiveChatRequestsShowEveryAnswer() async {
+        let waly = WalyController(listener: MicListener(), cursor: { _ in })
+        var sent: Set<String> = []
+        waly.onSend = { [weak waly] text, _ in
+            guard let waly else { return }
+            let session = waly.session
+            waly.showChatWork(session: session, request: text)
+            waly.applyOwned(.working, session: session)
+            waly.track(knownMessageIDs: sent, session: session)
+        }
+        await waly.expandChat()
+        var log: [(id: String, orion: Bool, text: String, to: String?)] = []
+        for n in 1...5 {
+            waly.draft = "Ask \(n)"
+            waly.sendDraft()
+            await waly.settle()
+            log.append(("m\(n)", false, "Ask \(n)", nil))
+            sent.insert("m\(n)")
+            waly.observe(stream(log, busy: true))
+        }
+        for n in 1...5 {
+            log.append(("a\(n)", true, "Answer \(n).", "m\(n)"))
+            waly.observe(stream(log, busy: n < 5))
+        }
+        waly.observe(stream(log, busy: false))
+        #expect(waly.messages.filter { !$0.fromUser }.map(\.text) == (1...5).map { "Answer \($0)." })
+        #expect(!waly.isAwaitingReply)
+        waly.cancelAll()
+    }
+
+    @Test func aLongReplyGrowsAsItTypesAndScrollsAlong() async throws {
+        let waly = WalyController(listener: MicListener(), cursor: { _ in })
+        let main = stage(waly)
+        try await wait(300)
+        waly.say(.init(text: String(repeating: "I looked at the pricing page again. ", count: 14), style: .bubble))
+        try await wait(700)
+        let capsule = try panel(main)
+        let early = capsule.frame.height
+        #expect(early < WalyCapsuleLayout.header + 80) // a line or two, not the box it will need
+        let view = try #require(capsule.contentView)
+        for _ in 0..<300 where overflowing(view) == nil { try await wait(100) }
+        try await wait(2000) // a few more lines type in past the edge
+        let reply = try #require(overflowing(view))
+        let document = try #require(reply.documentView)
+        #expect(capsule.frame.height > early + 60)
+        #expect(abs(reply.contentView.bounds.maxY - document.frame.height) < 2)
+        waly.cancelAll()
+        close(main)
+    }
 }

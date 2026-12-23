@@ -10,6 +10,8 @@ struct WalyCapsule: View {
     let resize: @MainActor (CGSize) -> Void
     /// Called on every frame of a size change.
     var moved: @MainActor () -> Void = {}
+    /// True while the capsule's window has the keyboard.
+    var keyboard = false
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var zoom
     @State private var spoken = ""
@@ -20,7 +22,10 @@ struct WalyCapsule: View {
     @State private var historyHeight: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
     @State private var replyTextHeight: CGFloat = 0
+    @State private var replyScroll = ScrollPosition()
     @State private var questionHeight: CGFloat = 0
+    /// The chat's question with its answers.
+    @State private var askedHeight: CGFloat = 0
     /// The size on screen. It glides to the target once the window has room for it.
     @State private var shown: CGSize?
     /// The size last asked of the window.
@@ -81,7 +86,7 @@ struct WalyCapsule: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
             .frame(width: width, height: below)
-            .modifier(EdgeFade(bottom: bodyHeight > most))
+            .modifier(EdgeFade())
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .font(WalyCapsuleLayout.bodyFont)
@@ -94,11 +99,18 @@ struct WalyCapsule: View {
         .modifier(EveryFrame(size: size, action: moved))
         .preferredColorScheme(.dark)
         .onChange(of: Fit(target: target, room: room), initial: true) { old, new in
-            glide(to: new.target, duration: mode == .listening ? 0.29 : 0.46, instant: old.room != new.room)
+            // A new line of words, spoken or typing in, is quicker than opening or closing.
+            let line = new.target.height - old.target.height
+            let words = mode == .listening || (old.target.width == new.target.width && line > 0 && line < 24)
+            glide(to: new.target, duration: words ? 0.29 : 0.46, instant: old.room != new.room)
         }
         .onChange(of: mode) {
-            editing = mode == .chat
+            if mode != .chat { editing = false }
             if mode != .list { controller.listOpen = false }
+        }
+        // The field cannot take focus until there is room under the header for it.
+        .onChange(of: mode == .chat && below > 0) { _, ready in
+            if ready { Task { await focusComposer() } }
         }
         .task(id: partial) {
             let text = partial
@@ -111,6 +123,14 @@ struct WalyCapsule: View {
                 if additions.count > 1 { try? await Task.sleep(for: .milliseconds(70)) }
             }
         }
+    }
+
+    /// The cursor goes after the draft. Focus alone selects it all, and the next key would erase it.
+    /// This does not take the keyboard: only the panel does that, when the user opens or clicks the chat.
+    private func focusComposer() async {
+        editing = true
+        await Task.yield()
+        selection = TextSelection(insertionPoint: controller.draft.endIndex)
     }
 
     /// Grow the window first, glide inside it pinned to the top, and only then shrink the window.
@@ -255,18 +275,20 @@ struct WalyCapsule: View {
             if controller.resultIsShowing { controller.openResult() }
             else { Task { await controller.expandChat() } }
         } label: {
+            // The box grows with the words as they type in, then scrolls along with them.
             ScrollView {
-                // The whole reply sets the size, so the capsule opens once while the words type in.
-                Text(reply.text).hidden()
+                WalyBubble(text: reply.text)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .topLeading) { WalyBubble(text: reply.text) }
+                    .frame(maxWidth: .infinity, minHeight: 17, alignment: .topLeading)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { replyTextHeight = $0 }
             }
+            .scrollPosition($replyScroll)
+            // Reduce Motion shows the whole reply at once, so it stays at the start.
+            .onChange(of: replyTextHeight) { if !still { replyScroll.scrollTo(edge: .bottom) } }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
-            .frame(height: min(replyTextHeight, WalyCapsuleLayout.replyHeight))
-            .modifier(EdgeFade(bottom: replyTextHeight > WalyCapsuleLayout.replyHeight))
+            .frame(height: min(max(17, replyTextHeight), WalyCapsuleLayout.replyHeight))
+            .modifier(EdgeFade())
             .contentShape(.rect)
         }
         .onHover { controller.setResultHover($0) }
@@ -315,7 +337,7 @@ struct WalyCapsule: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.never)
                 .frame(height: min(questionHeight, WalyCapsuleLayout.replyHeight))
-                .modifier(EdgeFade(bottom: questionHeight > WalyCapsuleLayout.replyHeight))
+                .modifier(EdgeFade())
             } else {
                 asked
             }
@@ -365,11 +387,11 @@ struct WalyCapsule: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: item.symbol)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(item.waiting ? Color.white.opacity(0.45) : accent)
-                            .frame(width: 16)
+                            .frame(width: WalyDots.width)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title).font(WalyCapsuleLayout.strongFont)
                             Text(item.status).font(WalyCapsuleLayout.captionFont)
@@ -379,7 +401,7 @@ struct WalyCapsule: View {
                     }
                     .lineLimit(1).frame(height: WalyCapsuleLayout.rowHeight)
                     .overlay(alignment: .top) {
-                        if index > 0 { Rectangle().fill(dim).frame(height: 1).padding(.leading, 26) }
+                        if index > 0 { Rectangle().fill(dim).frame(height: 1).padding(.leading, WalyDots.width + 8) }
                     }
                     .help("\(item.title) — \(item.status)")
                     .focusable()
@@ -391,6 +413,7 @@ struct WalyCapsule: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.never)
         .frame(height: WalyCapsuleLayout.rowsHeight(items.count))
+        .modifier(EdgeFade())
         .padding(.horizontal, inset).padding(.bottom, 10)
     }
 
@@ -407,6 +430,12 @@ struct WalyCapsule: View {
         // Turns stand apart. Lines of one turn stay close.
         let turn: CGFloat = 18
         let within: CGFloat = 6
+        // The space over the question. With too little room to show anything of the line above it,
+        // that line is pushed fully out of sight instead of leaving a sliver.
+        let usual = lines.last.map { $0.fromUser ? turn : within } ?? 0
+        let spare = most - askedHeight
+        let squeezed = asked != nil && !lines.isEmpty && askedHeight > 0 && spare >= 0 && spare < usual + 28
+        let lead = squeezed ? max(usual, spare) : usual
         return VStack(alignment: .leading, spacing: 14) {
             if !lines.isEmpty || asked != nil {
                 ScrollView {
@@ -417,7 +446,8 @@ struct WalyCapsule: View {
                         }
                         if let asked {
                             questionGroup(asked)
-                                .padding(.top, lines.last.map { $0.fromUser ? turn : within } ?? 0)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { askedHeight = $0 }
+                                .padding(.top, lead)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -427,7 +457,8 @@ struct WalyCapsule: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.never)
                 .frame(height: min(historyHeight, most))
-                .modifier(EdgeFade(top: historyHeight > most))
+                // When squeezed the fade stops short of the question.
+                .modifier(EdgeFade(top: squeezed ? min(24, max(0, spare)) : 24))
             }
             composer(asked: asked != nil)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
@@ -464,16 +495,13 @@ struct WalyCapsule: View {
                 .padding(.vertical, 6)
                 .focused($editing)
                 .modifier(DraftAnchor(enabled: !still, space: zoom))
-                .task {
-                    editing = true
-                    await Task.yield()
-                    selection = TextSelection(insertionPoint: controller.draft.endIndex)
-                }
+                .task { await focusComposer() }
             roundButton("arrow.up", "Send", highlighted: true, size: 29) { controller.sendDraft() }
                 .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.leading, pad).padding(.trailing, 6).padding(.vertical, 6)
-        .modifier(FieldBox(border: editing ? .white.opacity(0.34) : dim))
+        // The accent means typing lands here, so not while another window has the keyboard.
+        .modifier(FieldBox(border: editing && keyboard ? accent : dim))
     }
 }
 
@@ -548,19 +576,30 @@ struct WalyAnswerFace<Label: View>: View {
     }
 }
 
-/// Fades what has scrolled out of sight instead of cutting a line in half.
+/// Fades an edge of a scroll view only while there is more to scroll to past it,
+/// instead of cutting a line in half.
 private struct EdgeFade: ViewModifier {
-    var top = false
-    var bottom = false
+    var top: CGFloat = 24
+    @State private var more = More()
+
+    private struct More: Equatable {
+        var above = false
+        var below = false
+    }
 
     func body(content: Content) -> some View {
-        content.mask {
-            VStack(spacing: 0) {
-                if top { LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom).frame(height: 24) }
-                Color.white
-                if bottom { LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24) }
+        content
+            .onScrollGeometryChange(for: More.self) { scroll in
+                let passed = scroll.contentOffset.y + scroll.contentInsets.top
+                return More(above: passed > 1, below: scroll.contentSize.height - scroll.containerSize.height - passed > 1)
+            } action: { _, new in more = new }
+            .mask {
+                VStack(spacing: 0) {
+                    if more.above { LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom).frame(height: top) }
+                    Color.white
+                    if more.below { LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24) }
+                }
             }
-        }
     }
 }
 
@@ -604,6 +643,8 @@ private struct EveryFrame: ViewModifier, Animatable {
 
 /// Three dots, bouncing while work is actually running. Reduce Motion holds them still.
 private struct WalyDots: View {
+    /// Also the width of the icons in the task list, so every label starts at one edge.
+    static let width: CGFloat = 21
     let moving: Bool
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -619,7 +660,7 @@ private struct WalyDots: View {
                         .opacity(1 - phase * 0.8)
                 }
             }
-            .frame(width: 21, height: 14)
+            .frame(width: Self.width, height: 14)
         }
         .accessibilityHidden(true)
     }

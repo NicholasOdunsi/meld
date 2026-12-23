@@ -573,8 +573,8 @@ final class WalyController {
             }
             return
         }
-        if let reply, jobs.running.contains(where: { $0.session == job }) {
-            record(reply.text) // Show the answer in the chat now; a later request's answer follows it.
+        if let reply {
+            record(reply.text) // In the chat now, listed or not; a later request's answer follows it.
             jobs.setProgress(session: job, reply.text)
         }
     }
