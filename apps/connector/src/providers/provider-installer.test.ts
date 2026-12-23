@@ -916,12 +916,24 @@ const SECRET_SAMPLES: [string, string, string][] = [
  * source of bugs, and it would either reject six of the ten patterns or need a
  * heuristic subtle enough to be untrustworthy. Quadratic growth is the property
  * that actually hurt, so that is what is asserted. An absolute floor keeps
- * sub-millisecond timings from turning scheduler noise into a ratio.
+ * sub-millisecond timings from turning noise into a ratio.
+ *
+ * Cost is the CPU time this thread spent, never wall-clock time. These runs take
+ * a few milliseconds, and on a shared CI worker the wait for a CPU is often far
+ * longer than that; counting the wait failed this test with nothing wrong.
  */
 describe("redaction cost", () => {
-  // Linear runs take 1-4 ms but a busy CI worker has added 25 ms. Quadratic
-  // backtracking still exceeds the limits below many times over.
-  const FLOOR_MS = 25;
+  // Linear runs take 1-4 ms. Quadratic backtracking exceeds the limits below
+  // many times over.
+  const FLOOR_MS = 5;
+
+  function threadCpuMs(): number {
+    // Present since Node 22.19; the installed Node types predate it.
+    const { user, system } = (
+      process as NodeJS.Process & { threadCpuUsage(): NodeJS.CpuUsage }
+    ).threadCpuUsage();
+    return (user + system) / 1000;
+  }
 
   function cost(size: number): number {
     // A URL-ish prefix followed by a long run of ordinary characters: the exact
@@ -929,11 +941,12 @@ describe("redaction cost", () => {
     const input = `npm ERR! request to https://${"y".repeat(size)} failed`;
     let best = Number.POSITIVE_INFINITY;
 
-    // The minimum of a few runs is the least noisy estimator on a shared worker.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const startedAt = performance.now();
+    // The minimum of a few runs is the least noisy estimator: it drops the first
+    // run's regex compilation and any garbage collection.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const startedAt = threadCpuMs();
       redactDiagnostic(input);
-      best = Math.min(best, performance.now() - startedAt);
+      best = Math.min(best, threadCpuMs() - startedAt);
     }
 
     return best;

@@ -11,7 +11,8 @@
       "jsdom": "27.0.0"
     },
     "patchedDependencies": {
-      "@excalidraw/excalidraw@0.18.1": "patches/@excalidraw__excalidraw@0.18.1.patch"
+      "@excalidraw/excalidraw@0.18.1": "patches/@excalidraw__excalidraw@0.18.1.patch",
+      "next@16.2.11": "patches/next@16.2.11.patch"
     }
   },
   "scripts": {

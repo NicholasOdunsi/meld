@@ -11,6 +11,9 @@ patchedDependencies:
   '@excalidraw/excalidraw@0.18.1':
     hash: 7c3c1a7be94d637cf970d0b74ab6f1944e3d8d14747bb6cadde34c8d0eb16ad9
     path: patches/@excalidraw__excalidraw@0.18.1.patch
+  next@16.2.11:
+    hash: dd0cd4d1fcd69188bc3906875c7c5fb3fc3557e2b916cd96f9abe4e5d8745627
+    path: patches/next@16.2.11.patch
 
 importers:
 
@@ -307,7 +310,7 @@ importers:
         version: 1.13.0
       next:
         specifier: 16.2.11
-        version: 16.2.11(@babel/core@7.29.7)(@playwright/test@1.62.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(sass@1.51.0)
+        version: 16.2.11(patch_hash=dd0cd4d1fcd69188bc3906875c7c5fb3fc3557e2b916cd96f9abe4e5d8745627)(@babel/core@7.29.7)(@playwright/test@1.62.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(sass@1.51.0)
       react:
         specifier: 19.2.4
         version: 19.2.4
@@ -12325,7 +12328,7 @@ snapshots:
 
   neo-async@2.6.2: {}
 
-  next@16.2.11(@babel/core@7.29.7)(@playwright/test@1.62.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(sass@1.51.0):
+  next@16.2.11(patch_hash=dd0cd4d1fcd69188bc3906875c7c5fb3fc3557e2b916cd96f9abe4e5d8745627)(@babel/core@7.29.7)(@playwright/test@1.62.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(sass@1.51.0):
     dependencies:
       '@next/env': 16.2.11
       '@swc/helpers': 0.5.15
