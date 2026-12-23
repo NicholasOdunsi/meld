@@ -71,12 +71,8 @@ enum WalyAgent {
             guard !waly.isStopped(session) else { return true }
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
-            var message = question
-            if answers.count > 2 {
-                message += "\n\nYou can also say: \(answers[2])"
-            }
-            let ask = WorkspaceModel.WalyQuestion(
-                message: message, button: primary, decline: secondary,
+            var ask = WorkspaceModel.WalyQuestion(
+                message: question, button: primary, decline: secondary,
                 accept: { next in
                     await resume(answer: primary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
@@ -90,6 +86,14 @@ enum WalyAgent {
                                  history: stop.history, budget: stop.budget, ran: stop.ran)
                 }
             )
+            ask.others = answers.dropFirst(2).map { title in
+                (title: title, choose: { next in
+                    await resume(answer: title, request: request, session: next, roomID: roomID,
+                                 projectID: projectID, frame: frame, model: model, waly: waly,
+                                 circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
+                                 history: stop.history, budget: stop.budget)
+                })
+            }
             WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
             return true
         }
@@ -123,7 +127,8 @@ enum WalyAgent {
 
     private static func finishQuietly(_ answer: String?, owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
         if !succeeded || hold {
-            if !owns || waly.state.isListening { waly.endJob(session: session) }
+            // The agent has stopped. Waiting for the owner is not a running job.
+            waly.endJob(session: session)
             return
         }
         if let answer {
@@ -479,7 +484,10 @@ enum WalyAgent {
         }
         guard stillWanted() else { return .cancelled }
         if let failure = waly.takeJobFailure(session: session) {
-            if waly.isCurrent(session), waly.state == .needsYou { model.walyQuestion = nil }
+            if waly.isCurrent(session), waly.state == .needsYou {
+                model.walyQuestion = nil
+                waly.clearPrompt()
+            }
             return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
@@ -489,6 +497,7 @@ enum WalyAgent {
         if waly.isCurrent(session), waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
+            waly.clearPrompt()
             return note(text, failed: true)
         }
         return note("", failed: false)

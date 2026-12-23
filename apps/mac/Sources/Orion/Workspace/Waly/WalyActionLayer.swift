@@ -44,7 +44,7 @@ struct WalyActionLayer: View {
     var body: some View {
         let origin = placement.origin
         ZStack(alignment: .topLeading) {
-            WalyFigure(expression: expression, paused: pausesFace)
+            WalyFigure(expression: expression, paused: pausesFace || expression == .idle)
                 .offset(x: origin.x, y: origin.y)
             WalyBubbleLayout(placement: placement, workspace: bounds) {
                 actions
@@ -148,14 +148,27 @@ struct WalyActionLayer: View {
             VStack(alignment: .leading, spacing: OrionSpacing.xs) {
                 Button(question.button) {
                     model.walyQuestion = nil
+                    waly.clearPrompt()
+                    waly.noteAnswer(question.button)
                     waly.beginSetup(question.accept)
                 }
                 .buttonStyle(.borderedProminent)
                 Button(question.decline) {
                     model.walyQuestion = nil
+                    waly.clearPrompt()
+                    waly.noteAnswer(question.decline)
                     waly.beginSetup(question.answer)
                 }
                 .buttonStyle(.bordered)
+                ForEach(question.others, id: \.title) { other in
+                    Button(other.title) {
+                        model.walyQuestion = nil
+                        waly.clearPrompt()
+                        waly.noteAnswer(other.title)
+                        waly.beginSetup(other.choose)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         } else if model.walyDocUndo != nil {
             Button("Undo") {

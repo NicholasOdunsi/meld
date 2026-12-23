@@ -10,6 +10,7 @@ public struct WalyReplyTracker: Sendable {
     private let known: Set<String>
     private var requestID: String?
     private var spoken: Set<String> = []
+    private var shown: Set<String> = []
     private var lastStatus: StreamStar.Status?
     private var finished = false
     private var reportedWorking = false
@@ -18,7 +19,14 @@ public struct WalyReplyTracker: Sendable {
 
     public init(knownMessageIDs: Set<String>) { known = knownMessageIDs }
 
-    public mutating func update(messages: [StreamMessage], stars: [StreamStar], busy: Bool = false) -> [Event] {
+    /// True once this request has shown one of Orion's answers.
+    public var answered: Bool { !shown.isEmpty }
+    /// The messages that are this request's: its own, and the answers it has shown.
+    public var claimed: Set<String> { shown.union(requestID.map { [$0] } ?? []) }
+
+    /// `taken` holds what other open requests claimed, so one answer is not shown twice.
+    public mutating func update(messages: [StreamMessage], stars: [StreamStar], busy: Bool = false,
+                                taken: Set<String> = []) -> [Event] {
         guard !finished else { return [] }
         var events: [Event] = []
         if requestID == nil {
@@ -33,14 +41,18 @@ public struct WalyReplyTracker: Sendable {
         let statusChanged = status != lastStatus
         lastStatus = status
 
-        let replies = messages[messages.index(after: requestIndex)...].filter {
+        // A reply that names another request's message is that request's answer.
+        let unheard = messages[messages.index(after: requestIndex)...].filter {
             $0.isOrion && !known.contains($0.id) && !spoken.contains($0.id)
+                && ($0.replyToID == requestID || !($0.replyToID.map(taken.contains) ?? false))
         }
+        let replies = unheard.filter { !taken.contains($0.id) }
         if let reply = replies.last {
             spoken.formUnion(replies.map(\.id))
-            let shown = WalyReply.classify(reply.text, status: status)
-            events.append(.say(shown))
-            if shown.style == .bubble {
+            shown.insert(reply.id)
+            let said = WalyReply.classify(reply.text, status: status)
+            events.append(.say(said))
+            if said.style == .bubble {
                 reportedWorking = false
                 awaitingEnd = false
                 events.append(.state(.needsYou))
@@ -53,6 +65,8 @@ public struct WalyReplyTracker: Sendable {
                 events.append(.state(.done))
                 return events
             }
+        } else if status == nil, !unheard.isEmpty {
+            awaitingEnd = true // Another request showed it. Without a Star, this ends when Orion does.
         }
         if awaitingEnd, status == nil, !busy {
             finished = true
@@ -71,7 +85,7 @@ public struct WalyReplyTracker: Sendable {
             events += [.say(.pill("I got stuck. Tap ⌥ to tell me more")), .state(.stuck)]
         case .done:
             finished = true
-            if spoken.isEmpty { events.append(.say(.pill("Done"))) }
+            if spoken.isEmpty, unheard.isEmpty { events.append(.say(.pill("Done"))) }
             events.append(.state(.done))
         case .needs_you:
             break // Waits for the agent's question to arrive as a message.

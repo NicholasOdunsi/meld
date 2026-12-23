@@ -35,11 +35,16 @@ struct WalyOverlay: View {
         let placement = WalyPlacement(target: visibleTarget, tracking: waly.trackedTarget != nil,
                                       fallback: waly.anchor, bounds: bounds)
         ZStack(alignment: .topLeading) {
-            WalyLayer(controller: waly, bounds: bounds, placement: placement, showsActions: showsActions)
+            if !showsActions, placement.target != nil {
+                WalyFigure(expression: waly.expression,
+                           paused: WalyCapsuleLayout.pausesBloom(state: waly.state, busy: waly.jobs.running.contains { $0.tool != "done" }))
+                    .offset(x: placement.origin.x, y: placement.origin.y)
+            }
             if showsActions, !waly.state.isListening, bounds.width > 0 {
                 WalyActionLayer(model: model, frame: frame, waly: waly, bounds: bounds, placement: placement)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: target) {
             measuredPage = nil
             pageRect = nil
