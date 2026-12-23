@@ -45,7 +45,10 @@ struct WalyRound3RegressionTests {
 
         var body: some View {
             Color.gray.background {
-                if !dialog.showing { WalyPanelAnchor(controller: waly, isActive: { true }).allowsHitTesting(false) }
+                if !dialog.showing {
+                    // GitHub's Mac image turns Reduce Motion on. These checks cover the glide.
+                    WalyPanelAnchor(controller: waly, isActive: { true }, reduceMotion: false).allowsHitTesting(false)
+                }
                 WalyInputObserver(controller: waly, tap: { waly.tap() }, escape: { waly.collapse() }).allowsHitTesting(false)
             }
         }
@@ -164,7 +167,8 @@ struct WalyRound3RegressionTests {
         let waly = WalyController(listener: MicListener(), cursor: { _ in })
         var asked: [(size: CGSize, at: ContinuousClock.Instant)] = []
         let host = NSHostingView(rootView: WalyCapsule(controller: waly, room: CGSize(width: 676, height: 476),
-                                                       resize: { asked.append(($0, .now)) }))
+                                                       resize: { asked.append(($0, .now)) })
+            .environment(\._accessibilityReduceMotion, false))
         let main = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 500, height: 400), styleMask: [.titled],
                             backing: .buffered, defer: false)
         main.isReleasedWhenClosed = false

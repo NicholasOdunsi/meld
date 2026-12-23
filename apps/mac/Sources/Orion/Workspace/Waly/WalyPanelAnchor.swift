@@ -6,6 +6,9 @@ struct WalyPanelAnchor: NSViewRepresentable {
     let controller: WalyController
     /// Tests inject this. Production uses whether Orion is the active app.
     var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
+    /// Tests inject this so a runner with Reduce Motion still exercises the glide.
+    /// Production leaves it nil and the capsule follows the system setting.
+    var reduceMotion: Bool? = nil
 
     /// True in the running app when Orion is frontmost.
     @MainActor
@@ -16,6 +19,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
         anchor.panel.controller = controller
         anchor.isActive = isActive
         anchor.panel.isActive = isActive
+        anchor.reduceMotion = reduceMotion
         anchor.watch()
         return anchor
     }
@@ -24,6 +28,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
         view.panel.controller = controller
         view.isActive = isActive
         view.panel.isActive = isActive
+        view.reduceMotion = reduceMotion
         view.refresh()
         view.panel.syncFocus(chatOpen: controller.chatOpen, listOpen: controller.listOpen,
                              request: controller.focusRequest, active: isActive())
@@ -34,6 +39,7 @@ struct WalyPanelAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         let panel = Panel()
         var isActive: @MainActor () -> Bool = { WalyPanelAnchor.orionIsActive() }
+        var reduceMotion: Bool?
         /// The most the capsule may take: the content area less its margins.
         private var room = CGSize.zero
         /// What the capsule last asked the window to be.
@@ -114,18 +120,20 @@ struct WalyPanelAnchor: NSViewRepresentable {
         }
 
         private func capsule(_ controller: WalyController) -> AnyView {
-            AnyView(
-                WalyCapsule(controller: controller, room: room,
-                            resize: { [weak self] value in
-                                self?.size = value
-                                self?.resize()
-                            },
-                            moved: { [weak self] in
-                                DispatchQueue.main.async { self?.panel.invalidateShadow() }
-                            },
-                            keyboard: panel.isKeyWindow)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            )
+            let capsule = WalyCapsule(controller: controller, room: room,
+                                      resize: { [weak self] value in
+                                          self?.size = value
+                                          self?.resize()
+                                      },
+                                      moved: { [weak self] in
+                                          DispatchQueue.main.async { self?.panel.invalidateShadow() }
+                                      },
+                                      keyboard: panel.isKeyWindow)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if let reduceMotion {
+                return AnyView(capsule.environment(\._accessibilityReduceMotion, reduceMotion))
+            }
+            return AnyView(capsule)
         }
 
         /// Every way the capsule goes away comes through here. The draft, chat and jobs survive,
