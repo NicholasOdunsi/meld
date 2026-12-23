@@ -121,6 +121,12 @@ final class WalyController {
         say(WalyReply(text: Self.microphoneLostMessage, style: .bubble))
     }
 
+    /// Listening has ended, so the prompt to tap ⌥ is no longer true. Drop it from the capsule and the chat.
+    private func dismissLostMicrophonePrompt() {
+        if reply?.text == Self.microphoneLostMessage { reply = nil }
+        messages.removeAll { !$0.fromUser && $0.text == Self.microphoneLostMessage }
+    }
+
     struct Message: Identifiable {
         let id = UUID()
         let text: String
@@ -263,7 +269,7 @@ final class WalyController {
             micOpen = false
             showCursor(false)
             // The words are in the draft now, and ⌥ would start a new recording.
-            if reply?.text == Self.microphoneLostMessage { reply = nil }
+            dismissLostMicrophonePrompt()
             await waitForCircles()
             guard session == requestSession else {
                 endFinish()
@@ -919,6 +925,7 @@ final class WalyController {
         anchor = pointer
         showCursor(false)
         if reply?.style == .bubble { reply = nil }
+        dismissLostMicrophonePrompt()
         let release = Task { [weak self] () -> String in
             await previous?.value
             guard let self else { return "" }
