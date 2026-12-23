@@ -23,6 +23,13 @@ struct WalyRequestKindTests {
         #expect(!WalyDesign.isBroadRestyle("make the button blue"))
     }
 
+    @Test func oneStepOfSeveralIsJudgedByItsOwnBrief() {
+        let request = "make it dark and make the login title bigger"
+        #expect(WalyDesign.requestType(request, brief: "Restyle Home as a dark screen.", stepScoped: true) == "edit_full")
+        #expect(WalyDesign.requestType(request, brief: "Make the title bigger, keeping the dark theme.", stepScoped: true) == "edit_scoped")
+        #expect(WalyDesign.requestType(request, brief: "Make the title bigger.", stepScoped: false) == "edit_full")
+    }
+
     @Test func onlyScreenChoicesBuildScreens() {
         #expect(WalyActionChoice.createFlow(title: nil, confirm: false).buildsScreens)
         #expect(WalyActionChoice.variations(title: nil, count: 3, confirm: false).buildsScreens)

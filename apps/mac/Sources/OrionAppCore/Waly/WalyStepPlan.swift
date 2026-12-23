@@ -19,6 +19,12 @@ public enum WalyAgentStep: Equatable, Sendable {
     case ask(question: String, answers: [String])
     case say(String)
 
+    /// Tools that change the project. Opening a pane, looking or talking is not a change.
+    public static let changeTools: Set<String> = [
+        "write_doc", "edit_doc", "design_flow", "create_screen", "variations", "edit_screen",
+        "make_board", "draw", "edit_element", "show_site",
+    ]
+
     public var tool: String {
         switch self {
         case .open: "open"
@@ -78,11 +84,14 @@ public struct WalyStepPlan: Equatable, Sendable {
     public var say: String?
     public var steps: [WalyAgentStep]
     public var done: Bool
+    /// The planner's own label for the request, such as "answer" or "edit_scoped".
+    public var requestType: String?
 
-    public init(say: String?, steps: [WalyAgentStep], done: Bool) {
+    public init(say: String?, steps: [WalyAgentStep], done: Bool, requestType: String? = nil) {
         self.say = say
         self.steps = steps
         self.done = done
+        self.requestType = requestType
     }
 
     /// Nil when the value is not a plan the contract would accept.
@@ -90,7 +99,8 @@ public struct WalyStepPlan: Equatable, Sendable {
         guard let fields = object(value), Set(fields.keys).isSubset(of: ["say", "steps", "done", "requestType"]),
               let done = fields["done"] as? Bool,
               let rawSteps = list(fields["steps"]), rawSteps.count <= 12 else { return nil }
-        if let requestType = fields["requestType"] as? String,
+        let requestType = fields["requestType"] as? String
+        if let requestType,
            !["edit_scoped", "edit_full", "variations", "create_screen", "create_flow", "document", "answer"].contains(requestType) {
             return nil
         }
@@ -107,7 +117,7 @@ public struct WalyStepPlan: Equatable, Sendable {
             guard let step = parseStep(raw) else { return nil }
             steps.append(step)
         }
-        return WalyStepPlan(say: say, steps: steps, done: done)
+        return WalyStepPlan(say: say, steps: steps, done: done, requestType: requestType)
     }
 
     public static func parse(json: String) -> WalyStepPlan? {

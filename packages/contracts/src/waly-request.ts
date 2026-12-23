@@ -140,38 +140,19 @@ export function requestTypeBuildsScreens(type: WalyRequestType): boolean {
 const DOC_TOOLS = new Set(["write_doc", "edit_doc"]);
 const BUILD_TOOLS = new Set(["create_screen", "design_flow", "variations", "make_board", "edit_screen", "edit_element"]);
 
-/** Steps a plan may take for this request type. Navigation and questions stay allowed. */
-export function requestTypeAllowsTool(type: WalyRequestType, tool: string): boolean {
-  const always = new Set(["open", "close", "focus", "ask", "say", "read_doc"]);
-  if (always.has(tool)) return true;
-  switch (type) {
-    case "document":
-      return DOC_TOOLS.has(tool);
-    case "edit_scoped":
-      return tool === "edit_screen" || tool === "edit_element";
-    case "edit_full":
-      return tool === "edit_screen";
-    case "variations":
-      return tool === "variations";
-    case "create_screen":
-      return tool === "create_screen" || tool === "make_board" || DOC_TOOLS.has(tool);
-    case "create_flow":
-      return tool === "design_flow" || tool === "create_screen" || DOC_TOOLS.has(tool);
-    case "answer":
-      return tool === "show_site" || tool === "draw";
-  }
-}
-
 /**
- * A whole plan stays inside its type. A mixed "doc, then screens" request may
- * be labelled document: once a doc step has run, later steps may build or edit
- * screens ("write the doc, then edit the login screen").
+ * One request may mix kinds of work, so the type names the first change and the steps may go beyond
+ * it. Three things still hold: a plan labelled document builds screens only after a doc step; an
+ * answer changes nothing; and a screen that gets options is never edited in the same plan.
  */
-export function planStaysInRequestType(type: WalyRequestType, tools: readonly string[]): boolean {
-  let wroteDoc = false;
-  return tools.every((tool) => {
-    if (DOC_TOOLS.has(tool)) wroteDoc = true;
-    if (requestTypeAllowsTool(type, tool)) return true;
-    return type === "document" && wroteDoc && BUILD_TOOLS.has(tool);
-  });
+export function planKeepsItsPromises(
+  type: WalyRequestType,
+  steps: readonly { tool: string; id?: string }[],
+): boolean {
+  const uses = (tools: ReadonlySet<string>) => steps.some((step) => tools.has(step.tool));
+  if (type === "answer" && (uses(DOC_TOOLS) || uses(BUILD_TOOLS))) return false;
+  const firstChange = steps.find((step) => DOC_TOOLS.has(step.tool) || BUILD_TOOLS.has(step.tool));
+  if (type === "document" && firstChange && BUILD_TOOLS.has(firstChange.tool)) return false;
+  const originals = new Set(steps.filter((step) => step.tool === "variations").map((step) => step.id?.toLowerCase()));
+  return !steps.some((step) => step.tool === "edit_screen" && originals.has(step.id?.toLowerCase()));
 }

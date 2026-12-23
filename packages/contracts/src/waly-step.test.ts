@@ -143,6 +143,20 @@ describe("Waly step contract", () => {
     }).success).toBe(true);
   });
 
+  it("accepts a restyle beside options for another screen, but not for the same one", () => {
+    const plan = (edited: string) => WalyStepResultSchema.safeParse({
+      say: null,
+      requestType: "edit_full",
+      steps: [
+        { tool: "edit_screen", id: edited, brief: "Make it dark." },
+        { tool: "variations", id: "profile", brief: "Two options.", count: 2 },
+      ],
+      done: true,
+    }).success;
+    expect(plan("home")).toBe(true);
+    expect(plan("profile")).toBe(false);
+  });
+
   it("accepts the recorded plans and matches their tools in order", () => {
     expect(WALY_STEP_FIXTURES.map((fixture) => fixture.id)).toEqual([
       "colours-and-fonts",
