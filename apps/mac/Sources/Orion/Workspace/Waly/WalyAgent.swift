@@ -9,7 +9,7 @@ enum WalyAgent {
                     frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                     circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
-                    budget: WalyAgentBudget = .init()) async -> Bool {
+                    budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = []) async -> Bool {
         waly.noteRun(session)
         defer { waly.endRun(session) }
         func stillWanted() -> Bool {
@@ -42,14 +42,16 @@ enum WalyAgent {
             },
             say: { text in
                 guard !waly.isStopped(session) else { return }
+                // The end-of-request line speaks the answer with the result, so it is not replaced mid-sentence.
                 waly.noteJobProgress(session: session, text, speak: false)
-                if waly.ownsFigure(session) {
-                    waly.say(.init(text: text, style: .bubble))
-                }
             },
             stillWanted: stillWanted,
             history: history,
-            budget: budget
+            budget: budget,
+            ran: ran,
+            circled: WalyDesign.selectedScreens(circles: circles.isEmpty ? pointedAt.map { [$0] } ?? [] : circles,
+                                                screens: frame.visibleStream?.screens ?? []).map(\.id),
+            identity: { screen($0, in: frame.visibleStream?.screens ?? [])?.id.lowercased() ?? $0.lowercased() }
         )
         switch stop.kind {
         case .taskFailed:
@@ -75,13 +77,13 @@ enum WalyAgent {
                     await resume(answer: primary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran)
                 },
                 answer: { next in
                     await resume(answer: secondary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran)
                 }
             )
             ask.others = answers.dropFirst(2).map { title in
@@ -100,12 +102,12 @@ enum WalyAgent {
     private static func resume(answer: String, request: String, session: Int, roomID: String, projectID: String,
                                frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                                circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
-                               memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget) async {
-        var history = history
-        history.append(WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: \(answer)"))
+                               memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
+                               ran: [WalyAgentStep] = []) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
-                      marks: marks, memory: memory, history: history, budget: budget)
+                      marks: marks, memory: memory, history: history + [WalyAgentLoop.answerRecord(answer)],
+                      budget: budget, ran: ran)
     }
 
     /// Says what the request changed. The summary stays with this job after the figure has moved on.
@@ -114,7 +116,8 @@ enum WalyAgent {
         let asking = model.developmentSetup == .siteNotRunning || model.walyQuestion != nil
         let undo = model.walyDocUndo != nil
         guard !asking, let message = WalyResultSummary.message(for: history) else {
-            finishQuietly(owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, session: session, waly: waly)
+            let answer = history.last { $0.tool == "say" }?.detail
+            finishQuietly(answer, owns: owns, succeeded: history.last?.ok == true, hold: asking || undo, session: session, waly: waly)
             return
         }
         // A doc edit stays on needs-you so the owner can undo it. Everything else can rest.
@@ -122,10 +125,14 @@ enum WalyAgent {
                            failed: history.last?.ok == false)
     }
 
-    private static func finishQuietly(owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
+    private static func finishQuietly(_ answer: String?, owns: Bool, succeeded: Bool, hold: Bool, session: Int, waly: WalyController) {
         if !succeeded || hold {
             // The agent has stopped. Waiting for the owner is not a running job.
             waly.endJob(session: session)
+            return
+        }
+        if let answer {
+            waly.finishRequest(session: session, result: WalyResultMessage(text: answer, focus: .none), allowDone: owns)
             return
         }
         if owns, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
@@ -133,7 +140,7 @@ enum WalyAgent {
             waly.endJob(session: session)
             return
         }
-        waly.finishRequest(session: session, result: WalyResultMessage(text: "Done", focus: .none), allowDone: false)
+        waly.finishRequest(session: session, result: nil, allowDone: false)
     }
 
     private static func remember(_ history: [WalyStepRecord], request: String, projectID: String, memory: WalyRecentMemory) {
@@ -168,9 +175,7 @@ enum WalyAgent {
         }
         let running = stream?.stars.contains { frame.buildPreview.runningURL(for: $0.id) != nil } == true
             || model.activeDevelopmentPreview(roomID: roomID) != nil
-        let circled = circles.map { circle in
-            circle.detail.map { "\(circle.tool.title) \($0)" } ?? circle.tool.title
-        }
+        let circled = circles.map { WalyDesign.circleWords($0, screens: stream?.screens ?? []) }
         let pointed = pointedAt.map { item in
             item.detail.map { "\(item.tool.title) \($0)" } ?? item.tool.title
         }
@@ -265,10 +270,10 @@ enum WalyAgent {
             guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
-            await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
-                                        waly: waly, session: session, poll: .seconds(2), reports: false)
+            let made = await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
+                                                   waly: waly, session: session, poll: .seconds(2), reports: false)
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
-                           name: title ?? "", focus: .canvas)
+                           name: made ?? title ?? "", focus: .canvas)
         case .editScreen(let id, let brief):
             guard let screen = screen(id, in: frame.visibleStream?.screens ?? []) else {
                 return .failed("Unknown screen \(id).")
@@ -305,7 +310,18 @@ enum WalyAgent {
                 fellBack = true
             }
             if !stillWanted() { return .cancelled }
-            if fellBack { return .failed("No circled element to change.") }
+            if fellBack {
+                // A design screen's element takes only text, colour and size directly. The rest is an edit of
+                // its screen, with the circle showing where.
+                guard let screen = WalyDesign.selectedScreen(circles: circles, screens: frame.visibleStream?.screens ?? []) else {
+                    return .failed(WalyStepNote(WalyResultSummary.elementNeedsScreen))
+                }
+                let change = ["Change only the circled element:", edit.kind.rawValue, edit.snippet?.rawValue, edit.value,
+                              edit.position?.rawValue].compactMap { $0 }.joined(separator: " ")
+                return await perform(.editScreen(id: screen.id, brief: change), request: request, multipleSteps: multipleSteps,
+                                     session: session, roomID: roomID, projectID: projectID, frame: frame, model: model,
+                                     waly: waly, circles: circles, marks: marks, stillWanted: stillWanted)
+            }
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted)
         case .showSite:
             await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: waly, session: session, reports: false)
@@ -316,9 +332,6 @@ enum WalyAgent {
         case .say(let text):
             guard !waly.isStopped(session) else { return .cancelled }
             waly.noteJobProgress(session: session, text, speak: false)
-            if waly.ownsFigure(session) {
-                waly.say(.init(text: text, style: .bubble))
-            }
             return .ok(WalyStepNote(text))
         }
     }
@@ -461,7 +474,8 @@ enum WalyAgent {
     }
 
     /// A handler reports failure through the bubble. A saved doc revision and a site that
-    /// still needs starting are the two successes that also leave Waly waiting.
+    /// still needs starting are the two successes that also leave Waly waiting. A success has no
+    /// detail here: the bubble still shows the progress line, and `WalyResultSummary` states the outcome.
     private static func settled(undoBefore: UUID?, session: Int, model: WorkspaceModel, waly: WalyController,
                                 stillWanted: () -> Bool, name: String = "", focus: WalyResultFocus = .none) -> WalyStepEffect {
         func note(_ detail: String, failed: Bool) -> WalyStepEffect {
@@ -477,18 +491,16 @@ enum WalyAgent {
             return note(failure, failed: true)
         }
         if model.developmentSetup == .siteNotRunning {
-            return note("The site isn't running yet.", failed: false)
+            return note(WalyResultSummary.siteNotRunning, failed: false)
         }
-        if model.walyDocUndo?.applied.id != undoBefore {
-            return note(waly.reply?.text ?? "Updated the doc", failed: false)
-        }
+        if model.walyDocUndo?.applied.id != undoBefore { return note("", failed: false) }
         if waly.isCurrent(session), waly.state == .needsYou {
             let text = waly.reply?.text ?? "That step didn't work."
             model.walyQuestion = nil
             waly.clearPrompt()
             return note(text, failed: true)
         }
-        return note(waly.reply?.text ?? "Done", failed: false)
+        return note("", failed: false)
     }
 
     private static func json(_ history: [WalyStepRecord]) -> String {

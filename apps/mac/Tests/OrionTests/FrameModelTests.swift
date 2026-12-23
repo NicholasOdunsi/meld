@@ -229,6 +229,42 @@ struct FrameModelTests {
         #expect(waly.expression == .error)
     }
 
+    /// A circle on an element of an open screen knows the screen by id, and its words don't name it.
+    @Test func theCircledLineNamesTheScreenItsWordsLeaveOut() {
+        let screen = StreamScreen(id: "s1", name: "Login", state: .built, versionID: "first",
+                                  formFactor: "mobile", createdAt: .now, updating: false, screenKey: "login")
+        let button = "button \u{201C}Continue\u{201D}"
+        #expect(WalyDesign.circleWords(WalyCircle(tool: .canvas, detail: button, screenID: "s1"), screens: [screen])
+                == "Canvas \(button); the screen \u{201C}Login\u{201D}")
+        let named = WalyCircle(tool: .canvas, detail: "the screen \u{201C}Login\u{201D}", screenID: "s1")
+        #expect(WalyDesign.circleWords(named, screens: [screen]) == "Canvas the screen \u{201C}Login\u{201D}")
+        #expect(WalyDesign.circleWords(WalyCircle(tool: .browser, detail: button), screens: [screen]) == "Browser \(button)")
+    }
+
+    @Test func aPartlyBuiltFlowSaysHowMuchWasBuilt() async throws {
+        let frame = FrameModel()
+        let commander = FakeFrameCommander()
+        frame.commander = commander
+        frame.update(snapshot("/rooms/main"))
+        frame.updateStream(try #require(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+        ])))
+        let model = frame.workspace(for: "p1")
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        commander.flowReplies = [.queued(flowID: "f1", taskID: "t1"),
+                                 .ready(flowID: "f1", name: "Onboarding", screenIDs: ["a", "b", "c"], total: 5)]
+        let made = await WalyDesign.designFlow("Design onboarding", title: "Onboarding", roomID: "main", frame: frame,
+                                               model: model, waly: waly, session: waly.session, poll: .zero,
+                                               reports: false)
+        #expect(made == "Onboarding (3 of 5 built)")
+        let record = WalyResultSummary.record(
+            step: .designFlow(brief: "Onboarding.", title: "Onboarding", docIds: [], reuseKeys: [], endOn: nil),
+            ok: true, note: WalyStepNote("", name: made ?? ""))
+        #expect(record.detail == "Added Onboarding (3 of 5 built) to Canvas")
+    }
+
     @Test func walyDesignQueuesAPrototypeAndRevisesOnlyTheCircledScreen() async throws {
         let frame = FrameModel()
         let commander = FakeFrameCommander()

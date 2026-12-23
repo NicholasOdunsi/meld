@@ -49,25 +49,45 @@ public enum WalyResultSummary {
     /// How long the result stays. A pointer resting on it holds it open.
     public static let lifetime: Duration = .seconds(6)
 
+    /// The one thing `show_site` can report besides success.
+    public static let siteNotRunning = "The site isn't running yet."
+
+    /// `edit_element` can't do every change. The owner sees the first line; the planner reads both.
+    public static let elementNeedsScreen = "That can't be changed directly.\nIf it is in a design screen, use edit_screen on that screen instead."
+
     /// Fills in the name, gist, and focus the step already knows. A note's own values win.
+    /// A finished step with no detail of its own gets its outcome, which the next plan reads.
     public static func record(step: WalyAgentStep, ok: Bool, note: WalyStepNote) -> WalyStepRecord {
         let known = describe(step)
-        return WalyStepRecord(
+        var name = filled(note.name) ?? known.name
+        if case .variations(_, _, let count) = step { name = "\(count) options for \(name)" }
+        var record = WalyStepRecord(
             tool: step.tool,
             ok: ok,
             detail: note.detail,
-            name: filled(note.name) ?? known.name,
+            name: name,
             gist: filled(note.gist) ?? known.gist,
             focus: note.focus == .none ? known.focus : note.focus
         )
+        if ok, filled(record.detail) == nil { record.detail = line(record) ?? "Done" }
+        return record
     }
 
     /// Nil when the history has nothing to tell the owner (a look, a question, or no steps).
+    /// An answer or a "can't do that" said beside the work stays on this line, so it is still readable.
     public static func message(for history: [WalyStepRecord]) -> WalyResultMessage? {
         let pieces = pieces(in: history)
         guard !pieces.isEmpty else { return nil }
         let kept = fit(pieces)
-        let text = kept.map(\.text).joined(separator: ". ")
+        var text = kept.map(\.text).joined(separator: ". ")
+        let answers = history.compactMap { record -> String? in
+            guard record.ok, record.tool == "say" else { return nil }
+            return filled(record.detail)
+        }
+        var seen: Set<String> = []
+        for answer in answers where seen.insert(answer).inserted {
+            if !text.contains(answer) { text += ". \(answer)" }
+        }
         let focus = kept.last { $0.focus != .none }?.focus ?? .none
         return WalyResultMessage(text: text, focus: focus)
     }
@@ -80,28 +100,63 @@ public enum WalyResultSummary {
         var text: String
         var failed: Bool
         var focus: WalyResultFocus
+        var tool: String = ""
+        var name: String = ""
+        var gist: String = ""
     }
 
-    private static let contentTools: Set<String> = [
-        "write_doc", "edit_doc", "design_flow", "edit_screen", "make_board", "draw", "edit_element", "show_site",
-    ]
     private static let navigationTools: Set<String> = ["open", "close", "focus"]
 
     private static func pieces(in history: [WalyStepRecord]) -> [Piece] {
-        let hasChange = history.contains { !$0.ok || contentTools.contains($0.tool) }
+        let hasChange = history.contains { !$0.ok || WalyAgentStep.changeTools.contains($0.tool) }
         var pieces: [Piece] = []
-        for record in history {
+        for (index, record) in history.enumerated() {
             if record.ok, hasChange, navigationTools.contains(record.tool) { continue }
+            // A later try of the same change worked, so the failure is no longer true.
+            if !record.ok, history.dropFirst(index + 1).contains(where: {
+                $0.ok && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+                    && $0.gist.lowercased() == record.gist.lowercased()
+            }) { continue }
+            // The same failure is said once, with the last reason.
+            if !record.ok, let earlier = pieces.lastIndex(where: {
+                $0.failed && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+                    && $0.gist.lowercased() == record.gist.lowercased()
+            }) {
+                if let text = line(record) {
+                    pieces[earlier] = Piece(text: text, failed: true, focus: record.focus,
+                                            tool: record.tool, name: record.name, gist: record.gist)
+                }
+                continue
+            }
+            // The planner made the change on the screen instead, so nothing is left undone.
+            if record.tool == "edit_element", record.detail == elementNeedsScreen,
+               history.contains(where: { $0.ok && $0.tool == "edit_screen" }) { continue }
             guard let text = line(record) else { continue }
-            pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus))
+            pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus,
+                                tool: record.tool, name: record.name, gist: record.gist))
         }
         return pieces
     }
 
-    /// Failures stay. Older successes drop first once the line would be too long to read.
+    /// Screens changed or added are counted rather than listed, so none of them goes unmentioned.
+    private static func counted(_ pieces: [Piece]) -> [Piece] {
+        var pieces = pieces
+        for (tool, verb, rest) in [("edit_screen", "Updated", "screens"), ("create_screen", "Added", "screens to Canvas")] {
+            func same(_ piece: Piece) -> Bool { !piece.failed && piece.tool == tool }
+            let group = pieces.filter(same)
+            let names = Set(group.map { $0.name.lowercased() })
+            guard names.count > 1, let first = pieces.firstIndex(where: same), let focus = group.last?.focus else { continue }
+            pieces.removeAll(where: same)
+            pieces.insert(Piece(text: "\(verb) \(names.count) \(rest)", failed: false, focus: focus), at: first)
+        }
+        return pieces
+    }
+
+    /// Failures stay. Screens are counted, then older successes drop, once the line would be too long to read.
     private static func fit(_ pieces: [Piece]) -> [Piece] {
         var kept = pieces
         func length() -> Int { kept.map(\.text).joined(separator: ". ").count }
+        if length() > 220 { kept = counted(kept) }
         while length() > 220, kept.count > 1 {
             guard let index = kept.firstIndex(where: { !$0.failed }) else { break }
             kept.remove(at: index)
@@ -121,7 +176,9 @@ public enum WalyResultSummary {
             return "Updated \(name): \(gist)"
         case "write_doc":
             return "Added \(name) to Docs"
-        case "make_board", "design_flow", "draw", "show_site":
+        case "show_site" where record.detail == siteNotRunning:
+            return "The site isn't running yet"
+        case "make_board", "design_flow", "draw", "show_site", "create_screen", "variations":
             return "Added \(name) to Canvas"
         case "open", "focus":
             return "Opened \(name)"
@@ -136,11 +193,13 @@ public enum WalyResultSummary {
         let verb = failureVerb(record.tool)
         let name = filled(record.name) ?? ""
         let reason = reason(record.detail)
+        let gist = filled(record.gist)
+        let target = [filled(name), gist].compactMap { $0 }.joined(separator: ", ")
         if reason.isEmpty {
-            return name.isEmpty ? "Couldn't \(verb)" : "Couldn't \(verb) \(name)"
+            return target.isEmpty ? "Couldn't \(verb)" : "Couldn't \(verb) \(target)"
         }
-        if name.isEmpty { return "Couldn't \(verb): \(reason)" }
-        return "Couldn't \(verb) \(name): \(reason)"
+        if target.isEmpty { return "Couldn't \(verb): \(reason)" }
+        return "Couldn't \(verb) \(target): \(reason)"
     }
 
     private static func failureVerb(_ tool: String) -> String {
