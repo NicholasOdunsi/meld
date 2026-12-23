@@ -114,7 +114,7 @@ export const WalyStepResultSchema = z.object({
   step.tool !== "edit_element" || editIsComplete(step.edit)
 )), "edit is missing a field its kind needs. move needs position, insert needs snippet, and text, color, backgroundColor, fontSize, addClasses, and removeClasses need value.")
   .refine((result) => !result.requestType || planKeepsItsPromises(result.requestType, result.steps),
-    "a document builds screens only beside a doc step, an answer changes nothing, and a screen that gets options is not edited");
+    "a document builds screens only after a doc step, an answer changes nothing, and a screen that gets options is not edited");
 
 export type WalyStepResult = z.infer<typeof WalyStepResultSchema>;
 

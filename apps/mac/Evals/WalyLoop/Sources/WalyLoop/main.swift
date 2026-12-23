@@ -109,6 +109,8 @@ func effect(_ body: [String: Any]) -> WalyStepEffect {
     }
 }
 
+var lastRan: [WalyAgentStep] = []
+
 @MainActor
 func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
     let request = string(turn["request"]) ?? ""
@@ -122,9 +124,7 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
     var history = rows(turn["resume"]).map {
         WalyStepRecord(tool: string($0["tool"]) ?? "", ok: $0["ok"] as? Bool ?? false, detail: string($0["detail"]) ?? "")
     }
-    if let answer = string(turn["answer"]) {
-        history.append(WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: \(answer)"))
-    }
+    if let answer = string(turn["answer"]) { history.append(WalyAgentLoop.answerRecord(answer)) }
     let stop = await WalyAgentLoop.run(
         request: request,
         snapshot: { snapshot(ask(["need": "snapshot"]), recent: memory.recent(projectID: project)) },
@@ -137,8 +137,12 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
         perform: { step in effect(ask(["need": "perform", "step": fields(step)])) },
         say: { said.append($0) },
         stillWanted: { true },
-        history: history
+        history: history,
+        // The app keeps these with the question it asked, and reads circled screens from the circle's ids.
+        ran: turn["resume"] == nil ? [] : lastRan,
+        circled: turn["circled"] as? [String] ?? []
     )
+    lastRan = stop.ran
     var end: [String: Any] = [
         "said": said, "rounds": stop.budget.rounds,
         "history": stop.history.map { ["tool": $0.tool, "ok": $0.ok, "detail": $0.detail] as [String: Any] },

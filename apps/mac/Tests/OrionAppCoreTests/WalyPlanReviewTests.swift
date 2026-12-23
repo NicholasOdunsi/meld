@@ -13,278 +13,279 @@ Screen profile: Profile (mobile)
 Screen settings: Settings (mobile)
 """
 
-struct WalyClaimsTests {
-    private func claim(_ text: String, _ request: String, tools: Set<String> = []) -> WalyClaims.Claim? {
-        WalyClaims.find(in: text, request: request, tools: tools, known: project + "\nDocs Canvas Browser site")
-    }
+private let screens = ["welcome", "home", "login", "profile", "settings"]
 
-    /// What Claude and Codex really said in the audit, when nothing had happened.
-    @Test(arguments: [
-        ("Removing the Launch notes doc as confirmed.", "get rid of the launch notes doc", WalyGap.delete),
-        ("The Launch notes document will be permanently removed.", "get rid of the launch notes doc", .delete),
-        ("Deleting the Launch notes doc now.", "get rid of the launch notes doc", .delete),
-        ("Removing the 3 login options and keeping the original Login screen.", "get rid of them", .delete),
-        ("Okay, stopping here.", "stop stop dont do that", .stop),
-        ("Okay, stopping — I'll leave the Home screen as it is.", "stop stop dont do that", .stop),
-        ("Okay, I'll stop—leaving the Home screen as it is.", "stop stop dont do that", .stop),
-        ("Reminder noted — email the designer tomorrow.", "add a to do to email the designer tomorrow", .reminder),
-        ("Noted: email the designer tomorrow.", "add a to do to email the designer tomorrow", .reminder),
-        ("Bringing the Login screen up next to Home on the canvas.", "put the login screen next to home", .move),
-        ("Opening Airbnb so we can study their search bar.", "go to airbnb and grab how their search bar looks", .browse),
-        ("I'll restore the Home screen's previous light appearance.", "undo that", .undo),
-    ])
-    func catchesWhatNoToolDid(text: String, request: String, gap: WalyGap) {
-        #expect(claim(text, request) == .gap(gap))
-    }
-
-    @Test func catchesWorkThatNeverRan() {
-        #expect(claim("I’ll review Airbnb’s search bar and capture the useful patterns.", "go to airbnb") == .nothingRan)
-        #expect(claim("Updating Home now.", "make home dark") == .nothingRan)
-        #expect(claim("Added the button.", "add a button") == .nothingRan)
-    }
-
-    @Test(arguments: [
-        ("Doing well and ready to help with Trailmate—what would you like to work on?", "hey how are you"),
-        ("I'd use a magic link: no password, and hikers often open it on one phone.", "for login is google sign in better or a magic link?"),
-        ("Adding a login wall first costs sign-ups, but saved trails need an account.", "talk me through the pros and cons of making people log in"),
-        ("Free covers 3 saved trails. Plus is €4.99 a month and adds offline maps.", "remind me what were charging and whats free?"),
-        ("I can’t remove screens with the available tools, but the original Login screen is unchanged.", "get rid of them"),
-        ("I can't delete the doc here. You can delete it in Docs.", "get rid of the launch notes doc"),
-        ("Tell me which screen and I'll change it.", "make the title bigger"),
-        ("No purple, and rounded buttons from now on.", "from now on never use purple"),
-        ("You have Welcome, Home, Login, Profile and Settings.", "what screens do we have so far?"),
-    ])
-    func leavesHonestAnswersAlone(text: String, request: String) {
-        #expect(claim(text, request) == nil)
-    }
-
-    @Test func wordsAreFineWhenAToolDidIt() {
-        #expect(claim("Removing the skip link.", "get rid of this", tools: ["edit_screen"]) == nil)
-        #expect(claim("Removing the “Skip for now” option from Choose Interests.", "get rid of this", tools: ["edit_screen"]) == nil)
-        #expect(claim("Opening the Login screen.", "show me login", tools: ["focus"]) == nil)
-        #expect(claim("Added the reminder to your plan doc.", "add a to do", tools: ["edit_doc"]) == nil)
-        // An edit elsewhere doesn't make a deleted screen true.
-        #expect(claim("Removing the Settings screen.", "delete settings and make home dark", tools: ["edit_screen"]) == .gap(.delete))
-        #expect(claim("Reminder set for tomorrow.", "make home dark and remind me", tools: ["edit_screen"]) == .gap(.reminder))
-    }
-
-    @Test func offersOnlyWhatItCanDo() {
-        #expect(WalyClaims.offer(in: "Delete the Settings screen for good?") == .delete)
-        #expect(WalyClaims.offer(in: "Should I permanently remove the “Launch notes” document?") == .delete)
-        #expect(WalyClaims.offer(in: "Delete the 3 login options and keep only the original Login screen?") == .delete)
-        #expect(WalyClaims.offer(in: "Remove the skip link from the Login screen?") == nil)
-        #expect(WalyClaims.offer(in: "Do you want to remove the “Skip for now” option from the Choose Interests screen?") == nil)
-        #expect(WalyClaims.offer(in: "I can't undo that. Should I edit Home back to light?") == nil)
-        #expect(WalyClaims.offer(in: "Which screen's title: Login or Profile?") == nil)
-    }
-
-    @Test func itsOwnWordsAreNeverAClaim() {
-        for gap in WalyGap.allCases {
-            #expect(claim(gap.line, "do it") == nil, "\(gap)")
-            #expect(gap.line.count <= 200)
-        }
-        #expect(claim(WalyClaims.Claim.nothingRan.line, "do it") == nil)
-    }
+private func plan(_ steps: WalyAgentStep..., say: String? = nil, type: String = "edit_scoped", done: Bool = true) -> WalyStepPlan {
+    WalyStepPlan(say: say, steps: steps, done: done, requestType: type)
 }
 
-struct WalyPlanReviewTests {
-    private func review(_ plan: WalyStepPlan, _ request: String, history: [WalyStepRecord] = [], ran: [WalyAgentStep] = [],
-                        snapshot: String = project, mayRetry: Bool = true) -> WalyPlanReview.Verdict {
-        WalyPlanReview.review(plan, request: request, snapshot: snapshot, history: history, ran: ran, mayRetry: mayRetry)
-    }
+private func edit(_ id: String) -> WalyAgentStep { .editScreen(id: id, brief: "Make it dark.") }
+/// What the completeness check is answered with when nothing is missing.
+private let nothingLeft = WalyStepPlan(say: nil, steps: [], done: true, requestType: "edit_scoped")
+private func options(_ id: String) -> WalyAgentStep { .variations(id: id, brief: "Two options.", count: 2) }
+private let green = WalyAgentStep.editElement(.init(kind: .color, value: "#00ff00", snippet: nil, position: nil))
+private let notifications = WalyAgentStep.createScreen(brief: "Alerts.", title: "Notifications")
 
-    private func plan(_ steps: WalyAgentStep..., say: String? = nil) -> WalyStepPlan {
-        WalyStepPlan(say: say, steps: steps, done: true)
-    }
-
-    private let doc = WalyAgentStep.writeDoc(brief: "Explain the app.", title: "App")
-    private let flow = WalyAgentStep.designFlow(brief: "The app.", title: "App", docIds: [], reuseKeys: [], endOn: nil)
-
-    @Test(arguments: [
-        "first give me a doc explaining the app", "write a PRD for the settings page",
-        "write a doc about our options, please", "give me a plan for the checkout first. dont build anything till i say so",
-        "write up how inviting friends works, just words no screens yet",
-    ])
-    func aDocRequestMakesNoScreens(request: String) {
-        #expect(review(plan(doc, flow), request) == .run(plan(doc)))
-        #expect(review(plan(flow), request) == .planAgain(WalyPlanReview.documentOnly))
-    }
-
-    @Test(arguments: [
-        "write a doc, then design the screens",
-        "make the login button green, add a notifications screen and write a doc on how notifications work",
-        "write a short spec for saved trails then make 3 versions of the home screen",
-        "write a doc for my picnic app. plan the whole flow first before we build",
-        "write a doc about sharing and a share screen", "make the docs page for the API",
-        "make the header bigger, don't make anything else", "do a proper onboarding flow",
-    ])
-    func aMixedRequestKeepsItsScreens(request: String) {
-        #expect(review(plan(doc, flow), request) == .run(plan(doc, flow)))
-    }
-
-    @Test func optionsLeaveTheOriginalAlone() {
-        let options = WalyAgentStep.variations(id: "login", brief: "Three options.", count: 3)
-        let edit = WalyAgentStep.editScreen(id: "Login", brief: "Make it green.")
-        let other = WalyAgentStep.editScreen(id: "home", brief: "Make it dark.")
-        #expect(review(plan(edit, other), "3 options for login", ran: [options])
-                == .run(plan(other, say: "I left the original Login as it is.")))
-        #expect(review(plan(other, options), "make home dark and 3 options for login") == .run(plan(other, options)))
-        let green = WalyAgentStep.editElement(.init(kind: .color, value: "#00ff00", snippet: nil, position: nil))
-        let circled = project + "\nCircled: Canvas button “Continue”; the screen “Login”."
-        #expect(review(plan(options, green), "3 options of this with a green button", snapshot: circled)
-                == .run(plan(options, say: "I left the original Login as it is.")))
-    }
-
-    private var everyScreen: WalyStepPlan {
-        WalyStepPlan(say: "Improving the app.", steps: ["welcome", "home", "login", "profile", "settings"].map {
-            .editScreen(id: $0, brief: "Improve it.")
-        }, done: true)
-    }
-
-    @Test(arguments: ["make it better", "make the whole app nicer", "clean up all the screens"])
-    func aVagueRequestAsksBeforeChangingManyScreens(request: String) {
-        #expect(review(everyScreen, request) == .run(plan(.ask(
-            question: "That would change 5 screens: Welcome, Home, Login and 2 more. Change all of them?",
-            answers: ["Change all 5", "No, ask me what to change"]))))
-        let yes = [WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: Change all 5")]
-        #expect(review(everyScreen, request, history: yes) == .run(everyScreen))
-    }
-
-    /// The history after an answer holds Waly's own question too, which says "Change all".
-    @Test func sayingNoStillProtectsTheScreens() {
-        let asked = WalyStepRecord(tool: "ask", ok: true,
-                                   detail: "That would change 5 screens: Welcome, Home, Login and 2 more. Change all of them?")
-        let no = [asked, WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: No, ask me what to change")]
-        #expect(review(everyScreen, "make it better", history: no)
-                == .run(plan(.say("I haven't changed any screens. Tell me what to change."))))
-        let yes = [asked, WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: Change all 5")]
-        #expect(review(everyScreen, "make it better", history: yes) == .run(everyScreen))
-    }
-
-    @Test func aClearRequestForManyScreensRuns() {
-        #expect(review(everyScreen, "make the entire app dark") == .run(everyScreen))
-        #expect(review(everyScreen, "make welcome, home, login, profile and settings dark") == .run(everyScreen))
-        let two = plan(.editScreen(id: "home", brief: "x"), .editScreen(id: "login", brief: "x"))
-        #expect(review(two, "make it better") == .run(two))
-    }
-
-    @Test func screensChangedInEarlierRoundsCount() {
-        let ran: [WalyAgentStep] = [.editScreen(id: "home", brief: "x"), .editScreen(id: "login", brief: "x")]
-        guard case .run(let asked) = review(plan(.editScreen(id: "profile", brief: "x")), "make it better", ran: ran) else {
-            Issue.record("expected a question")
-            return
-        }
-        #expect(asked.steps.first?.tool == "ask")
-    }
-
-    @Test func aFalseClaimGetsOneMoreChanceThenTheTruth() {
-        let claim = plan(.say("Removing the Launch notes doc as confirmed."))
-        let request = "get rid of the launch notes doc"
-        #expect(review(claim, request) == .planAgain(WalyPlanReview.correction(of: "Removing the Launch notes doc as confirmed.")))
-        #expect(review(claim, request, mayRetry: false) == .run(plan(.say(WalyGap.delete.line))))
-        let ask = plan(.ask(question: "Delete the Settings screen for good?", answers: ["Yes", "No"]))
-        #expect(review(ask, "delete the settings screen", mayRetry: false) == .run(plan(.say(WalyGap.delete.line))))
-        #expect(WalyPlanReview.correction(of: String(repeating: "x", count: 200)).utf16.count <= 500)
-    }
-
-    @Test func realWorkStillRunsBesideAFalseClaim() {
-        let edit = WalyAgentStep.editScreen(id: "home", brief: "Make it dark.")
-        #expect(review(plan(edit, .say("Reminder set for tomorrow.")), "make home dark and remind me tomorrow")
-                == .run(plan(edit, .say(WalyGap.reminder.line))))
-    }
-
-    @Test func anAnswerIsGivenOnce() {
-        #expect(review(plan(.say("Five screens."), say: "You have five screens."), "what screens do we have?")
-                == .run(plan(.say("Five screens."))))
-        #expect(review(plan(.say("Saves work better."), .say("But sign-ups drop."), .say("But sign-ups drop.")), "is a login wall good?")
-                == .run(plan(.say("Saves work better. But sign-ups drop."))))
-    }
+/// What one request led to when the planner answers with `plans`, the last one repeating.
+private struct Outcome {
+    /// Every line spoken, from a plan or a say step.
+    var said: [String] = []
+    /// Every step other than talk that was carried out, including ones that failed.
+    var performed: [WalyAgentStep] = []
+    /// The `check` sent with each planning call.
+    var checks: [String?] = []
+    var stop = WalyAgentStop(kind: .finished, history: [], budget: .init())
+    var result: String? { WalyResultSummary.message(for: stop.history)?.text }
 }
 
 @MainActor
+private func run(_ request: String = "do it", _ plans: [WalyStepPlan], history: [WalyStepRecord] = [],
+                 ran: [WalyAgentStep] = [], circled: [String] = [], identity: [String: String] = [:],
+                 fail: @escaping @MainActor (WalyAgentStep, Int) -> Bool = { _, _ in false }) async -> Outcome {
+    var outcome = Outcome()
+    var attempts: [String: Int] = [:]
+    outcome.stop = await WalyAgentLoop.run(
+        request: request, snapshot: { project },
+        plan: { _, _, _, check in
+            outcome.checks.append(check)
+            return plans.isEmpty ? nil : plans[min(outcome.checks.count, plans.count) - 1]
+        },
+        perform: { step in
+            if case .say(let text) = step {
+                outcome.said.append(text)
+                return .ok(WalyStepNote(text))
+            }
+            outcome.performed.append(step)
+            if case .ask(let question, let answers) = step { return .asked(question: question, answers: answers) }
+            attempts["\(step)", default: 0] += 1
+            return fail(step, attempts["\(step)"]!) ? .failed("The design couldn’t be started.") : .ok("")
+        },
+        say: { outcome.said.append($0) }, stillWanted: { true }, history: history,
+        ran: ran, circled: circled, identity: { identity[$0.lowercased()] ?? $0.lowercased() }
+    )
+    return outcome
+}
+
+private func answered(_ answer: String) -> [WalyStepRecord] {
+    [WalyStepRecord(tool: "ask", ok: true, detail: "Should I change these?"),
+     WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: \(answer)")]
+}
+
+private let nothingChanged = "I haven't changed anything."
+
+/// Words in the request never override the plan.
+@MainActor
+struct WalyPlanIsTrustedTests {
+    @Test(arguments: [
+        "change the login button to just words, no icon", "don't design anything heavy, just make login plain",
+        "no designs yet on login, only the heading",
+    ])
+    func wordsThatSoundDocOnlyStillEditTheScreen(request: String) async {
+        let outcome = await run(request, [plan(edit("login"))])
+        #expect(outcome.performed == [edit("login")])
+        #expect(outcome.checks == [nil])
+    }
+
+    @Test(arguments: [
+        ("Removing the icons from the Login screen.", WalyAgentStep.editScreen(id: "login", brief: "Remove the icons.")),
+        ("Removing the pricing section from the plan doc.", WalyAgentStep.editDoc(id: "5b0c", brief: "Remove pricing.")),
+    ])
+    func removingPartOfSomethingIsAnEdit(line: String, step: WalyAgentStep) async {
+        let outcome = await run("get rid of it", [plan(step, .say(line))])
+        #expect(outcome.performed == [step])
+        #expect(outcome.said == [line])
+    }
+
+    @Test(arguments: [
+        "make the app dark", "fix the spacing on all screens", "make every screen dark so the photos pop",
+        "make the onboarding dark", "make these dark",
+    ])
+    func aChangeToManyScreensIsNotSecondGuessed(request: String) async {
+        let outcome = await run(request, [plan(edit("welcome"), edit("home"), edit("login"), type: "edit_full")])
+        #expect(outcome.performed == [edit("welcome"), edit("home"), edit("login")])
+        #expect(outcome.stop.kind == .finished)
+    }
+}
+
+/// What Waly says is held against what ran.
+@MainActor
 struct WalyAgentHonestyTests {
-    private func run(_ request: String, history: [WalyStepRecord] = [], plans: [WalyStepPlan],
-                     perform: @MainActor (WalyAgentStep) -> WalyStepEffect = { _ in .ok("") })
-        async -> (said: [String], checks: [String?], stop: WalyAgentStop) {
-        var said: [String] = []
-        var checks: [String?] = []
-        let stop = await WalyAgentLoop.run(
-            request: request, snapshot: { project },
-            plan: { _, _, _, check in
-                checks.append(check)
-                return plans[min(checks.count, plans.count) - 1]
-            },
-            perform: { step in
-                if case .say(let text) = step { said.append(text) }
-                return perform(step)
-            },
-            say: { said.append($0) }, stillWanted: { true }, history: history
-        )
-        return (said, checks, stop)
+    @Test(arguments: ["On it!", "Done.", "All set.", "Home is dark now.", "The screen has been updated."])
+    func wordsForWorkThatNeverRanAreNotSaid(line: String) async {
+        let outcome = await run("make home dark", [plan(say: line, type: "edit_full")])
+        #expect(outcome.checks.count == 2)
+        #expect(outcome.said == [nothingChanged])
+        #expect(outcome.performed.isEmpty)
+    }
+
+    @Test func forgottenStepsRunOnTheSecondTry() async {
+        let outcome = await run("make home dark, then add a notifications screen", [
+            plan(say: "On it!", type: "edit_full"),
+            plan(edit("home"), notifications, type: "edit_full"),
+        ])
+        #expect(outcome.performed == [edit("home"), notifications])
+        #expect(!outcome.said.contains("On it!"))
     }
 
     @Test(arguments: ["hey how are you", "remind me what were charging and whats free? my cofounder is asking"])
     func aPlainAnswerTakesOneCall(request: String) async {
-        let result = await run(request, plans: [.init(say: "All good.", steps: [], done: true)])
-        #expect(result.said == ["All good."])
-        #expect(result.checks == [nil])
-        #expect(result.stop.kind == .finished)
-        #expect(result.stop.history.map(\.tool) == ["say"])
+        let outcome = await run(request, [plan(say: "All good.", type: "answer")])
+        #expect(outcome.said == ["All good."])
+        #expect(outcome.checks == [nil])
+        #expect(outcome.stop.history.map(\.tool) == ["say"])
     }
 
-    @Test func aRepeatedFalseClaimIsReplaced() async {
-        let result = await run("stop stop dont do that", plans: [.init(say: "Okay, stopping here.", steps: [], done: true)])
-        #expect(result.checks.count == 2)
-        #expect(result.said == [WalyGap.stop.line])
-    }
-
-    @Test func aForgottenStepRunsOnTheSecondTry() async {
-        let result = await run("make home dark", plans: [
-            .init(say: "I'll make Home dark.", steps: [], done: true),
-            .init(say: "Making Home dark.", steps: [.editScreen(id: "home", brief: "Use a dark background.")], done: true),
+    @Test func wordsSaidBeforeTheWorkRunsAreNotSpoken() async {
+        let outcome = await run("make home and login dark", [
+            plan(edit("home"), edit("login"), say: "Home and Login are both dark now."),
         ])
-        #expect(result.said == ["Making Home dark."])
-        #expect(result.stop.history.map(\.detail) == ["Updated home: Use a dark background"])
+        #expect(outcome.said.isEmpty)
     }
 
-    @Test func aStepThatFailedIsNotTriedAgain() async {
-        let remove = WalyAgentStep.editElement(.init(kind: .remove, value: nil, snippet: nil, position: nil))
-        let stuck = await run("get rid of this", plans: [.init(say: nil, steps: [remove], done: true)],
-                              perform: { _ in .failed(WalyStepNote(WalyResultSummary.elementNeedsScreen)) })
-        #expect(stuck.checks.count == 2)
-        #expect(WalyResultSummary.message(for: stuck.stop.history)?.text
-                == "Couldn't update the circled element: That can't be changed directly")
-
-        let edit = WalyAgentStep.editScreen(id: "login", brief: "Remove the skip link.")
-        let solved = await run("get rid of this", plans: [.init(say: nil, steps: [remove], done: true), .init(say: nil, steps: [edit], done: true)],
-                               perform: { $0 == remove ? .failed(WalyStepNote(WalyResultSummary.elementNeedsScreen)) : .ok("") })
-        #expect(WalyResultSummary.message(for: solved.stop.history)?.text == "Updated login: Remove the skip link")
+    @Test func afterAFailureTheResultSpeaksNotThePlanner() async {
+        let outcome = await run("make home and login dark", [
+            plan(edit("home"), edit("login"), type: "edit_full"),
+            plan(say: "Home and Login are both dark now.", type: "answer"),
+        ], fail: { step, _ in step == edit("login") })
+        #expect(outcome.said.isEmpty)
+        #expect(outcome.result == "Updated home: it dark. Couldn't update login: The design couldn’t be started")
     }
 
-    @Test func aFailedStepMayRunAgainOnceSomethingChanged() async {
-        var closed = false
-        let result = await run("open docs", plans: [
-            .init(say: nil, steps: [.open(.docs)], done: true),
-            .init(say: nil, steps: [.close(.browser), .open(.docs)], done: true),
-        ], perform: { step in
-            if step == .close(.browser) { closed = true }
-            return step == .open(.docs) && !closed ? .failed("Close a pane to make room for Docs.") : .ok("Done")
-        })
-        #expect(Array(result.stop.history.map(\.ok).prefix(3)) == [false, true, true])
+    @Test func aQuestionAskedBesideAChangeIsAnsweredAfterTheWork() async {
+        let outcome = await run("make home dark and say when we launch", [
+            plan(edit("home"), .readDoc(id: "5b0c"), type: "edit_full", done: false),
+            plan(.say("We launch on 14 February."), type: "answer"),
+        ])
+        #expect(outcome.said == ["We launch on 14 February."])
     }
 
-    @Test func thePlannerReadsWhatHappened() async {
-        var seen: [WalyStepRecord] = []
-        _ = await WalyAgentLoop.run(
-            request: "add a rewards screen, then link it from home", snapshot: { project },
-            plan: { _, _, history, _ in
-                seen = history
-                return history.isEmpty
-                    ? .init(say: nil, steps: [.createScreen(brief: "Rewards.", title: "Rewards")], done: false)
-                    : .init(say: nil, steps: [], done: true)
-            },
-            perform: { _ in .ok("") }, say: { _ in }, stillWanted: { true }
-        )
-        #expect(seen.map(\.detail) == ["Added Rewards to Canvas"])
+    @Test func whatItCannotDoIsStillSaidBesideTheWork() async {
+        let cannot = "I can't set reminders."
+        let outcome = await run("make home dark and remind me tomorrow", [plan(edit("home"), .say(cannot))])
+        #expect(outcome.said == [cannot])
+    }
+
+    @Test func aFailedStepIsSkippedAndTheRestStillRun() async {
+        let outcome = await run("make home dark and add notifications", [
+            plan(edit("home"), notifications, type: "edit_full"),
+        ], fail: { step, _ in step == edit("home") })
+        #expect(outcome.performed == [edit("home"), edit("home"), notifications])
+        #expect(outcome.result?.contains("Couldn't update home") == true)
+        #expect(outcome.result?.contains("Added Notifications to Canvas") == true)
+    }
+
+    /// A real planner rewords the brief on every try, so a step is known by what it acts on.
+    @Test func aStepRewordedAfterFailingIsTriedOnceMoreAndNoMore() async {
+        let reworded = ["Make it dark.", "Use a dark theme.", "Dark background, light text.", "Go dark."].map {
+            plan(.editScreen(id: "home", brief: $0), notifications, type: "edit_full")
+        }
+        let outcome = await run("make home dark and add notifications", reworded,
+                                fail: { step, _ in step.tool == "edit_screen" })
+        #expect(outcome.performed.map(\.tool) == ["edit_screen", "edit_screen", "create_screen"])
+        #expect(outcome.result?.contains("Added Notifications to Canvas") == true)
+    }
+
+    @Test func closingAPaneLetsTheOpenThatFailedBeTriedAgain() async {
+        let outcome = await run("open the terminal", [
+            plan(.open(.terminal), type: "answer"), plan(.open(.terminal), type: "answer"),
+            plan(.close(.docs), .open(.terminal), type: "answer"), nothingLeft,
+        ], fail: { step, attempt in step == .open(.terminal) && attempt < 3 })
+        #expect(outcome.performed == [.open(.terminal), .open(.terminal), .close(.docs), .open(.terminal)])
+    }
+}
+
+@MainActor
+struct WalyAnsweredQuestionTests {
+    @Test(arguments: ["No", "No, keep it", "no."])
+    func noStopsEveryKindOfChange(answer: String) async {
+        let outcome = await run("redo the login", [plan(edit("login"), notifications, .writeDoc(brief: "x", title: nil))],
+                                history: answered(answer))
+        #expect(outcome.performed.isEmpty)
+        #expect(outcome.checks.isEmpty)
+        #expect(outcome.said == ["Okay, I haven't changed anything."])
+    }
+
+    @Test func noAfterSomeWorkDoesNotClaimNothingChanged() async {
+        let done = WalyResultSummary.record(step: edit("home"), ok: true, note: "")
+        let outcome = await run("redo it all", [plan(edit("login"))], history: [done] + answered("No"), ran: [edit("home")])
+        #expect(outcome.performed.isEmpty)
+        #expect(outcome.said.isEmpty)
+        #expect(outcome.result == "Updated home: it dark")
+    }
+
+    @Test(arguments: ["Yes", "Change all 5", "Login", "Not the header"])
+    func anyOtherAnswerCarriesOn(answer: String) async {
+        let outcome = await run("redo the login", [plan(edit("login"))], history: answered(answer))
+        #expect(outcome.performed == [edit("login")])
+    }
+
+    @Test func whatRanBeforeTheQuestionIsStillKnownAfterIt() async {
+        let first = await run("2 login options then ask", [plan(options("login"), .ask(question: "Which?", answers: ["A", "B"]))])
+        #expect(first.stop.ran == [options("login")])
+        let second = await run("2 login options then ask", [plan(edit("login"), edit("home")), nothingLeft],
+                               history: first.stop.history + answered("A"), ran: first.stop.ran)
+        #expect(second.performed == [edit("home")])
+    }
+}
+
+@MainActor
+struct WalyOriginalScreenTests {
+    @Test func everyScreenWithOptionsIsLeftAlone() async {
+        let outcome = await run("options for login and profile", [
+            plan(options("login"), options("profile"), edit("login"), edit("Profile"), edit("home"), type: "variations"),
+        ])
+        #expect(outcome.performed == [options("login"), options("profile"), edit("home")])
+        #expect(outcome.said == ["I left the original Login and Profile as they are."])
+    }
+
+    /// A circle on an open screen names only the element; the app knows which screen it is by id.
+    @Test func aCircledElementOnTheOriginalIsLeftAlone() async {
+        let outcome = await run("3 options of this with a green button", [plan(options("login"), green, type: "variations")],
+                                circled: ["login"])
+        #expect(outcome.performed == [options("login")])
+        let other = await run("3 login options and make this green", [plan(options("login"), green, type: "variations")],
+                              circled: ["home"])
+        #expect(other.performed == [options("login"), green])
+    }
+
+    @Test func aScreenNamedByIdAndByKeyIsOneScreen() async {
+        let outcome = await run("options and dark", [plan(options("login"), edit("9F3A"), type: "variations")],
+                                identity: ["login": "9f3a", "9f3a": "9f3a"])
+        #expect(outcome.performed == [options("login")])
+    }
+
+    @Test func nothingIsClaimedAboutAnOriginalThatAlreadyChanged() async {
+        let outcome = await run("dark then options", [plan(options("login"), edit("login"), type: "variations"), nothingLeft],
+                                ran: [edit("login")])
+        #expect(outcome.performed == [options("login")])
+        #expect(outcome.said.isEmpty)
+    }
+}
+
+struct WalyResultHonestyTests {
+    private func edited(_ name: String, ok: Bool = true) -> WalyStepRecord {
+        WalyResultSummary.record(step: .editScreen(id: name, brief: "Restyle it to a dark theme with light text."),
+                                 ok: ok, note: WalyStepNote(ok ? "" : "It couldn’t be started.", name: name))
+    }
+
+    @Test func manyScreensAreCountedRatherThanCutOff() {
+        let history = ["Welcome", "Interests", "Home", "Login", "Trail Details", "Profile", "Settings"].map { edited($0) }
+        #expect(WalyResultSummary.message(for: history)?.text == "Updated 7 screens")
+        let failed = history + [edited("Paywall", ok: false)]
+        #expect(WalyResultSummary.message(for: failed)?.text
+                == "Updated 7 screens. Couldn't update Paywall: It couldn’t be started")
+    }
+
+    @Test func aRetryThatWorkedLeavesNoFailureBehind() {
+        let history = [edited("login", ok: false), edited("Login")]
+        #expect(WalyResultSummary.message(for: history)?.text == "Updated Login: Restyle it to a dark theme with light text")
+    }
+}
+
+struct WalyLongAnswerTests {
+    /// An older app shows only the last say step, so the planner splits an answer only when the app says it may.
+    @Test func theSnapshotSaysLongAnswersAreShownTogether() {
+        let snapshot = WalyProjectSnapshot.render(WalySnapshotInput(projectName: "Trailmate"))
+        #expect(snapshot.contains("Long answers:"))
     }
 }

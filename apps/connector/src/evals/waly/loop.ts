@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { WalyActionResultSchema, type WalyActionResult, type WalyStep, type WalyStepResult } from "@meld/contracts";
+import { WalyActionResultSchema, type WalyActionResult, type WalyStep } from "@meld/contracts";
 import { walyStepInstruction } from "../../../../web/src/features/rooms/waly-step-instruction";
 import { runTask, type TaskRun } from "./provider";
+import type { Script } from "./scenarios";
 import type { Performed, World } from "./world";
 
 export const LOOP_PACKAGE = fileURLToPath(new URL("../../../../mac/Evals/WalyLoop", import.meta.url));
@@ -44,16 +45,19 @@ export class WalyLoop {
 
   /**
    * `script` plays recorded plans instead of asking the provider, to set up an earlier turn.
+   * `opening` plays recorded plans first and then asks the provider, to start this turn a set way.
    * `answer` presses the button for a question Waly asks, once.
    */
-  async turn(request: string, options: { script?: Omit<WalyStepResult, "requestType">[]; answer?: string } = {}): Promise<TurnResult> {
+  async turn(request: string, options: { script?: Script; opening?: Script; answer?: string } = {}): Promise<TurnResult> {
     const before = this.world.performed.length;
     const result: TurnResult = {
       request, route: "agent", plans: [], chooser: null, performed: [], said: [], end: "finished", question: null, result: null,
     };
     const script = options.script ? [...options.script] : null;
+    const opening = [...options.opening ?? []];
+    const circled = this.world.circledScreens();
     let answer = options.answer;
-    this.send({ turn: { request } });
+    this.send({ turn: { request, circled } });
     for (;;) {
       const message = await this.next();
       if (typeof message.route === "string") {
@@ -71,6 +75,11 @@ export class WalyLoop {
           this.send({ plan: script.shift() ?? { say: null, steps: [], done: true } });
           continue;
         }
+        const recorded = opening.shift();
+        if (recorded) {
+          this.send({ plan: recorded });
+          continue;
+        }
         const plan = await this.plan(message);
         result.plans.push(plan);
         this.send({ plan: plan.payload });
@@ -80,7 +89,7 @@ export class WalyLoop {
         result.question = message.question as string | undefined ?? null;
         result.result = message.result as string | null ?? null;
         if (result.end === "waiting" && answer) {
-          this.send({ turn: { request, resume: message.history as StepRecord[], answer } });
+          this.send({ turn: { request, circled, resume: message.history as StepRecord[], answer } });
           answer = undefined;
           continue;
         }

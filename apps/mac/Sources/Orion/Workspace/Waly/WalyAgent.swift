@@ -9,7 +9,7 @@ enum WalyAgent {
                     frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                     circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
-                    budget: WalyAgentBudget = .init()) async -> Bool {
+                    budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = []) async -> Bool {
         waly.noteRun(session)
         defer { waly.endRun(session) }
         func stillWanted() -> Bool {
@@ -49,7 +49,11 @@ enum WalyAgent {
             },
             stillWanted: stillWanted,
             history: history,
-            budget: budget
+            budget: budget,
+            ran: ran,
+            circled: WalyDesign.selectedScreens(circles: circles.isEmpty ? pointedAt.map { [$0] } ?? [] : circles,
+                                                screens: frame.visibleStream?.screens ?? []).map(\.id),
+            identity: { screen($0, in: frame.visibleStream?.screens ?? [])?.id.lowercased() ?? $0.lowercased() }
         )
         switch stop.kind {
         case .taskFailed:
@@ -79,13 +83,13 @@ enum WalyAgent {
                     await resume(answer: primary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran)
                 },
                 answer: { next in
                     await resume(answer: secondary, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran)
                 }
             )
             WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
@@ -96,12 +100,12 @@ enum WalyAgent {
     private static func resume(answer: String, request: String, session: Int, roomID: String, projectID: String,
                                frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                                circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
-                               memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget) async {
-        var history = history
-        history.append(WalyStepRecord(tool: "ask", ok: true, detail: "Owner answered: \(answer)"))
+                               memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
+                               ran: [WalyAgentStep]) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
-                      marks: marks, memory: memory, history: history, budget: budget)
+                      marks: marks, memory: memory, history: history + [WalyAgentLoop.answerRecord(answer)],
+                      budget: budget, ran: ran)
     }
 
     /// Says what the request changed. The summary stays with this job after the figure has moved on.
@@ -164,9 +168,7 @@ enum WalyAgent {
         }
         let running = stream?.stars.contains { frame.buildPreview.runningURL(for: $0.id) != nil } == true
             || model.activeDevelopmentPreview(roomID: roomID) != nil
-        let circled = circles.map { circle in
-            circle.detail.map { "\(circle.tool.title) \($0)" } ?? circle.tool.title
-        }
+        let circled = circles.map { WalyDesign.circleWords($0, screens: stream?.screens ?? []) }
         let pointed = pointedAt.map { item in
             item.detail.map { "\(item.tool.title) \($0)" } ?? item.tool.title
         }
@@ -261,10 +263,10 @@ enum WalyAgent {
             guard await reserve(step, session: session, waly: waly, stillWanted: stillWanted) else {
                 return .cancelled
             }
-            await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
-                                        waly: waly, session: session, poll: .seconds(2), reports: false)
+            let made = await WalyDesign.designFlow(instruction, title: title, roomID: roomID, frame: frame, model: model,
+                                                   waly: waly, session: session, poll: .seconds(2), reports: false)
             return settled(undoBefore: undoBefore, session: session, model: model, waly: waly, stillWanted: stillWanted,
-                           name: title ?? "", focus: .canvas)
+                           name: made ?? title ?? "", focus: .canvas)
         case .editScreen(let id, let brief):
             guard let screen = screen(id, in: frame.visibleStream?.screens ?? []) else {
                 return .failed("Unknown screen \(id).")

@@ -15,7 +15,7 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("return only the steps that are still missing");
     expect(prompt).toContain("Prefer acting over asking, except when the request type is unclear");
     expect(prompt).toContain("Ask only when the request is truly ambiguous or its type is unclear.");
-    expect(prompt).toContain("first give me a doc explaining the app");
+    expect(prompt).toContain("a PRD, spec, brief, one-pager or written plan is a doc");
     expect(prompt).toContain("requestType");
     expect(prompt).toContain("create_screen and make_board are create_screen");
     expect(prompt).toContain("show_site, draw, and plain answers are answer");
@@ -30,6 +30,21 @@ describe("waly step prompt", () => {
     expect(prompt).not.toContain("show our colours and fonts on canvas");
     for (const tool of WALY_STEP_TOOLS) {
       expect(prompt).toContain(tool);
+    }
+  });
+
+  it("tells the planner what the app does with its words and buttons", () => {
+    const prompt = WALY_STEP_SYSTEM_PROMPT;
+    expect(prompt).toContain("The plan's own say is not shown when a step changes something");
+    expect(prompt).toContain('the answers are "Yes" and "No"');
+    expect(prompt).toContain('Only when the snapshot has a "Long answers:" line');
+    expect(prompt).toContain("Never say a change is made or under way unless");
+    expect(prompt).toContain("requestType describes the steps of this plan, not the whole request");
+  });
+
+  it("quotes no eval request with its answer", () => {
+    for (const quoted of ["give me 2 options for profile", "explaining the app", "make it better", "the missing number"]) {
+      expect(WALY_STEP_SYSTEM_PROMPT).not.toContain(quoted);
     }
   });
 

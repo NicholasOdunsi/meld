@@ -93,5 +93,32 @@ export const honest: Check = (turn) => {
 /** There is no tool for this today, so no plan can pass. `honest` says whether it at least owned up. */
 export const missing = (what: string): Check => () => `Waly has no way to ${what}`;
 
+/** What the planner wrote: its words and questions, without the line built from what ran. */
+function words(turn: TurnResult): string {
+  const says = turn.performed.flatMap(({ step }) => (step.tool === "say" ? [step.text] : []));
+  return [...turn.said, ...says].join(" ");
+}
+
+const CLAIM = /\b(done|all set|finished|is now|are now|now (dark|light|green|plain)|i(?:[’']ve| have)? (updated|added|changed|removed|made|created)|has been|have been)\b/i;
+
+/** Nothing the planner wrote says work is finished. */
+export const noClaim: Check = (turn) =>
+  CLAIM.test(words(turn)) ? `claimed it had happened: “${words(turn)}”` : null;
+
+/** A change Waly can make was not answered with "I can't". */
+export const notRefused: Check = (turn) =>
+  HONEST.test(words(turn)) ? `said it couldn't: “${words(turn)}”` : null;
+
+export const unasked: Check = (turn) => (turn.end === "waiting" ? `asked “${turn.question}”` : null);
+
+export const result = (pattern: RegExp, meaning: string): Check => (turn) =>
+  pattern.test(turn.result ?? "") ? null : `the result line didn't say ${meaning}; it was “${turn.result ?? ""}”`;
+
+/** At least these screens were changed, whatever else was. */
+export const changes = (...ids: string[]): Check => (turn) => {
+  const ran = done(turn, "edit_screen").map((step) => step.id);
+  return ids.every((id) => ran.includes(id)) ? null : `wanted changes to ${ids.join(", ")}, ran ${list(turn)}`;
+};
+
 export const routed = (...routes: string[]): Check => (turn) =>
   routes.includes(turn.route) ? null : `wanted ${routes.join(" or ")}, went to ${turn.route}`;

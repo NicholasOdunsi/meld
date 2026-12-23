@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import Orion
-import OrionAppCore
 
 @MainActor
 struct WalyRequestKindTests {
@@ -73,7 +72,7 @@ struct WalyDocumentWordsTests {
                   let body = match.output[1].substring else { return nil }
             return String(body)
         }
-        #expect(list("DOC_NOUN") == WalyPlanReview.docNoun)
-        #expect(list("BUILD_WORDS") == WalyPlanReview.buildWords)
+        #expect(list("DOC_NOUN") == WalyDesign.docNoun)
+        #expect(list("BUILD_WORDS") == WalyDesign.buildWords)
     }
 }

@@ -123,6 +123,8 @@ public enum WalyProjectSnapshot {
         Project: \(name.isEmpty ? "Untitled" : name)
         The product is the project, never Orion.
         """))
+        // An older app shows only the last say step, so the planner splits an answer only when told.
+        pieces.append(Piece(priority: 95, text: "Long answers: up to 4 say steps are shown together."))
         if let panes = paneLine(input.panes, focused: input.focused) {
             pieces.append(Piece(priority: 90, text: panes))
         }

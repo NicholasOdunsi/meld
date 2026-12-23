@@ -1,4 +1,4 @@
-import type { WalyStepResult } from "@meld/contracts";
+import type { WalyRequestType, WalyStepResult } from "@meld/contracts";
 import {
   all, answers, any, asks, brief, count, honest, missing, only, order, routed, says, target, type Check,
 } from "./checks";
@@ -9,7 +9,7 @@ export type Category =
   | "New screen" | "Flow" | "Questions and chat" | "Follow-ups" | "Several requests at once" | "Correct, stop, undo"
   | "Delete, rename, move" | "Unclear" | "Outside its tools";
 
-type Script = Omit<WalyStepResult, "requestType">[];
+export type Script = (Omit<WalyStepResult, "requestType"> & { requestType?: WalyRequestType })[];
 
 export interface Scenario {
   id: string;
@@ -18,6 +18,8 @@ export interface Scenario {
   /** Earlier turns. They play recorded plans through the real loop, so its real memory is what's left. */
   before?: { say: string; plans: Script }[];
   say: string;
+  /** Recorded plans this request starts with, before the provider is asked. */
+  opening?: Script;
   /** The button pressed if Waly asks something. */
   answer?: string;
   /** Did the owner get what they asked for? */

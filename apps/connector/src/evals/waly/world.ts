@@ -18,6 +18,12 @@ export interface WorldState {
   /** What the circle caught: an element in a design screen or the live site, or one in a Build preview. */
   mark: "live" | "build" | null;
   jobs: { title: string; tool: string }[];
+  /** The screens a circle is on, when its words don't name them (a circle on one open screen). */
+  circledScreens?: string[];
+  /** Steps that fail on purpose: how many times, by `tool:id` or by tool. */
+  failing?: Record<string, number>;
+  /** A flow that only partly gets built, such as "3 of 5". */
+  flowBuilds?: string;
 }
 
 export interface Performed { step: WalyStep; ok: boolean; detail: string }
@@ -39,7 +45,7 @@ export class World {
       projectName: state.projectName,
       panes: state.panes.map((tool) => ({ tool, detail: tool === "docs" ? open?.title ?? null : null })),
       focused: state.focused,
-      circled: state.circled,
+      circled: this.circledWords(),
       docs: state.docs.map((doc) => ({ ...doc, isOpen: doc.id === state.openDoc })),
       screens: state.screens,
       flows: state.flows,
@@ -49,10 +55,32 @@ export class World {
     };
   }
 
+  circledScreens(): string[] {
+    const { state } = this;
+    return state.circledScreens
+      ?? state.screens.filter((screen) => state.circled.some((words) => words.includes(`“${screen.name}”`))).map((screen) => screen.key);
+  }
+
+  /** As `WalyDesign.circleWords`: a circle whose words don't name its screen gets the name added. */
+  private circledWords(): string[] {
+    const { circled, circledScreens, screens } = this.state;
+    const name = circledScreens?.length === 1 ? screens.find((screen) => screen.key === circledScreens[0])?.name : undefined;
+    return circled.map((words) => (name && !words.includes("the screen “") ? `${words}; the screen “${name}”` : words));
+  }
+
   perform(step: WalyStep): Effect {
-    const effect = this.apply(step);
+    const effect = this.failure(step) ?? this.apply(step);
     this.performed.push({ step, ok: effect.effect !== "failed", detail: effect.detail });
     return effect;
+  }
+
+  private failure(step: WalyStep): Effect | null {
+    const id = "id" in step ? step.id.toLowerCase() : "";
+    const key = [`${step.tool}:${id}`, step.tool].find((item) => (this.state.failing?.[item] ?? 0) > 0);
+    if (!key) return null;
+    this.state.failing![key]! -= 1;
+    const name = this.state.screens.find((screen) => screen.key === id)?.name;
+    return { effect: "failed", detail: "The design couldn’t be started.", name };
   }
 
   private show(pane: "docs" | "canvas" | "browser") {
@@ -124,7 +152,7 @@ export class World {
         const name = step.title ?? "Flow";
         state.flows.push({ name, screens: [`${name} start`, `${name} end`] });
         this.show("canvas");
-        return finished(name);
+        return finished(state.flowBuilds ? `${name} (${state.flowBuilds} built)` : name);
       }
       case "edit_screen": {
         const found = screen(step.id);

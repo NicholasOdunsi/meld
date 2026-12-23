@@ -42,7 +42,7 @@ const EDIT_RE = /\b(change|update|edit|tweak|revise|fix|add|remove|delete|move|r
 const RESTYLE_RE = /\b(redesign|restyle|re-?skin|make (?:it|this|the screen) (?:dark|light)(?:er)?|(?:dark|light) (?:mode|theme)|new look|full redesign)\b/i;
 const SCREEN_RE = /\b(screens?|pages?|mockups?|prototypes?|designs?|ui)\b/i;
 
-// Words for screens and their parts. The Mac's WalyPlanReview.swift keeps the same
+// Words for screens and their parts. The Mac's WalyDesign.swift keeps the same
 // two lists (DOC_NOUN, BUILD_WORDS); WalyRequestKindTests reads this file and
 // fails when they drift.
 const BUILD_WORDS = String.raw`(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)`;
@@ -141,10 +141,9 @@ const DOC_TOOLS = new Set(["write_doc", "edit_doc"]);
 const BUILD_TOOLS = new Set(["create_screen", "design_flow", "variations", "make_board", "edit_screen", "edit_element"]);
 
 /**
- * One request may mix kinds of work ("make home dark and give me 2 options for profile"), so the
- * type names the main one and the steps may go beyond it. Three things still hold:
- * a plan labelled document builds screens only beside a doc step; an answer changes nothing;
- * and a screen that gets options is never edited in the same plan.
+ * One request may mix kinds of work, so the type names the first change and the steps may go beyond
+ * it. Three things still hold: a plan labelled document builds screens only after a doc step; an
+ * answer changes nothing; and a screen that gets options is never edited in the same plan.
  */
 export function planKeepsItsPromises(
   type: WalyRequestType,
@@ -152,7 +151,8 @@ export function planKeepsItsPromises(
 ): boolean {
   const uses = (tools: ReadonlySet<string>) => steps.some((step) => tools.has(step.tool));
   if (type === "answer" && (uses(DOC_TOOLS) || uses(BUILD_TOOLS))) return false;
-  if (type === "document" && uses(BUILD_TOOLS) && !uses(DOC_TOOLS)) return false;
+  const firstChange = steps.find((step) => DOC_TOOLS.has(step.tool) || BUILD_TOOLS.has(step.tool));
+  if (type === "document" && firstChange && BUILD_TOOLS.has(firstChange.tool)) return false;
   const originals = new Set(steps.filter((step) => step.tool === "variations").map((step) => step.id?.toLowerCase()));
   return !steps.some((step) => step.tool === "edit_screen" && originals.has(step.id?.toLowerCase()));
 }

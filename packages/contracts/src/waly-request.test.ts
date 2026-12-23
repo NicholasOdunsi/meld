@@ -91,9 +91,13 @@ describe("planKeepsItsPromises", () => {
     expect(planKeepsItsPromises("edit_scoped", plan(["show_site"]))).toBe(true);
   });
 
-  it("builds screens under a document label only beside a doc step", () => {
+  it("builds screens under a document label only after a doc step", () => {
     expect(planKeepsItsPromises("document", plan(["write_doc"], ["design_flow"]))).toBe(true);
-    expect(planKeepsItsPromises("document", plan(["edit_screen", "login"], ["write_doc"]))).toBe(true);
+    expect(planKeepsItsPromises("document", plan(["read_doc", "plan"], ["edit_doc", "plan"], ["create_screen"]))).toBe(true);
+    expect(planKeepsItsPromises("document", plan(["design_flow"], ["write_doc"]))).toBe(false);
+    expect(planKeepsItsPromises("document", plan(["edit_screen", "login"], ["write_doc"]))).toBe(false);
+    // Under any other label the order is the planner's own.
+    expect(planKeepsItsPromises("edit_scoped", plan(["edit_screen", "login"], ["write_doc"]))).toBe(true);
     for (const tool of ["design_flow", "create_screen", "variations", "make_board", "edit_screen", "edit_element"]) {
       expect(planKeepsItsPromises("document", plan([tool, "home"]))).toBe(false);
     }

@@ -21,11 +21,25 @@ enum WalyDesign {
         return chosen
     }
 
+    /// The circle as the planner reads it. A circle on an element of an open screen knows that screen
+    /// by id, though its words don't name it, so the name is added.
+    static func circleWords(_ circle: WalyCircle, screens: [StreamScreen]) -> String {
+        let words = circle.detail.map { "\(circle.tool.title) \($0)" } ?? circle.tool.title
+        guard !words.contains("the screen \u{201C}"),
+              let screen = selectedScreen(circles: [circle], screens: screens) else { return words }
+        return "\(words); the screen \u{201C}\(screen.name)\u{201D}"
+    }
+
     /// The one built design screen a circle landed on, or nil when it isn't exactly one.
     static func selectedScreen(circles: [WalyCircle], screens: [StreamScreen]) -> StreamScreen? {
         let found = selectedScreens(circles: circles, screens: screens)
         return found.count == 1 ? found[0] : nil
     }
+
+    /// Doc words and screen-part words. Same lists as DOC_NOUN and BUILD_WORDS in
+    /// packages/contracts/src/waly-request.ts; WalyRequestKindTests fails when they drift.
+    static let docNoun = #"(?:docs?|documents?|prd|write-?up|spec)"#
+    static let buildWords = #"(?:screens?|pages?|flows?|mockups?|prototypes?|onboarding|variations?|options?|links?|buttons?|header|footer|nav(?:bar|igation)?|menus?|fields?|forms?|cards?|sections?|modals?|banners?|icons?|logos?|tabs?)"#
 
     /// Only a clear "write a doc" request is a new document. Screen words later on
     /// ("a doc explaining the onboarding flow") don't change that; a doc word used as a
@@ -33,7 +47,13 @@ enum WalyDesign {
     /// "design the onboarding flow based on the plan" is a flow that reads the doc.
     static func wantsDocument(_ request: String) -> Bool {
         let lowered = request.lowercased()
-        return WalyPlanReview.asksForADocument(lowered) && !(hasSeveralParts(lowered) && mentionsScreens(lowered))
+        let ask = lowered.range(
+            of: #"\b(write|draft|create|make|give|start|prepare|put together)\s+(me\s+|us\s+)?(up\s+)?(a|an|the|my|our|this|that)?\s*(short|quick|brief|new|full|one-page|product|design)?\s*"# + docNoun + #"\b"#,
+            options: .regularExpression) != nil
+        let docAsScreen = lowered.range(
+            of: #"\b"# + docNoun + #"\s+"# + buildWords + #"\b"#,
+            options: .regularExpression) != nil
+        return ask && !docAsScreen && !(hasSeveralParts(lowered) && mentionsScreens(lowered))
     }
 
     /// "write a doc, then design the screens" is a doc and screens, not just a doc.
@@ -505,9 +525,11 @@ enum WalyDesign {
 
     /// Plan the flow (reading the project's plan doc), then build it: "Planning <name>…" →
     /// "Designing N screens… (k of N ready)" → "Added <name> to Canvas", then focus the flow card.
+    /// Returns what was built, such as "Onboarding (3 of 5 built)", or nil when nothing was.
+    @discardableResult
     static func designFlow(_ instruction: String, title: String?, roomID: String, frame: FrameModel,
                            model: WorkspaceModel, waly: WalyController, session: Int, poll: Duration,
-                           reports: Bool = true) async {
+                           reports: Bool = true) async -> String? {
         func wanted() -> Bool { !Task.isCancelled && !waly.isStopped(session) && frame.visibleStream?.roomID == roomID }
         func owns() -> Bool { waly.isCurrent(session) && !waly.isStopped(session) }
         func current() -> Bool { wanted() && owns() }
@@ -519,11 +541,11 @@ enum WalyDesign {
             waly.showFailure()
         }
 
-        guard wanted() else { return }
+        guard wanted() else { return nil }
         model.dismissWalyActions()
         guard model.panes.tools.contains(.canvas) || model.panes.tools.count < PaneLayout.maxPanes else {
             fail("Close a pane to make room for Canvas.")
-            return
+            return nil
         }
         var action = planningText(title)
         var typical = "1–2 minutes"
@@ -545,22 +567,23 @@ enum WalyDesign {
                           projectDocs: projectDocs)
         let start = await frame.startWalyDesignFlow(roomID: roomID, instruction: String(instruction.prefix(4_000)),
                                                     docTitle: doc?.title, docText: doc?.text)
-        guard wanted() else { return }
+        guard wanted() else { return nil }
         guard case .queued(let flowID, _) = start else {
             if case .failed(let message) = start { fail(message) }
             else { fail("The flow couldn’t be started. Try again.") }
-            return
+            return nil
         }
 
         // Planning, then one or two build batches of up to 12 minutes each.
         let deadline = ContinuousClock.now + .seconds(1_200)
         while wanted(), ContinuousClock.now < deadline {
             let status = await frame.walyDesignFlowStatus(roomID: roomID, flowID: flowID)
-            guard wanted() else { return }
+            guard wanted() else { return nil }
             switch status {
             case .ready(_, let name, let screenIDs, let total):
                 let label = name.isEmpty ? (title?.nilIfEmpty ?? "your flow") : name
                 let pill = addedText(name: label, built: screenIDs.count, total: total)
+                let made = screenIDs.count < total ? "\(label) (\(screenIDs.count) of \(total) built)" : label
                 let versions = await frame.designVersions(roomID: roomID)
                 for id in screenIDs {
                     if let version = versions[id.lowercased()] {
@@ -570,12 +593,12 @@ enum WalyDesign {
                 guard owns() else {
                     // You moved on to something else: the flow is on Canvas; don't pull you away.
                     if reports, !waly.state.isListening, waly.state != .working { waly.say(.pill(pill)) }
-                    return
+                    return made
                 }
                 model.request(.canvas)
                 guard model.panes.tools.contains(.canvas) else {
                     fail("Your flow is saved. Close a pane to make room for Canvas.")
-                    return
+                    return nil
                 }
                 // Part 1 fits the flow's card when the screen belongs to a flow.
                 if let first = screenIDs.first {
@@ -589,10 +612,10 @@ enum WalyDesign {
                     waly.say(.pill(pill))
                     waly.apply(.done)
                 }
-                return
+                return made
             case .failed(let message):
                 fail(message)
-                return
+                return nil
             case .building(_, let ready, let total):
                 action = designingText(ready: ready, total: total)
                 typical = "3–6 minutes"
@@ -606,6 +629,7 @@ enum WalyDesign {
             try? await Task.sleep(for: poll)
         }
         fail("The flow is taking longer than expected. Check Canvas for the result.")
+        return nil
     }
 
     /// One wide board from the single-screen generator: the owner's words, the chooser's brief,

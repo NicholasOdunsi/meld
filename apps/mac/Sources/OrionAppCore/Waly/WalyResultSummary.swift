@@ -91,28 +91,50 @@ public enum WalyResultSummary {
         var text: String
         var failed: Bool
         var focus: WalyResultFocus
+        var tool: String = ""
+        var name: String = ""
     }
 
     private static let navigationTools: Set<String> = ["open", "close", "focus"]
 
     private static func pieces(in history: [WalyStepRecord]) -> [Piece] {
-        let hasChange = history.contains { !$0.ok || WalyClaims.changeTools.contains($0.tool) }
+        let hasChange = history.contains { !$0.ok || WalyAgentStep.changeTools.contains($0.tool) }
         var pieces: [Piece] = []
-        for record in history {
+        for (index, record) in history.enumerated() {
             if record.ok, hasChange, navigationTools.contains(record.tool) { continue }
+            // A later try worked, so the failure is no longer true.
+            if !record.ok, history.dropFirst(index + 1).contains(where: {
+                $0.ok && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+            }) { continue }
             // The planner made the change on the screen instead, so nothing is left undone.
             if record.tool == "edit_element", record.detail == elementNeedsScreen,
                history.contains(where: { $0.ok && $0.tool == "edit_screen" }) { continue }
             guard let text = line(record) else { continue }
-            pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus))
+            pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus,
+                                tool: record.tool, name: record.name))
         }
         return pieces
     }
 
-    /// Failures stay. Older successes drop first once the line would be too long to read.
+    /// Screens changed or added are counted rather than listed, so none of them goes unmentioned.
+    private static func counted(_ pieces: [Piece]) -> [Piece] {
+        var pieces = pieces
+        for (tool, verb, rest) in [("edit_screen", "Updated", "screens"), ("create_screen", "Added", "screens to Canvas")] {
+            func same(_ piece: Piece) -> Bool { !piece.failed && piece.tool == tool }
+            let group = pieces.filter(same)
+            let names = Set(group.map { $0.name.lowercased() })
+            guard names.count > 1, let first = pieces.firstIndex(where: same), let focus = group.last?.focus else { continue }
+            pieces.removeAll(where: same)
+            pieces.insert(Piece(text: "\(verb) \(names.count) \(rest)", failed: false, focus: focus), at: first)
+        }
+        return pieces
+    }
+
+    /// Failures stay. Screens are counted, then older successes drop, once the line would be too long to read.
     private static func fit(_ pieces: [Piece]) -> [Piece] {
         var kept = pieces
         func length() -> Int { kept.map(\.text).joined(separator: ". ").count }
+        if length() > 220 { kept = counted(kept) }
         while length() > 220, kept.count > 1 {
             guard let index = kept.firstIndex(where: { !$0.failed }) else { break }
             kept.remove(at: index)
