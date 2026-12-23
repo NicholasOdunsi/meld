@@ -1,5 +1,6 @@
 import AppKit
 import OrionAppCore
+import OrionDesignSystem
 import SwiftUI
 import Testing
 @testable import Orion
@@ -37,6 +38,30 @@ struct WalyCapsuleTests {
         #expect(long.width == 524)
         #expect(long.fadesLeadingEdge)
         #expect(Transcript("Move the headline up", available: 270).fadesLeadingEdge)
+    }
+
+    /// The owner's bubble is the accent over the black capsule. White on it must pass WCAG AA.
+    @Test func bubblesLeaveRoomAndKeepWhiteReadable() throws {
+        let accent = try #require(NSColor(OrionColor.dayBreakBlue.color).usingColorSpace(.sRGB))
+        let black = try #require(NSColor(OrionColor.black.color).usingColorSpace(.sRGB))
+        let share = WalyCapsuleLayout.ownBubbleOpacity
+        func linear(_ channel: Double) -> Double {
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        func mixed(_ channel: KeyPath<NSColor, CGFloat>) -> Double {
+            linear(Double(accent[keyPath: channel]) * share + Double(black[keyPath: channel]) * (1 - share))
+        }
+        let luminance = 0.2126 * mixed(\.redComponent) + 0.7152 * mixed(\.greenComponent) + 0.0722 * mixed(\.blueComponent)
+        #expect(1.05 / (luminance + 0.05) >= 4.5)
+
+        for width: CGFloat in [300, 360, 524] {
+            let part = WalyCapsuleLayout.bubbleWidth(in: width) / (width - 2 * WalyCapsuleLayout.inset)
+            #expect(part > 0.8 && part <= 0.85)
+        }
+    }
+
+    @Test func answersAreLetteredInOrder() {
+        #expect((0..<3).map(WalyCapsuleLayout.answerLetter) == ["A", "B", "C"])
     }
 
     @Test func expandFreezesPartialAndSendsEditedDraftWithCircles() async {
@@ -143,6 +168,69 @@ struct WalyCapsuleTests {
         chat.draft = String(repeating: "Keep going until the composer scrolls. ", count: 8)
         try await capturePanel(chat, name: "chat-scroll", in: dir, settle: 0.5)
         try await capturePanel(chat, name: "chat-light", in: dir, settle: 0.5, appearance: NSAppearance(named: .aqua))
+        try await captureBubbles(in: dir)
+    }
+
+    /// Replies, the owner's messages and questions, with sample words.
+    private func captureBubbles(in dir: URL) async throws {
+        let long = String(repeating: "I looked at the pricing page again. ", count: 14)
+        let short = WalyController(listener: FakeListener(), cursor: { _ in })
+        short.say(.pill("Done"))
+        try await capturePanel(short, name: "reply-short", in: dir, settle: 0.8)
+
+        let scrolling = WalyController(listener: FakeListener(), cursor: { _ in })
+        scrolling.say(.init(text: long, style: .bubble))
+        try await capturePanel(scrolling, name: "reply-typing", in: dir, settle: 0.6)
+        try await capturePanel(scrolling, name: "reply-long", in: dir, settle: 16)
+
+        let busy = workingController()
+        busy.say(.init(text: "I updated the headline and the pricing section.", style: .bubble))
+        try await capturePanel(busy, name: "reply-working", in: dir, settle: 2.5)
+
+        let asking = WalyController(listener: FakeListener(), cursor: { _ in })
+        asking.say(.init(text: "That part is built by code, so it can't be moved here.", style: .bubble))
+        asking.prompt = .init(message: "Open the live site on Canvas?", acceptTitle: "Show the site on Canvas",
+                              declineTitle: "Just answer", accept: {}, decline: {})
+        try await capturePanel(asking, name: "question", in: dir, settle: 3)
+
+        let choosing = WalyController(listener: FakeListener(), cursor: { _ in })
+        choosing.prompt = .init(message: "Merge and release the first step of the new Waly?",
+                                acceptTitle: "Merge and release now", declineTitle: "Fix the leftovers first",
+                                accept: {}, decline: {}, others: [.init(title: "Show me what changed first", choose: {})])
+        try await capturePanel(choosing, name: "question-three", in: dir, settle: 3)
+        try capture(VStack(spacing: 2) {
+            WalyAnswerFace(letter: "A", label: Text("Merge and release now"))
+            WalyAnswerFace(letter: "B", label: Text("Fix the leftovers first"), hovered: true)
+            WalyAnswerFace(letter: "C", label: Text("Keyboard focus looks like this"), focused: true)
+        }.frame(width: 300).padding(14).background(OrionColor.black.color), name: "answer-states", in: dir)
+
+        let talk = WalyController(listener: FakeListener(), cursor: { _ in })
+        await talk.expandChat()
+        for (words, answer) in [("Make the headline shorter.", "Done."),
+                                ("if grok is taking too much time can you use claude or something",
+                                 "Yes. I'm switching the last merge and release to Sonnet now. It should be quicker.")] {
+            talk.draft = words
+            talk.sendDraft()
+            await talk.settle()
+            talk.say(.init(text: answer, style: .bubble))
+            talk.cancel()
+            await talk.expandChat()
+        }
+        try await capturePanel(talk, name: "conversation", in: dir, settle: 0.8)
+        try await capturePanel(talk, name: "conversation-contrast", in: dir, settle: 0.8,
+                               appearance: NSAppearance(named: .accessibilityHighContrastDarkAqua))
+        talk.note("Open the live site on Canvas?")
+        talk.prompt = .init(message: "Open the live site on Canvas?", acceptTitle: "Show the site on Canvas",
+                            declineTitle: "Just answer", accept: {}, decline: {})
+        try await capturePanel(talk, name: "chat-question", in: dir, settle: 0.8)
+    }
+
+    private func capture(_ view: some View, name: String, in dir: URL) throws {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let data = try #require(renderer.nsImage?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?
+            .representation(using: .png, properties: [:]))
+        try data.write(to: dir.appendingPathComponent("\(name).png"))
     }
 
     private func workingController() -> WalyController {

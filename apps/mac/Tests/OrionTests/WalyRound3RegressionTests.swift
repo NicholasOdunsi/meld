@@ -459,7 +459,7 @@ struct WalyRound3RegressionTests {
         #expect(try brightest(capsule, history, 4...9, fromTop: false) < 0.6)
         try await scroll(history, toEnd: true)
         #expect(try brightest(capsule, history, 11...16, fromTop: true) < 0.85)
-        #expect(try brightest(capsule, history, 4...9, fromTop: false) > 0.85) // the last one
+        #expect(try brightest(capsule, history, 12...17, fromTop: false) > 0.85) // the last one, inside its bubble
         waly.cancelAll()
         close(main)
     }

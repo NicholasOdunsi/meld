@@ -79,7 +79,7 @@ struct WalyCapsule: View {
                 .frame(height: WalyCapsuleLayout.header)
             // It only scrolls when Orion's window is too short for what is below the header.
             ScrollView {
-                content(mode, items: items)
+                content(mode, items: items, width: width)
                     .frame(width: width)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
@@ -251,10 +251,10 @@ struct WalyCapsule: View {
     }
 
     /// Everything under the header. All of its text starts at the same left edge.
-    private func content(_ mode: WalyCapsuleLayout, items: [WalyWorkItem]) -> some View {
+    private func content(_ mode: WalyCapsuleLayout, items: [WalyWorkItem], width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if mode == .chat {
-                chat.modifier(Reveal(still: still))
+                chat(width: width).modifier(Reveal(still: still))
             } else {
                 if mode.busy {
                     summary(items, expanded: mode == .list)
@@ -309,7 +309,7 @@ struct WalyCapsule: View {
                 Text(reply.text).foregroundStyle(quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            questionGroup(text, capped: true)
+            questionGroup(text)
             if !listening {
                 Button { Task { await controller.expandChat() } } label: {
                     Text("Type an answer, or tap ⌥")
@@ -327,15 +327,20 @@ struct WalyCapsule: View {
         .padding(.horizontal, inset).padding(.top, 4).padding(.bottom, inset)
     }
 
-    /// What Waly asks, with the ways to answer it directly underneath. In the small capsule a very
-    /// long question scrolls, so the answers stay in view; in the chat the conversation scrolls.
-    private func questionGroup(_ text: String, capped: Bool = false) -> some View {
+    /// What Waly asks, with the ways to answer it listed directly underneath. In the chat they share
+    /// one bubble and the conversation scrolls. The small capsule has no box, and a very long
+    /// question scrolls there, so the answers stay in view.
+    private func questionGroup(_ text: String, chatWidth: CGFloat? = nil) -> some View {
+        // With answers under it, the question's bubble is as wide as a bubble gets.
+        let column: CGFloat? = chatWidth != nil && controller.prompt == nil ? nil : .infinity
         let asked = Text(text).font(WalyCapsuleLayout.questionFont)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        return VStack(alignment: .leading, spacing: 10) {
-            if capped {
+            .frame(maxWidth: column, alignment: .leading)
+        let group = VStack(alignment: .leading, spacing: 8) {
+            if chatWidth != nil {
+                asked
+            } else {
                 ScrollView {
                     asked.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
                 }
@@ -343,15 +348,23 @@ struct WalyCapsule: View {
                 .scrollIndicators(.never)
                 .frame(height: min(questionHeight, WalyCapsuleLayout.replyHeight))
                 .modifier(EdgeFade())
-            } else {
-                asked
             }
             if let prompt = controller.prompt {
-                VStack(spacing: 6) {
-                    ForEach(Array(prompt.answers.enumerated()), id: \.offset) { _, answer in
-                        WalyAnswerButton(answer: answer)
+                VStack(spacing: 2) {
+                    ForEach(Array(prompt.answers.enumerated()), id: \.offset) { index, answer in
+                        WalyAnswerButton(letter: WalyCapsuleLayout.answerLetter(index), answer: answer)
                     }
                 }
+                // The letters line up with the question; only the highlight reaches past them.
+                .padding(.horizontal, -WalyCapsuleLayout.answerPadding)
+            }
+        }
+        return Group {
+            if let chatWidth {
+                group.modifier(MessageBubble(fill: dim))
+                    .frame(maxWidth: WalyCapsuleLayout.bubbleWidth(in: chatWidth), alignment: .leading)
+            } else {
+                group
             }
         }
     }
@@ -422,7 +435,7 @@ struct WalyCapsule: View {
         .padding(.horizontal, inset).padding(.bottom, 10)
     }
 
-    private var chat: some View {
+    private func chat(width: CGFloat) -> some View {
         let asked = question
         var lines = controller.messages
         // The open question is drawn with its answers, so it is not also a line above them.
@@ -437,20 +450,21 @@ struct WalyCapsule: View {
         let within: CGFloat = 6
         // The space over the question. With too little room to show anything of the line above it,
         // that line is pushed fully out of sight instead of leaving a sliver.
-        let usual = lines.last.map { $0.fromUser ? turn : within } ?? 0
+        // Its answers sit close under it, so it stands a little further from the line above.
+        let usual = lines.last.map { $0.fromUser ? turn : 2 * within } ?? 0
         let spare = most - askedHeight
-        let squeezed = asked != nil && !lines.isEmpty && askedHeight > 0 && spare >= 0 && spare < usual + 28
+        let squeezed = asked != nil && !lines.isEmpty && askedHeight > 0 && spare >= 0 && spare < usual + 36
         let lead = squeezed ? max(usual, spare) : usual
         return VStack(alignment: .leading, spacing: 14) {
             if !lines.isEmpty || asked != nil {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                            message(line)
+                            message(line, width: width)
                                 .padding(.top, index == 0 ? 0 : lines[index - 1].fromUser == line.fromUser ? within : turn)
                         }
                         if let asked {
-                            questionGroup(asked)
+                            questionGroup(asked, chatWidth: width)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { askedHeight = $0 }
                                 .padding(.top, lead)
                         }
@@ -471,22 +485,15 @@ struct WalyCapsule: View {
         .padding(.horizontal, inset).padding(.top, 4).padding(.bottom, inset)
     }
 
-    /// The owner's words sit on the right in a bubble that hugs them; Waly's sit on the left.
-    @ViewBuilder private func message(_ line: WalyController.Message) -> some View {
-        let text = Text(line.text)
+    /// Both speak in bubbles that hug their words: the owner's on the right, Waly's on the left.
+    private func message(_ line: WalyController.Message, width: CGFloat) -> some View {
+        let side: Alignment = line.fromUser ? .trailing : .leading
+        return Text(line.text)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-        if line.fromUser {
-            text
-                .padding(.horizontal, pad).padding(.vertical, 8)
-                .background(dim, in: .rect(cornerRadius: 16, style: .circular))
-                .frame(maxWidth: WalyCapsuleLayout.bubbleWidth, alignment: .trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-            text
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 28)
-        }
+            .modifier(MessageBubble(fill: line.fromUser ? accent.opacity(WalyCapsuleLayout.ownBubbleOpacity) : dim))
+            .frame(maxWidth: WalyCapsuleLayout.bubbleWidth(in: width), alignment: side)
+            .frame(maxWidth: .infinity, alignment: side)
     }
 
     private func composer(asked: Bool) -> some View {
@@ -510,6 +517,20 @@ struct WalyCapsule: View {
     }
 }
 
+/// The box around something said. Increase Contrast gives it an outline.
+private struct MessageBubble: ViewModifier {
+    let fill: Color
+    @Environment(\.colorSchemeContrast) private var contrast
+    private let shape = RoundedRectangle(cornerRadius: 16, style: .circular)
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, WalyCapsuleLayout.boxPadding).padding(.vertical, 8)
+            .background(fill, in: shape)
+            .overlay { if contrast == .increased { shape.strokeBorder(.white.opacity(0.6)) } }
+    }
+}
+
 private struct RoundFace: View {
     let symbol: String
     let highlighted: Bool
@@ -530,13 +551,14 @@ private struct RoundFace: View {
 
 /// One of the answers to a question. They look alike: Waly recommends none of them.
 struct WalyAnswerButton: View {
+    let letter: String
     let answer: WalyController.WalyAnswer
     @State private var hovered = false
     @FocusState private var focused: Bool
 
     var body: some View {
         Button(answer.title, action: answer.choose)
-            .buttonStyle(Style(hovered: hovered, focused: focused))
+            .buttonStyle(Style(letter: letter, hovered: hovered, focused: focused))
             .onHover { hovered = $0 }
             .focusable()
             .focused($focused)
@@ -548,36 +570,44 @@ struct WalyAnswerButton: View {
     }
 
     private struct Style: ButtonStyle {
+        let letter: String
         let hovered: Bool
         let focused: Bool
 
         func makeBody(configuration: Configuration) -> some View {
-            WalyAnswerFace(label: configuration.label, hovered: hovered,
+            WalyAnswerFace(letter: letter, label: configuration.label, hovered: hovered,
                            pressed: configuration.isPressed, focused: focused)
         }
     }
 }
 
+/// A lettered row. It has no box of its own until it is pointed at, pressed or focused.
 struct WalyAnswerFace<Label: View>: View {
+    let letter: String
     let label: Label
     var hovered = false
     var pressed = false
     var focused = false
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .circular)
-        label
-            .font(WalyCapsuleLayout.strongFont)
-            .foregroundStyle(.white)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, WalyCapsuleLayout.boxPadding).padding(.vertical, 8)
-            .background(Color.white.opacity(pressed ? 0.28 : hovered ? 0.17 : 0.06), in: shape)
-            .overlay(shape.strokeBorder(focused ? OrionColor.dayBreakBlue.color : .white.opacity(hovered || pressed ? 0.42 : 0.18),
-                                        lineWidth: focused ? 2 : 1))
-            .contentShape(shape)
-            .scaleEffect(pressed ? 0.98 : 1)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .circular)
+        let outline: Color = focused ? OrionColor.dayBreakBlue.color : .white.opacity(contrast == .increased ? 0.6 : 0)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(letter).foregroundStyle(.white.opacity(0.65))
+                .frame(width: 12, alignment: .leading)
+            label
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(WalyCapsuleLayout.strongFont)
+        .foregroundStyle(.white)
+        .padding(.horizontal, WalyCapsuleLayout.answerPadding).padding(.vertical, 6)
+        .background(Color.white.opacity(pressed ? 0.2 : hovered ? 0.12 : 0), in: shape)
+        .overlay(shape.strokeBorder(outline, lineWidth: focused ? 2 : 1))
+        .contentShape(shape)
+        .scaleEffect(pressed ? 0.98 : 1)
     }
 }
 
