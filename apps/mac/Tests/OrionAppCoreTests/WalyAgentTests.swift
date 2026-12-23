@@ -514,7 +514,7 @@ struct WalyResultSummaryTests {
         let failed = WalyResultSummary.record(step: .variations(id: "login", brief: "Three options.", count: 3), ok: false,
                                               note: WalyStepNote("The design couldn’t be started. Try again.", name: "Login"))
         #expect(WalyResultSummary.message(for: [failed])?.text
-                == "Couldn't add 3 options for Login: The design couldn’t be started. Try again")
+                == "Couldn't add 3 options for Login, Three options: The design couldn’t be started. Try again")
     }
 
     @Test func aFinishedStepTellsThePlannerItsOutcome() {
@@ -553,7 +553,7 @@ struct WalyResultSummaryTests {
         let record = WalyStepRecord(tool: "edit_screen", ok: false, detail: "Another update took priority.",
                                    name: "Choose Your Vibe", gist: "a new button", focus: .screen("screen-1"))
         #expect(WalyResultSummary.message(for: [record])?.text
-                == "Couldn't update Choose Your Vibe: Another update took priority")
+                == "Couldn't update Choose Your Vibe, a new button: Another update took priority")
         #expect(WalyResultSummary.message(for: [record])?.focus == .screen("screen-1"))
     }
 
@@ -568,11 +568,22 @@ struct WalyResultSummaryTests {
 
     @Test func theSameFailureIsSaidOnce() {
         let failed = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
-                                    name: "Login", focus: .screen("login"))
+                                    name: "Login", gist: "it dark", focus: .screen("login"))
         let again = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
-                                   name: "Login", focus: .screen("login"))
+                                   name: "Login", gist: "it dark", focus: .screen("login"))
         #expect(WalyResultSummary.message(for: [failed, again])?.text
-                == "Couldn't update Login: The design couldn’t be started")
+                == "Couldn't update Login, it dark: The design couldn’t be started")
+    }
+
+    @Test func twoDifferentFailuresOnTheSameScreenAreBothNamed() {
+        let dark = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
+                                  name: "Home", gist: "it dark", focus: .screen("home"))
+        let search = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
+                                    name: "Home", gist: "search bar", focus: .screen("home"))
+        let text = WalyResultSummary.message(for: [dark, dark, search, search])?.text ?? ""
+        #expect(text.contains("Couldn't update Home"))
+        #expect(text.localizedCaseInsensitiveContains("dark"))
+        #expect(text.localizedCaseInsensitiveContains("search"))
     }
 
     @Test func anAnswerBesideWorkStaysInTheResult() {
@@ -659,7 +670,7 @@ struct WalyResultHistoryTests {
         )
         #expect(WalyResultSummary.containsFailure(stop.history))
         #expect(WalyResultSummary.message(for: stop.history)?.text
-                == "Couldn't update choose-your-vibe: Another update took priority")
+                == "Couldn't update choose-your-vibe, new heading: Another update took priority")
     }
 }
 

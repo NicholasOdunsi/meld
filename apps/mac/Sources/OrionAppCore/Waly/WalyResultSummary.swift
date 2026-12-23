@@ -102,6 +102,7 @@ public enum WalyResultSummary {
         var focus: WalyResultFocus
         var tool: String = ""
         var name: String = ""
+        var gist: String = ""
     }
 
     private static let navigationTools: Set<String> = ["open", "close", "focus"]
@@ -119,10 +120,11 @@ public enum WalyResultSummary {
             // The same failure is said once, with the last reason.
             if !record.ok, let earlier = pieces.lastIndex(where: {
                 $0.failed && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+                    && $0.gist.lowercased() == record.gist.lowercased()
             }) {
                 if let text = line(record) {
                     pieces[earlier] = Piece(text: text, failed: true, focus: record.focus,
-                                            tool: record.tool, name: record.name)
+                                            tool: record.tool, name: record.name, gist: record.gist)
                 }
                 continue
             }
@@ -131,7 +133,7 @@ public enum WalyResultSummary {
                history.contains(where: { $0.ok && $0.tool == "edit_screen" }) { continue }
             guard let text = line(record) else { continue }
             pieces.append(Piece(text: text, failed: !record.ok, focus: record.focus,
-                                tool: record.tool, name: record.name))
+                                tool: record.tool, name: record.name, gist: record.gist))
         }
         return pieces
     }
@@ -191,11 +193,13 @@ public enum WalyResultSummary {
         let verb = failureVerb(record.tool)
         let name = filled(record.name) ?? ""
         let reason = reason(record.detail)
+        let gist = filled(record.gist)
+        let target = [filled(name), gist].compactMap { $0 }.joined(separator: ", ")
         if reason.isEmpty {
-            return name.isEmpty ? "Couldn't \(verb)" : "Couldn't \(verb) \(name)"
+            return target.isEmpty ? "Couldn't \(verb)" : "Couldn't \(verb) \(target)"
         }
-        if name.isEmpty { return "Couldn't \(verb): \(reason)" }
-        return "Couldn't \(verb) \(name): \(reason)"
+        if target.isEmpty { return "Couldn't \(verb): \(reason)" }
+        return "Couldn't \(verb) \(target): \(reason)"
     }
 
     private static func failureVerb(_ tool: String) -> String {

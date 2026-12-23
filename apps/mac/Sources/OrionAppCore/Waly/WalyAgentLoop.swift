@@ -272,14 +272,10 @@ public enum WalyAgentLoop {
         if let index = owed.indices.first(where: {
             !claimed.contains($0) && !owed[$0].done && owed[$0].key == key
         }) {
-            // A reworded retry stays this owed step. After two failures, a new brief is a different change.
-            if owed[index].failures >= 2, owed[index].brief != brief {
-                // Fall through and record a new owed step.
-            } else {
-                claimed.insert(index)
-                if updateBrief { owed[index].brief = brief }
-                return index
-            }
+            // A reworded retry stays this owed step, including after two failures.
+            claimed.insert(index)
+            if updateBrief { owed[index].brief = brief }
+            return index
         }
         owed.append(OwedStep(key: key, brief: brief, failures: 0, done: false))
         claimed.insert(owed.count - 1)
@@ -318,7 +314,9 @@ public enum WalyAgentLoop {
         case .draw: "that drawing"
         default: "that"
         }
-        return "I left \(name) as it is after it failed twice."
+        let change = brief(of: step)
+        let named = change.isEmpty ? name : WalyResultSummary.gist(change)
+        return "I left \(named) as it is after it failed twice."
     }
 
     private static func noted(_ note: WalyStepNote, cap: Int) -> WalyStepNote {

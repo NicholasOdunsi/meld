@@ -148,7 +148,7 @@ struct WalyAgentHonestyTests {
             plan(say: "Home and Login are both dark now.", type: "answer"),
         ], fail: { step, _ in step == edit("login") })
         #expect(outcome.said.isEmpty)
-        #expect(outcome.result == "Updated home: it dark. Couldn't update login: The design couldn’t be started")
+        #expect(outcome.result == "Updated home: it dark. Couldn't update login, it dark: The design couldn’t be started")
     }
 
     @Test func aQuestionAskedBesideAChangeIsAnsweredAfterTheWork() async {
@@ -187,17 +187,16 @@ struct WalyAgentHonestyTests {
         #expect(outcome.result?.contains("Added Notifications to Canvas") == true)
     }
 
-    /// A real planner rewords the brief on a retry, so that retry still counts as the same change.
+    /// A real planner rewords the brief on every try, so a step is known by what it acts on.
     @Test func aStepRewordedAfterFailingIsTriedOnceMoreAndNoMore() async {
-        let first = WalyAgentStep.editScreen(id: "home", brief: "Make it dark.")
-        let retry = WalyAgentStep.editScreen(id: "home", brief: "Use a dark theme.")
-        let outcome = await run("make home dark and add notifications", [
-            plan(first, notifications, type: "edit_full"),
-            plan(retry, notifications, type: "edit_full"),
-            plan(retry, notifications, type: "edit_full"),
-        ], fail: { step, _ in step.tool == "edit_screen" })
+        let reworded = ["Make it dark.", "Use a dark theme.", "Dark background, light text.", "Go dark."].map {
+            plan(.editScreen(id: "home", brief: $0), notifications, type: "edit_full")
+        }
+        let outcome = await run("make home dark and add notifications", reworded,
+                                fail: { step, _ in step.tool == "edit_screen" })
         #expect(outcome.performed.map(\.tool) == ["edit_screen", "edit_screen", "create_screen"])
         #expect(outcome.result?.contains("Added Notifications to Canvas") == true)
+        #expect(outcome.result?.localizedCaseInsensitiveContains("dark") == true)
     }
 
     @Test func aDifferentChangeOnTheSameScreenStillRunsAfterTwoFailures() async {
@@ -215,8 +214,8 @@ struct WalyAgentHonestyTests {
         let dark = WalyAgentStep.editScreen(id: "home", brief: "Make it dark.")
         let search = WalyAgentStep.editScreen(id: "home", brief: "Add a search bar.")
         let outcome = await run("make home dark and add a search bar", [
-            plan(dark, type: "edit_full", done: false),
-            plan(dark, type: "edit_full", done: false),
+            plan(dark, search, type: "edit_full", done: false),
+            plan(dark, search, type: "edit_full", done: false),
             plan(search, type: "edit_full"),
         ], fail: { step, _ in step == dark })
         #expect(outcome.performed == [dark, dark, search])
@@ -251,6 +250,20 @@ struct WalyAgentHonestyTests {
         #expect(outcome.performed == [dark, dark])
         #expect(outcome.result?.contains("Couldn't update home") == true)
         #expect((outcome.result ?? "").components(separatedBy: "Couldn't update home").count == 2)
+        #expect(outcome.result?.localizedCaseInsensitiveContains("dark") == true)
+        #expect(outcome.result?.contains("I left home as it is") != true)
+    }
+
+    @Test func aSkippedChangeIsNamedWhenALaterChangeOnTheSameScreenSucceeds() async {
+        let dark = WalyAgentStep.editScreen(id: "home", brief: "Make it dark.")
+        let search = WalyAgentStep.editScreen(id: "home", brief: "Add a search bar.")
+        let outcome = await run("make home dark and add a search bar", [
+            plan(dark, search, type: "edit_full"),
+        ], fail: { step, _ in step == dark })
+        #expect(outcome.performed == [dark, dark, search])
+        #expect(outcome.result?.localizedCaseInsensitiveContains("dark") == true)
+        #expect(outcome.result?.contains("search bar") == true)
+        #expect(outcome.result?.contains("I left home as it is") != true)
     }
 
     @Test func aFinishedScreenIsNotAddedAgainWhenTheWholePlanReturns() async {
@@ -367,7 +380,7 @@ struct WalyResultHonestyTests {
         #expect(WalyResultSummary.message(for: history)?.text == "Updated 7 screens")
         let failed = history + [edited("Paywall", ok: false)]
         #expect(WalyResultSummary.message(for: failed)?.text
-                == "Updated 7 screens. Couldn't update Paywall: It couldn’t be started")
+                == "Updated 7 screens. Couldn't update Paywall, Restyle it to a dark theme with light text: It couldn’t be started")
     }
 
     @Test func aRetryThatWorkedLeavesNoFailureBehind() {

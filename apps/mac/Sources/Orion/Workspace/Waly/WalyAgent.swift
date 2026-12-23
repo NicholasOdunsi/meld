@@ -99,7 +99,7 @@ enum WalyAgent {
                                frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                                circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                                memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
-                               ran: [WalyAgentStep]) async {
+                               ran: [WalyAgentStep] = []) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
                       marks: marks, memory: memory, history: history + [WalyAgentLoop.answerRecord(answer)],
