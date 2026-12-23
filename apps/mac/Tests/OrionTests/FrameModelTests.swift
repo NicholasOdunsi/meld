@@ -11,6 +11,11 @@ final class FakeFrameCommander: FrameCommanding {
         routeCalls.append((functionBody, arguments))
         return routeResult
     }
+    var stepReplies: [WalyStepPlan] = []
+    func callWalyStep(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyStepPlan? {
+        stepReplies.isEmpty ? nil : stepReplies.removeFirst()
+    }
+
     var drawingReplies: [WalyDrawingStatus] = []
     var drawingCalls: [[String: any Sendable]] = []
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus {

@@ -91,7 +91,7 @@ enum WalyAgent {
                     await resume(answer: title, request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran)
                 })
             }
             WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
