@@ -87,11 +87,8 @@ struct NativeCanvasHost: View {
                 flowIDs: Set(stream.flows.map { $0.id.lowercased() })))
         }
         guard store.load == .ready, store.canEdit else { return }
-        let added = BoardScreenFrames.missing(
-            screens: frame.visibleStream?.screens ?? [], elements: store.elements, ids: store.ids,
-            flows: frame.visibleStream?.flows ?? [])
-            // A screen or flow removed from this board stays removed, even before the stream drops it.
-            .filter { !store.isDismissed($0) }
+        let added = store.missingFrames(
+            screens: frame.visibleStream?.screens ?? [], flows: frame.visibleStream?.flows ?? [])
         guard !added.isEmpty else { return }
         store.place { $0.append(contentsOf: added) }
     }
@@ -121,9 +118,7 @@ struct NativeCanvasHost: View {
         let stars = Set(siteFlows.compactMap { $0.starID?.lowercased() })
         for star in stars.sorted() {
             let ids = siteFlows.filter { $0.starID?.lowercased() == star && !store.isDismissed(flowID: $0.id) }.map(\.id)
-            guard let next = SiteFlowPlacement.place(starID: star, flowIDs: ids, elements: store.elements, ids: store.ids)
-            else { continue }
-            store.place { $0 = next }
+            store.placeSiteFlows(starID: star, flowIDs: ids)
         }
     }
 

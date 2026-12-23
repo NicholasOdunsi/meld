@@ -21,6 +21,12 @@ public enum SiteFlowPlacement {
 
     /// The board with a card for every flow in `flowIDs`, or nil when they all have one.
     public static func place(starID: String, flowIDs: [String], elements: [BoardElement], ids: BoardIDs) -> [BoardElement]? {
+        placement(starID: starID, flowIDs: flowIDs, elements: elements, ids: ids)?.elements
+    }
+
+    /// `place`, plus how it moved things out of the cards' way (nil: nothing needed to move).
+    public static func placement(starID: String, flowIDs: [String], elements: [BoardElement],
+                                 ids: BoardIDs) -> (elements: [BoardElement], push: BoardPush?)? {
         let existing = cards(flowIDs: flowIDs, elements: elements)
         let present = Set(existing.compactMap { BoardFactory.flowID(fromLink: $0.link) })
         var missing: [String] = []
@@ -64,14 +70,13 @@ public enum SiteFlowPlacement {
         let newRight = origin.x + width
         spanTop = min(spanTop, origin.y)
         spanBottom = max(spanBottom, origin.y + cardSize.height)
+        var push: BoardPush?
         if let oldRight {
             let shift = oldRight == origin.x - gap ? width + gap : newRight - oldRight
             if shift > 0 {
-                for index in next.indices where !next[index].isDeleted {
-                    let box = BoardGeometry.box(of: next[index])
-                    guard box.minX >= oldRight, box.maxY > spanTop, box.minY < spanBottom else { continue }
-                    next[index].x += shift
-                }
+                let room = BoardPush(from: oldRight, top: spanTop, bottom: spanBottom, distance: shift)
+                for index in next.indices where room.covers(next[index]) { next[index].x += shift }
+                push = room
             }
         }
         for (offset, flowID) in missing.enumerated() {
@@ -79,6 +84,6 @@ public enum SiteFlowPlacement {
             next.append(BoardFactory.flowCard(flowID: flowID, rect: CGRect(x: x, y: origin.y, width: cardSize.width,
                                                                           height: cardSize.height), ids: ids))
         }
-        return next
+        return (next, push)
     }
 }
