@@ -35,6 +35,8 @@ final class FakeBoardServer: BoardSource {
     var failReads = false
     /// Saves and item requests fail without reaching the server.
     var offline = false
+    private var savesRunning = 0
+    private(set) var mostSavesAtOnce = 0
     private var heldRead: CheckedContinuation<Void, Never>?
     /// The next save is written but its answer is lost.
     var loseNextReply = false
@@ -65,6 +67,9 @@ final class FakeBoardServer: BoardSource {
     }
 
     func saveBoard(roomID: String, expectedRevision: Int, document data: Data) async -> BoardSaveResult {
+        savesRunning += 1
+        mostSavesAtOnce = max(mostSavesAtOnce, savesRunning)
+        defer { savesRunning -= 1 }
         if holdSaves { await withCheckedContinuation { held = $0 } }
         if offline { return .failed }
         guard expectedRevision == revision, let decoded = try? BoardDocument.decode(data) else {
@@ -106,7 +111,13 @@ final class FakeBoardServer: BoardSource {
     }
 
     func waitForHeldItems() async {
-        while heldItems == nil { await Task.yield() }
+        await wait { heldItems != nil }
+    }
+
+    /// Gives up after a few seconds, so a request that never comes fails the test instead of hanging it.
+    private func wait(_ arrived: () -> Bool) async {
+        for _ in 0..<1_000 where !arrived() { try? await Task.sleep(for: .milliseconds(5)) }
+        if !arrived() { Issue.record("The request never reached the server.") }
     }
 
     func releaseItems() {
@@ -115,7 +126,7 @@ final class FakeBoardServer: BoardSource {
     }
 
     func waitForHeldRead() async {
-        while heldRead == nil { await Task.yield() }
+        await wait { heldRead != nil }
     }
 
     func releaseRead() {
@@ -124,7 +135,7 @@ final class FakeBoardServer: BoardSource {
     }
 
     func waitForHeldSave() async {
-        while held == nil { await Task.yield() }
+        await wait { held != nil }
     }
 
     func releaseSave() {
@@ -997,7 +1008,7 @@ struct BoardStoreTests {
     private func deleteCard(_ store: BoardStore, flows: [StreamFlow], screens: [StreamScreen]) {
         store.requestDelete([flowCard().id])
         let request = store.pendingDelete
-        let remembered = store.items.flowScreens
+        let remembered = store.restoredFlowScreens
         #expect(FlowDeleteCopy.screenCount(deleting: request?.flowIDs ?? [], looseScreenIDs: [], flows: flows,
                                            screens: screens, remembered: remembered) == 1)
         store.confirmPendingDelete(flowScreens: FlowDeleteCopy.takenScreens(
@@ -1013,10 +1024,68 @@ struct BoardStoreTests {
         #expect(server.deletedOnServer == BoardDesignItems(screenIDs: [designID], flowIDs: [flowID]))
     }
 
-    @Test func aFlowDeletedAgainBeforeItsScreensAreListedStillTakesThem() async {
+    /// The flow took `designID` once and was brought back. Since then `otherID` claimed its key, so
+    /// `designID` is a loose screen of its own. Returns what deleting the flow takes from memory.
+    private func takenFromStaleMemory(flows: [StreamFlow], screens: [StreamScreen]) async -> Set<String> {
         let (_, store) = await deletedAndUndoneFlow()
-        deleteCard(store, flows: [onboardingFlow()], screens: [])
-        #expect(store.elements.isEmpty)
+        let taken = FlowDeleteCopy.takenScreens(deleting: [flowID], flows: flows, screens: screens,
+                                                remembered: store.restoredFlowScreens)
+        store.requestDelete([flowCard().id])
+        store.confirmPendingDelete(flowScreens: taken)
+        #expect(store.elements.map(\.id) == [designFrame().id]) // its own frame stays
+        return taken.values.reduce(into: []) { $0.formUnion($1) }
+    }
+
+    private func screen(_ id: String, key: String?) -> StreamScreen {
+        StreamScreen(id: id, name: "n", state: .built, versionID: "v", formFactor: "mobile",
+                     createdAt: Date(timeIntervalSince1970: 0), updating: false, screenKey: key)
+    }
+
+    @Test func staleMemoryWithNoFlowListTakesNothing() async {
+        let taken = await takenFromStaleMemory(
+            flows: [], screens: [screen(designID, key: nil), screen(otherID, key: "welcome")])
+        #expect(taken.isEmpty)
+    }
+
+    @Test func staleMemoryWithNoScreenListTakesNothing() async {
+        let taken = await takenFromStaleMemory(flows: [onboardingFlow()], screens: [])
+        #expect(taken.isEmpty)
+    }
+
+    @Test func staleMemoryWithBothListedTakesOnlyTheNewScreen() async {
+        let taken = await takenFromStaleMemory(
+            flows: [onboardingFlow()], screens: [screen(designID, key: nil), screen(otherID, key: "welcome")])
+        #expect(taken == [otherID])
+    }
+
+    @Test func aScreenAListedFlowUsesIsNotTakenFromMemory() {
+        let other = StreamFlow(id: "other", name: "Other", kind: .design, status: .ready, starID: nil,
+                               plan: onboardingFlow().plan)
+        let taken = FlowDeleteCopy.takenScreens(deleting: [flowID], flows: [other], screens: [welcomeScreen()],
+                                                remembered: [flowID: [designID]])
+        #expect(taken.isEmpty)
+    }
+
+    @Test func memoryIsNotUsedOnceTheFlowHasBeenListedAgain() async {
+        let (_, store) = await deletedAndUndoneFlow()
+        #expect(store.restoredFlowScreens == [flowID: [designID]])
+        store.noteServerLive(BoardDesignItems(screenIDs: [designID], flowIDs: [flowID]))
+        #expect(store.restoredFlowScreens.isEmpty)
+    }
+
+    @Test func aListFromBeforeTheRestoreLandedKeepsTheMemory() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [flowCard()]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([flowCard().id])
+        store.confirmPendingDelete(flowScreens: [flowID: [designID]])
+        await store.flushSave()
+        server.holdNextItems = true
+        store.undo()
+        await server.waitForHeldItems() // the restore isn't in yet
+        store.noteServerLive(BoardDesignItems(screenIDs: [designID], flowIDs: [flowID])) // not refreshed since
+        #expect(store.restoredFlowScreens == [flowID: [designID]])
+        server.releaseItems()
     }
 
     @Test func aListedScreenTheFlowNoLongerUsesKeepsItsFrame() {
@@ -1185,6 +1254,129 @@ struct BoardStoreTests {
         await store.flushSave()
         await waitUntil { server.deletedOnServer.isEmpty }
         #expect(server.deletedOnServer.isEmpty)
+    }
+
+    // MARK: Saving while a delete request is slow
+
+    /// Its saves come due by themselves.
+    private func liveStore(_ server: FakeBoardServer) -> BoardStore {
+        BoardStore(roomID: "main", source: server, ids: .counting(now: 1))
+    }
+
+    @Test func anEditDuringASlowDeleteRequestIsSaved() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), rect("a"), rect("b")]))
+        let store = liveStore(server)
+        await store.open()
+        server.holdNextItems = true
+        store.requestDelete([designFrame().id])
+        await server.waitForHeldItems()
+        store.edit { $0.removeAll { $0.id == "a" } }
+        await waitUntil { server.document.elements.map(\.id) == ["b"] }
+        #expect(server.document.elements.map(\.id) == ["b"])
+        server.releaseItems()
+        #expect(server.mostSavesAtOnce == 1)
+    }
+
+    @Test func aSecondDeleteDuringASlowDeleteRequestGoesToo() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), otherFrame()]))
+        let store = liveStore(server)
+        await store.open()
+        server.holdNextItems = true
+        store.requestDelete([designFrame().id])
+        await server.waitForHeldItems()
+        store.requestDelete(["second"])
+        await waitUntil { server.document.elements.isEmpty }
+        server.releaseItems()
+        await waitUntil { server.deletedOnServer.screenIDs == [designID, otherID] }
+        #expect(server.deletedOnServer.screenIDs == [designID, otherID])
+    }
+
+    @Test func savesStayOneAtATimeWhileADeleteRequestIsSlow() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), rect("a"), rect("b")]))
+        let store = store(server)
+        await store.open()
+        server.holdNextItems = true
+        store.requestDelete([designFrame().id])
+        let first = Task { await store.flushSave() }
+        await server.waitForHeldItems()
+        server.holdNextReply = true
+        store.edit { $0.removeAll { $0.id == "a" } }
+        let second = Task { await store.flushSave() }
+        await server.waitForHeldSave()
+        store.edit { $0.removeAll { $0.id == "b" } }
+        let third = Task { await store.flushSave() }
+        await pause(50)
+        server.releaseSave()
+        server.releaseItems()
+        await first.value
+        await second.value
+        await third.value
+        #expect(server.mostSavesAtOnce == 1)
+        #expect(server.document.elements.isEmpty)
+        #expect(store.sync.phase == .clean)
+    }
+
+    // The server skips what its board shows but still says "ok", so that answer can't be taken as done
+    // when a save showing the screen went out while the request did.
+    @Test func aDeleteAnsweredAfterANewerSaveShowedItsScreenIsSentAgain() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame()]))
+        let store = store(server)
+        await store.open()
+        server.holdNextItems = true
+        store.requestDelete([designFrame().id])
+        let first = Task { await store.flushSave() }
+        await server.waitForHeldItems()
+        store.undo()
+        let undone = Task { await store.flushSave() }
+        await waitUntil { server.document.elements.count == 1 }
+        store.redo() // not saved yet
+        server.releaseItems() // the delete lands on a board that shows the frame
+        await first.value
+        await undone.value
+        await store.flushSave()
+        await waitUntil { server.deletedOnServer.screenIDs == [designID] }
+        #expect(server.document.elements.isEmpty)
+        #expect(server.deletedOnServer.screenIDs == [designID])
+    }
+
+    // MARK: Held-back deletes still go
+
+    @Test func closingWhileEditedDuringASaveSendsTheDelete() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), rect("a")]))
+        let store = store(server)
+        await store.open()
+        store.requestDelete([designFrame().id])
+        server.holdNextReply = true
+        let saving = Task { await store.flushSave() }
+        await server.waitForHeldSave()
+        store.edit { $0[0].x = 901 }
+        let closing = Task { await store.flushSave() }
+        await pause(50)
+        server.releaseSave()
+        await saving.value
+        await closing.value
+        #expect(server.deletedOnServer.screenIDs == [designID])
+        #expect(store.sync.phase == .clean)
+    }
+
+    @Test func aDeleteHeldBackAtQuitIsSentOnTheNextOpen() async {
+        let server = FakeBoardServer(revision: 1, document: BoardDocument(elements: [designFrame(), rect("a")]))
+        let storage = MemoryItemStorage()
+        func launch() -> BoardStore {
+            BoardStore(roomID: "main", source: server, ids: .counting(now: 1), itemStorage: storage)
+        }
+        var store: BoardStore? = launch()
+        await store?.open()
+        server.holdNextReply = true
+        store?.requestDelete([designFrame().id])
+        await server.waitForHeldSave() // it saved by itself
+        store?.edit { $0[0].x = 901 }
+        server.releaseSave()
+        await pause(50)
+        #expect(server.deletedOnServer.isEmpty) // held back: the edit isn't saved
+        store = nil // quit before it is
+        await launch().open()
+        #expect(server.deletedOnServer.screenIDs == [designID])
     }
 }
 

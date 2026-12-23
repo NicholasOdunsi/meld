@@ -39,6 +39,8 @@ final class BoardStore {
     /// Boards sent whose answer never came back. One of them may have been written.
     @ObservationIgnored private var unconfirmed: [Data] = []
     @ObservationIgnored private var changeStart: [BoardElement]?
+    /// Flows undo brought back that the server's list hasn't shown since. Not kept between launches.
+    @ObservationIgnored private var unlistedRestores: Set<String> = []
     /// Screens and flows the person deleted, and what the server has been asked. Kept across launches.
     @ObservationIgnored private(set) var items: BoardItemSync {
         didSet { if items != oldValue { itemStorage?.save(items) } }
@@ -51,6 +53,8 @@ final class BoardStore {
     /// Screens and flows on the server's board: the board last saved, or read.
     @ObservationIgnored private var savedItems = BoardDesignItems()
     @ObservationIgnored private var itemSending = false
+    /// What the boards sent since the current item request started show.
+    @ObservationIgnored private var shownSinceRequest = BoardDesignItems()
     /// A save, read or timed retry asked for deletes while the request now running was only restoring.
     @ObservationIgnored private var itemDeletesDue = false
     @ObservationIgnored private var itemRetry: Task<Void, Never>?
@@ -103,6 +107,7 @@ final class BoardStore {
             unconfirmed = []
             sync.reset(revision: revision)
             history.clear()
+            unlistedRestores = []
             selection = []
             hoveredElementID = nil
             changeStart = nil
@@ -186,8 +191,16 @@ final class BoardStore {
 
     func cancelPendingDelete() { pendingDelete = nil }
 
+    /// What deleting took from each flow that undo brought back and the flow list hasn't shown since. Any
+    /// other flow is up to the lists: screens move on, and memory would delete ones it no longer owns.
+    var restoredFlowScreens: [String: Set<String>] { items.flowScreens.filter { unlistedRestores.contains($0.key) } }
+
     /// The server's live screens and flows (the stream). Something someone else restored stops being hidden.
-    func noteServerLive(_ live: BoardDesignItems) { items.serverLive(live) }
+    func noteServerLive(_ live: BoardDesignItems) {
+        items.serverLive(live)
+        // A flow listed while its restore is still owed may be from before the delete.
+        unlistedRestores.subtract(live.flowIDs.subtracting(items.attempted.flowIDs))
+    }
 
     private func delete(_ elementIDs: Set<String>, flowScreens: [String: Set<String>] = [:]) {
         let makers = ids
@@ -248,6 +261,7 @@ final class BoardStore {
         document.elements = step.elements
         dropMissingSelection()
         items.onBoard(currentItems)
+        unlistedRestores.formUnion(step.restored.flowIDs)
         markEdited()
     }
 
@@ -344,12 +358,16 @@ final class BoardStore {
     /// Starts a save unless one is already on its way (its end schedules the next one).
     private func startSave(force: Bool) -> Task<Void, Never>? {
         guard inFlight == nil, let due = sync.nextSaveTime(), force || clock() >= due else { return nil }
-        let work = Task { [weak self] () -> Void in await self?.save() }
+        let work = Task { [weak self] () -> Void in
+            // The delete request comes after the save is over, so a slow one never holds up the next save.
+            if await self?.save() == true { await self?.sendOwedItems() }
+        }
         inFlight = work
         return work
     }
 
-    private func save() async {
+    /// True when the server took a board, so what it owes can be sent.
+    private func save() async -> Bool {
         defer { inFlight = nil }
         let data: Data
         do {
@@ -365,10 +383,11 @@ final class BoardStore {
             say("This Canvas is full. Remove something first.")
             sync.edited(at: clock())
             scheduleSave()
-            return
+            return false
         }
-        guard let expected = sync.beginSave(at: clock(), force: true) else { return }
+        guard let expected = sync.beginSave(at: clock(), force: true) else { return false }
         let sentItems = currentItems
+        shownSinceRequest = shownSinceRequest.union(sentItems)
         var result = await source?.saveBoard(roomID: roomID, expectedRevision: expected, document: data) ?? .failed
         var resend = false
         var nowSaved: BoardDesignItems?
@@ -392,10 +411,9 @@ final class BoardStore {
         if resend { sync.edited(at: clock()) }
         scheduleSave()
         // Deletes go out only for a board the server has taken. A refused or failed save sends none.
-        if let nowSaved {
-            savedItems = nowSaved
-            await sendOwedItems()
-        }
+        guard let nowSaved else { return false }
+        savedItems = nowSaved
+        return true
     }
 
     private func kickItems(deletes: Bool) {
@@ -428,10 +446,15 @@ final class BoardStore {
         while let batch = items.next(board: currentItems, saved: savedItems,
                                      deletes: itemDeletesDue && load == .ready && sync.phase == .clean) {
             items.sending(batch)
+            shownSinceRequest = BoardDesignItems()
             let ok = await source.setItemsDeleted(
                 roomID: roomID, screenIDs: batch.items.screenIDs.sorted(), flowIDs: batch.items.flowIDs.sorted(),
                 deleted: batch.deleted)
-            items.finished(batch, ok: ok)
+            // The server skips a delete for what its board shows, and still says "ok". A board sent meanwhile
+            // may have shown some of these, so those aren't done and go again.
+            var done = batch
+            if batch.deleted { done.items = batch.items.subtracting(shownSinceRequest) }
+            items.finished(done, ok: ok)
             guard ok else {
                 scheduleItemRetry()
                 return
