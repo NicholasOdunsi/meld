@@ -84,6 +84,13 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
     }
     public func isDismissed(flowID: String) -> Bool { deleted.flowIDs.contains(flowID.lowercased()) }
 
+    /// Whether `element` shows a screen that deleting one of these flows took with it.
+    public func wasTaken(_ element: BoardElement, byAnyOf flowIDs: Set<String>) -> Bool {
+        guard let id = BoardDesignItems.designScreenID(boardScreenID: BoardFactory.screenID(fromLink: element.link))
+        else { return false }
+        return flowIDs.contains { flowScreens[$0]?.contains(id) == true }
+    }
+
     /// Whether placing `element` would bring back something the person deleted.
     public func isDismissed(_ element: BoardElement) -> Bool {
         if let id = BoardDesignItems.designScreenID(boardScreenID: BoardFactory.screenID(fromLink: element.link)) {
@@ -124,8 +131,9 @@ public struct BoardItemSync: Codable, Equatable, Sendable {
 
     /// The next request, given the board now and the board last saved (or read) on the server.
     /// Restores come first: a frame on the board must not point at a deleted screen.
-    /// `deletes` only right after a board was saved or read: an old pending delete must not go out on
-    /// a later edit, when another Mac may be showing the screen again. At most `maxBatch` of each kind.
+    /// `deletes` only after a board was saved or read, and from that request's timed retries: an old pending
+    /// delete must not go out on a later edit, when another Mac may be showing the screen again. At most
+    /// `maxBatch` of each kind.
     public func next(board: BoardDesignItems, saved: BoardDesignItems, deletes: Bool = true) -> BoardItemBatch? {
         let restore = attempted.intersection(board)
         if !restore.isEmpty { return BoardItemBatch(items: Self.chunk(restore), deleted: false) }
