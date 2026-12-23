@@ -23,6 +23,8 @@ final class FakeListener: WalyListening {
     func release() { if !held.isEmpty { held.removeFirst().resume() } }
     func stop() async -> String { stopped += 1; return heard }
     func cancel() { cancelled += 1 }
+    var lost: (@MainActor () -> Void)?
+    func whenMicrophoneLost(_ handler: @escaping @MainActor () -> Void) { lost = handler }
 }
 
 @MainActor
@@ -49,6 +51,29 @@ struct WalyControllerTests {
         #expect(sent == ["make the hero bigger"])
         #expect(waly.state == .thinking)
         #expect(cursor.events == [true, false])
+    }
+
+    @Test func aLostMicrophoneSaysSoAndTapStillSendsWhatWasHeard() async {
+        let (waly, listener, _) = make()
+        var sent: [String] = []
+        waly.onSend = { text, _ in sent.append(text) }
+        waly.tap(); await waly.settle()
+        #expect(waly.state == .listening)
+        listener.lost?()
+        #expect(waly.reply == WalyReply(text: WalyController.microphoneLostMessage, style: .bubble))
+        listener.heard = "make it blue"
+        waly.tap(); await waly.settle()
+        #expect(sent == ["make it blue"])
+    }
+
+    @Test func aLostMicrophoneAfterSendingSaysNothing() async {
+        let (waly, listener, _) = make()
+        waly.tap(); await waly.settle()
+        listener.heard = "hello"
+        waly.tap(); await waly.settle()
+        let before = waly.reply
+        listener.lost?()
+        #expect(waly.reply == before)
     }
 
     @Test func silenceIsDidntCatchThat() async {
