@@ -48,6 +48,9 @@ const ROUTES = [
   `/${E2E_WORKSPACE_ID}/rooms/${E2E_DESIGN_ROOM_ID}`,
   `/${E2E_WORKSPACE_ID}/rooms/${E2E_DESIGN_ROOM_ID}?tab=inspiration`,
   `/${E2E_WORKSPACE_ID}/settings/shelf`,
+  // Where an @Product Agent send goes with no AI connected. Run on its own,
+  // that spec is otherwise the first to compile it, inside the URL assertion.
+  `/${E2E_WORKSPACE_ID}/settings/devices`,
   `/${E2E_SECOND_WORKSPACE_ID}`,
   `/${E2E_WORKSPACE_ID}/settings/members`,
   "/invitations/warmup-token",
