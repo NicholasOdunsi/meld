@@ -42,10 +42,8 @@ enum WalyAgent {
             },
             say: { text in
                 guard !waly.isStopped(session) else { return }
+                // The end-of-request line speaks the answer with the result, so it is not replaced mid-sentence.
                 waly.noteJobProgress(session: session, text, speak: false)
-                if waly.ownsFigure(session) {
-                    waly.say(.init(text: text, style: .bubble))
-                }
             },
             stillWanted: stillWanted,
             history: history,
@@ -128,12 +126,16 @@ enum WalyAgent {
             if !owns || waly.state.isListening { waly.endJob(session: session) }
             return
         }
+        if let answer {
+            waly.finishRequest(session: session, result: WalyResultMessage(text: answer, focus: .none), allowDone: owns)
+            return
+        }
         if owns, waly.state == .thinking || waly.state == .working || waly.state == .needsYou {
             waly.apply(.done)
             waly.endJob(session: session)
             return
         }
-        waly.finishRequest(session: session, result: answer.map { WalyResultMessage(text: $0, focus: .none) }, allowDone: false)
+        waly.finishRequest(session: session, result: nil, allowDone: false)
     }
 
     private static func remember(_ history: [WalyStepRecord], request: String, projectID: String, memory: WalyRecentMemory) {
@@ -325,9 +327,6 @@ enum WalyAgent {
         case .say(let text):
             guard !waly.isStopped(session) else { return .cancelled }
             waly.noteJobProgress(session: session, text, speak: false)
-            if waly.ownsFigure(session) {
-                waly.say(.init(text: text, style: .bubble))
-            }
             return .ok(WalyStepNote(text))
         }
     }

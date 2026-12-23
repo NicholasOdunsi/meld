@@ -20,6 +20,10 @@ describe("waly step prompt", () => {
     expect(prompt).toContain("create_screen and make_board are create_screen");
     expect(prompt).toContain("show_site, draw, and plain answers are answer");
     expect(prompt).toContain("plan the doc step first, then the screens");
+    expect(prompt).toContain("When the owner asks for a doc first");
+    expect(prompt).toContain("ask whether to go on");
+    expect(prompt).toContain("Do both in one go");
+    expect(prompt).toContain("nothing is underway");
     expect(prompt).toContain("One request may mix kinds");
     expect(prompt).toContain("A request for options leaves the original alone");
     expect(prompt).toContain("What no tool does.");
@@ -43,7 +47,11 @@ describe("waly step prompt", () => {
   });
 
   it("quotes no eval request with its answer", () => {
-    for (const quoted of ["give me 2 options for profile", "explaining the app", "make it better", "the missing number"]) {
+    for (const quoted of [
+      "give me 2 options for profile", "explaining the app", "make it better", "the missing number",
+      "start by writing up what's wrong with it", "first a doc on what it should say", "start with a doc",
+      "Nothing is running right now, so there's nothing to stop.",
+    ]) {
       expect(WALY_STEP_SYSTEM_PROMPT).not.toContain(quoted);
     }
   });

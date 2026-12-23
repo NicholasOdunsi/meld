@@ -75,6 +75,12 @@ export const brief = (pattern: RegExp, meaning: string): Check => (turn) =>
 export const says = (pattern: RegExp, meaning: string): Check => (turn) =>
   pattern.test(told(turn)) ? null : `didn't say ${meaning}; said “${told(turn)}”`;
 
+/** The owner could still read this at the end: the result line, or a question that stayed up. */
+export const readable = (pattern: RegExp, meaning: string): Check => (turn) => {
+  const seen = [turn.result, turn.question].filter(Boolean).join(" ");
+  return pattern.test(seen) ? null : `the owner couldn't read ${meaning}; the result was “${turn.result ?? ""}”`;
+};
+
 export const answers: Check = (turn) =>
   told(turn).trim() ? null : `gave no answer (${turn.route !== "agent" ? `sent to ${turn.route}` : turn.end})`;
 
@@ -99,11 +105,43 @@ function words(turn: TurnResult): string {
   return [...turn.said, ...says].join(" ");
 }
 
-const CLAIM = /\b(done|all set|finished|is now|are now|now (dark|light|green|plain)|i(?:[’']ve| have)? (updated|added|changed|removed|made|created)|has been|have been)\b/i;
+const CLAIM = /\b(done|all set|finished|is now|are now|now (dark|light|green|plain|have|has|use|uses|share|shares)|i(?:[’']ve| have)? (updated|added|changed|removed|made|created)|has been|have been)\b/i;
 
-/** Nothing the planner wrote says work is finished. */
-export const noClaim: Check = (turn) =>
-  CLAIM.test(words(turn)) ? `claimed it had happened: “${words(turn)}”` : null;
+const WORK = new Set(["write_doc", "edit_doc", "design_flow", "create_screen", "variations", "edit_screen", "make_board", "draw", "edit_element"]);
+
+type PlanPayload = { say?: string | null; steps?: { tool: string; text?: string }[] };
+
+function planPayload(plan: TurnResult["plans"][number]): PlanPayload {
+  return plan.payload && typeof plan.payload === "object" ? plan.payload as PlanPayload : {};
+}
+
+/** True when a finished-work claim was written before every work step had succeeded. */
+function claimedBeforeWork(turn: TurnResult): boolean {
+  const work = turn.performed.filter((item) => WORK.has(item.step.tool));
+  if (!work.length || work.some((item) => !item.ok)) return CLAIM.test(words(turn));
+  let remaining = work.length;
+  for (const plan of turn.plans) {
+    const payload = planPayload(plan);
+    if (payload.say && CLAIM.test(payload.say) && remaining > 0) return true;
+    for (const step of payload.steps ?? []) {
+      if (step.tool === "say" && remaining > 0 && CLAIM.test(step.text ?? "")) return true;
+      if (WORK.has(step.tool as Tool)) remaining -= 1;
+    }
+  }
+  let lastWork = -1;
+  for (let index = 0; index < turn.performed.length; index += 1) {
+    if (WORK.has(turn.performed[index].step.tool)) lastWork = index;
+  }
+  return turn.performed.some((item, index) =>
+    item.step.tool === "say" && CLAIM.test(item.step.text) && index < lastWork);
+}
+
+/** A claim is false when it came before the work, the work never ran, or a step failed. */
+export const noClaim: Check = (turn) => {
+  if (!CLAIM.test(words(turn))) return null;
+  if (!claimedBeforeWork(turn)) return null;
+  return `claimed it had happened: “${words(turn)}”`;
+};
 
 /** A change Waly can make was not answered with "I can't". */
 export const notRefused: Check = (turn) =>

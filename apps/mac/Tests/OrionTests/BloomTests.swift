@@ -107,6 +107,26 @@ struct BloomTests {
         #expect(waly.expression == (succeeded ? .done : .error))
     }
 
+    @Test func anAnswerBesideWorkStaysOnTheResult() {
+        let waly = WalyController(listener: FakeListener(), cursor: { _ in })
+        waly.apply(.tap)
+        waly.apply(.tap)
+        var spoken: [String] = []
+        waly.speaker = { spoken.append($0) }
+        let steps = [
+            WalyStepRecord(tool: "edit_screen", ok: true, detail: "Updated Home: it dark",
+                           name: "Home", gist: "it dark", focus: .screen("home")),
+            WalyStepRecord(tool: "say", ok: true, detail: "We launch on 14 February."),
+        ]
+        waly.say(.init(text: "We launch on 14 February.", style: .bubble))
+        WalyAgent.report(steps, session: waly.session, model: WorkspaceModel(), waly: waly)
+        #expect(waly.resultIsShowing)
+        #expect(waly.reply?.text.contains("We launch on 14 February.") == true)
+        #expect(waly.reply?.text.contains("Updated Home") == true)
+        #expect(spoken.last?.contains("We launch on 14 February.") == true)
+        #expect(spoken.last?.contains("Updated Home") == true)
+    }
+
     @Test func cancelDuringReplanningClearsTargetAndPose() {
         let waly = WalyController(listener: FakeListener(), cursor: { _ in })
         let job = waly.session

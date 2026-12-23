@@ -74,11 +74,20 @@ public enum WalyResultSummary {
     }
 
     /// Nil when the history has nothing to tell the owner (a look, a question, or no steps).
+    /// An answer or a "can't do that" said beside the work stays on this line, so it is still readable.
     public static func message(for history: [WalyStepRecord]) -> WalyResultMessage? {
         let pieces = pieces(in: history)
         guard !pieces.isEmpty else { return nil }
         let kept = fit(pieces)
-        let text = kept.map(\.text).joined(separator: ". ")
+        var text = kept.map(\.text).joined(separator: ". ")
+        let answers = history.compactMap { record -> String? in
+            guard record.ok, record.tool == "say" else { return nil }
+            return filled(record.detail)
+        }
+        var seen: Set<String> = []
+        for answer in answers where seen.insert(answer).inserted {
+            if !text.contains(answer) { text += ". \(answer)" }
+        }
         let focus = kept.last { $0.focus != .none }?.focus ?? .none
         return WalyResultMessage(text: text, focus: focus)
     }
@@ -102,10 +111,21 @@ public enum WalyResultSummary {
         var pieces: [Piece] = []
         for (index, record) in history.enumerated() {
             if record.ok, hasChange, navigationTools.contains(record.tool) { continue }
-            // A later try worked, so the failure is no longer true.
+            // A later try of the same change worked, so the failure is no longer true.
             if !record.ok, history.dropFirst(index + 1).contains(where: {
                 $0.ok && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+                    && $0.gist.lowercased() == record.gist.lowercased()
             }) { continue }
+            // The same failure is said once, with the last reason.
+            if !record.ok, let earlier = pieces.lastIndex(where: {
+                $0.failed && $0.tool == record.tool && $0.name.lowercased() == record.name.lowercased()
+            }) {
+                if let text = line(record) {
+                    pieces[earlier] = Piece(text: text, failed: true, focus: record.focus,
+                                            tool: record.tool, name: record.name)
+                }
+                continue
+            }
             // The planner made the change on the screen instead, so nothing is left undone.
             if record.tool == "edit_element", record.detail == elementNeedsScreen,
                history.contains(where: { $0.ok && $0.tool == "edit_screen" }) { continue }

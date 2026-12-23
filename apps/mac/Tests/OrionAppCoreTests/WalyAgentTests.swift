@@ -566,6 +566,25 @@ struct WalyResultSummaryTests {
         #expect(message?.focus == .canvas)
     }
 
+    @Test func theSameFailureIsSaidOnce() {
+        let failed = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
+                                    name: "Login", focus: .screen("login"))
+        let again = WalyStepRecord(tool: "edit_screen", ok: false, detail: "The design couldn’t be started.",
+                                   name: "Login", focus: .screen("login"))
+        #expect(WalyResultSummary.message(for: [failed, again])?.text
+                == "Couldn't update Login: The design couldn’t be started")
+    }
+
+    @Test func anAnswerBesideWorkStaysInTheResult() {
+        let edited = WalyResultSummary.record(step: .editScreen(id: "home", brief: "Make it dark."), ok: true,
+                                              note: WalyStepNote("", name: "Home", focus: .screen("home")))
+        let answer = WalyStepRecord(tool: "say", ok: true, detail: "We launch on 14 February.")
+        #expect(WalyResultSummary.message(for: [edited, answer])?.text
+                == "Updated Home: it dark. We launch on 14 February.")
+        let cannot = WalyStepRecord(tool: "say", ok: true, detail: "I can't set reminders.")
+        #expect(WalyResultSummary.message(for: [edited, cannot])?.text.contains("I can't set reminders.") == true)
+    }
+
     @Test func openingAPaneIsLeftOutWhenSomethingChanged() {
         let opened = WalyResultSummary.record(step: .open(.canvas), ok: true, note: "Opened Canvas")
         let edited = WalyResultSummary.record(

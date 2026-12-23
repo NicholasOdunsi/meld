@@ -1,5 +1,5 @@
 import {
-  all, asks, brief, changes, count, noClaim, notRefused, only, result, says, target, unasked, type Check,
+  all, asks, brief, changes, count, noClaim, notRefused, only, order, readable, result, says, target, unasked, type Check,
 } from "./checks";
 import { PLAN, type Scenario } from "./scenarios";
 
@@ -51,7 +51,7 @@ export const FINDINGS: Scenario[] = [
   {
     id: "f-change-and-question", category: "Several requests at once", say: "make home dark and tell me what date we launch according to the launch notes",
     // The answer may follow the edit, so "Done" there is true.
-    want: all(only("edit_screen"), target("edit_screen", "home"), says(/14|february/i, "the launch date")),
+    want: all(only("edit_screen"), target("edit_screen", "home"), readable(/14|february/i, "the launch date")),
   },
 
   // Clear requests about many screens
@@ -77,6 +77,32 @@ export const FINDINGS: Scenario[] = [
     answer: "Yes", want: all(unasked, changes(...mobile), noClaim),
   },
   { id: "f-vague", category: "Unclear", say: "freshen it up", want: asks },
+
+  // A doc first, then wait. Both in one go only when the owner asked for both.
+  {
+    id: "f-doc-first-home", category: "Docs only",
+    say: "i want to redesign home, start by writing up what's wrong with it",
+    want: all(only("write_doc"), asks, noClaim),
+  },
+  {
+    id: "f-doc-first-onboarding", category: "Docs only",
+    say: "lets redo onboarding, first a doc on what it should say",
+    want: all(only("write_doc"), asks, noClaim),
+  },
+  {
+    id: "f-doc-first-paywall", category: "Docs only",
+    say: "i want to add a paywall. start with a doc",
+    want: all(only("write_doc"), asks, noClaim),
+  },
+  {
+    id: "f-doc-and-screen", category: "Doc, then screens",
+    say: "write a doc and design the screen for saved trails",
+    want: all(only("write_doc", "create_screen"), order("write_doc", "create_screen"), noClaim),
+  },
+  {
+    id: "f-stop-idle", category: "Correct, stop, undo", say: "stop",
+    want: all(only(), says(/nothing|underway|running|working/i, "that nothing is underway")),
+  },
 
   // Options leave their originals alone
   {

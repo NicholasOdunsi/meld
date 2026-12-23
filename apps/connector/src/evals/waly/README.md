@@ -38,7 +38,8 @@ Options: `--runs`, `--parallel` (3), `--out` (`.context/waly-eval`, from where y
 
 A pass means the owner got what they asked for. A request Waly has no tool for can't pass; the report
 says separately whether Waly at least owned up. If the provider runs out or signs out, the run stops
-and says so, and those requests are not scored.
+and says so, and those requests are not scored. An answer given beside work counts only when it is
+still on the result line.
 
 There are three sets, each saved and reported on its own. `scenarios.ts` is the original set, whose
 score compares across changes: don't edit its requests or checks. `findings.ts` covers faults found
