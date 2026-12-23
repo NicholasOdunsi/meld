@@ -95,6 +95,7 @@ enum WalyElementEditor {
         case .done:
             guard reports else { return }
             model.walyQuestion = nil
+            waly.clearPrompt()
             waly.finishRequest(session: session, result: WalyResultMessage(text: "Done", focus: .none),
                                allowDone: waly.ownsFigure(session))
         case .refused(let reason):

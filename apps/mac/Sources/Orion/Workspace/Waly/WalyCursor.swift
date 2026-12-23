@@ -1,20 +1,8 @@
 import AppKit
-import SwiftUI
 
-/// Keep the arrow's precise hot spot. The animated companion lives in the
-/// workspace overlay so it can change expression without replacing NSCursor.
-struct WalyCursor: View {
-    let expression: Bloom.Expression
-    let pointer: CGPoint
-    let bounds: CGSize
-
-    var body: some View {
-        let side = WalyFigure.side
-        WalyFigure(expression: expression)
-            .offset(x: pointer.x + side + 8 > bounds.width ? pointer.x - side : pointer.x + 8,
-                    y: pointer.y < side ? pointer.y : pointer.y - side)
-    }
-
+/// Keep the arrow's precise hot spot while the user circles an element.
+@MainActor
+enum WalyCursor {
     private(set) static var isPushed = false
 
     static func push() {

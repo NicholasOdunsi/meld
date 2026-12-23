@@ -1,81 +1,6 @@
 import AppKit
 import OrionAppCore
-import OrionDesignSystem
 import SwiftUI
-
-/// Waly follows the pointer during voice input, then the active edit target.
-struct WalyLayer: View {
-    let controller: WalyController
-    let bounds: CGSize
-    let placement: WalyPlacement
-    var showsActions = false
-    @State private var resultFrame: CGRect = .zero
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            if controller.state.isListening {
-                WalyCursor(expression: controller.expression, pointer: controller.pointer, bounds: bounds)
-                let transcript = controller.listener.transcript
-                let live = controller.listener.isPreparing || controller.state == .summoned
-                    ? "Getting Waly's ears ready…"
-                    : (transcript.isEmpty ? "Listening…" : transcript)
-                VStack(alignment: .leading, spacing: OrionSpacing.xs) {
-                    if controller.resultIsShowing, let text = controller.reply?.text {
-                        WalyResultPill(text: text)
-                    } else if let reply = controller.reply, reply.style == .bubble {
-                        WalyBubble(text: reply.text)
-                    }
-                    WalyPill(text: live, isLive: true)
-                }
-                .offset(x: clampX(controller.pointer.x + 30, width: 280), y: clampLiveY(controller.pointer.y + 26))
-            } else if controller.resultIsShowing || (!showsActions && (controller.state.isVisible || controller.reply != nil)) {
-                let origin = placement.origin
-                if !showsActions {
-                    WalyFigure(expression: controller.expression)
-                        .offset(x: origin.x, y: origin.y)
-                }
-                WalyBubbleLayout(placement: placement, workspace: bounds) {
-                    if let reply = controller.reply {
-                        if controller.resultIsShowing {
-                            WalyResultPill(text: reply.text)
-                        } else if reply.style == .bubble {
-                            WalyBubble(text: reply.text)
-                        } else {
-                            WalyPill(text: reply.text)
-                        }
-                    }
-                }
-                .transition(.opacity)
-            }
-            let background = controller.jobs.beside(controller.session)
-            if !background.isEmpty {
-                WalyJobList(jobs: background)
-                    .offset(x: clampX(controller.anchor.x, width: 220),
-                            y: min(bounds.height - 120, controller.anchor.y + WalyFigure.side))
-            }
-            if controller.resultIsShowing, resultFrame.width > 1 {
-                WalyResultSensor(hot: resultFrame,
-                                 onHover: { controller.setResultHover($0) },
-                                 onClick: { controller.openResult() })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .coordinateSpace(name: WalyResultPill.space)
-        .onPreferenceChange(WalyResultFrameKey.self) { resultFrame = $0 }
-        // Fills whatever it is laid over; `bounds` is only for clamping, so it never sizes the workspace.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(reduceMotion ? nil : .snappy(duration: OrionMotion.standard), value: controller.state)
-        .allowsHitTesting(false)
-    }
-
-    private func clampX(_ x: CGFloat, width: CGFloat) -> CGFloat { min(max(OrionSpacing.sm, x), max(OrionSpacing.sm, bounds.width - width)) }
-    /// Keeps the live words on screen and clear of the tool palette.
-    private func clampLiveY(_ y: CGFloat) -> CGFloat {
-        min(max(OrionSpacing.sm, y), max(OrionSpacing.sm, bounds.height - WorkspaceToolPalette.overlayHeight - 120))
-    }
-}
 
 /// Watches ⌥ taps and routes circle drags ahead of the native pane views.
 struct WalyInputObserver: NSViewRepresentable {
@@ -130,11 +55,19 @@ struct WalyInputObserver: NSViewRepresentable {
 
         /// Returns true when the event was used up and must not reach the view under it.
         private func observe(_ event: NSEvent) -> Bool {
-            guard event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor else {
+            let fromCapsule = event.window is WalyPanelAnchor.Panel
+            guard (event.window === window || fromCapsule), (window?.isKeyWindow == true || fromCapsule),
+                  !isHiddenOrHasHiddenAncestor else {
                 if event.type == .leftMouseDown, controller?.state.isListening == true {
                     WalyDebugLog.write("mouseDown skipped while \(controller?.state.rawValue ?? "?"): sameWindow=\(event.window === window) key=\(window?.isKeyWindow == true) hidden=\(isHiddenOrHasHiddenAncestor)")
                 }
                 detector.interrupt()
+                return false
+            }
+            // A click or a move in the capsule's own window is for the capsule's buttons and text.
+            // It is never a circle on the canvas, and its coordinates are not the workspace's.
+            if fromCapsule, event.type != .flagsChanged, event.type != .keyDown {
+                if event.type != .mouseMoved { detector.interrupt() }
                 return false
             }
             let point = convert(event.locationInWindow, from: nil)
@@ -158,7 +91,26 @@ struct WalyInputObserver: NSViewRepresentable {
                     controller?.pointer = point
                 }
                 if trackStroke(event.type, at: point) { return true }
-                if event.type == .keyDown, event.keyCode == 53, escape?() == true { return true }
+                // Esc cancels an unfinished Japanese or Chinese composition. Leave it to that text.
+                let composing = (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+                if event.type == .keyDown, event.keyCode == 53, !composing, escape?() == true { return true }
+                if event.type == .keyDown,
+                   let command = WalyCapsuleKeys.command(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                                         editing: false, marked: false) {
+                    switch command {
+                    case .expand:
+                        Task { await controller?.toggleChat() }
+                        return true
+                    case .list:
+                        if controller?.jobs.running.isEmpty == false {
+                            controller?.listOpen.toggle()
+                            if controller?.listOpen == true { controller?.requestListFocus() }
+                        }
+                        return controller?.jobs.running.isEmpty == false
+                    case .collapse, .send:
+                        break
+                    }
+                }
             }
             return false
         }

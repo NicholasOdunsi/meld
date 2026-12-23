@@ -91,12 +91,14 @@ final class WalyController {
     @ObservationIgnored private var jobFailures: [Int: String] = [:]
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
     @ObservationIgnored private var micOpen = false
-    /// Follows Orion's answer to a request Waly sent. Summoning again does not drop it.
-    @ObservationIgnored private var tracker: WalyReplyTracker?
-    /// The request the tracker belongs to. Replies land on that job, not whichever figure is up.
-    @ObservationIgnored private var trackedSession: Int?
-    /// The room the tracked request was sent in; a stream from any other room ends tracking.
-    @ObservationIgnored private var trackedRoomID: String?
+    /// One tracker per chat request. A later send must not drop an earlier answer.
+    @ObservationIgnored private var trackers: [Int: WalyReplyTracker] = [:]
+    /// The room each tracked request was sent in; a stream from any other room ends that tracker.
+    @ObservationIgnored private var trackedRooms: [Int: String] = [:]
+    /// Messages that belong to a tracked request: its own, and the answers it has shown.
+    @ObservationIgnored private var takenMessages: Set<String> = []
+    /// Titles of jobs paused for a question, so the item can come back when work resumes.
+    @ObservationIgnored private var pausedJobs: [Int: (title: String, tool: String)] = [:]
     /// A question from a background job. The next summon shows it; it does not open over the mic.
     @ObservationIgnored private var queuedQuestion: WalyReply?
     /// The previous request finalising the microphone. A new listen waits for it.
@@ -119,8 +121,248 @@ final class WalyController {
         say(WalyReply(text: Self.microphoneLostMessage, style: .bubble))
     }
 
+    /// Listening has ended, so the prompt to tap ⌥ is no longer true. Drop it from the capsule and the chat.
+    private func dismissLostMicrophonePrompt() {
+        if reply?.text == Self.microphoneLostMessage { reply = nil }
+        messages.removeAll { !$0.fromUser && $0.text == Self.microphoneLostMessage }
+    }
+
+    struct Message: Identifiable {
+        let id = UUID()
+        let text: String
+        let fromUser: Bool
+    }
+
+    struct WalyAnswer {
+        var title: String
+        var choose: @MainActor () -> Void
+    }
+
+    struct WalyPrompt {
+        var message: String
+        var acceptTitle: String
+        var declineTitle: String
+        var accept: @MainActor () -> Void
+        var decline: @MainActor () -> Void
+        /// Answers beyond the first two.
+        var others: [WalyAnswer] = []
+
+        var answers: [WalyAnswer] {
+            [WalyAnswer(title: acceptTitle, choose: accept), WalyAnswer(title: declineTitle, choose: decline)] + others
+        }
+    }
+
+    private(set) var messages: [Message] = []
+    var draft = "" {
+        didSet {
+            // Deleting the draft drops the circles that belonged to it.
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draftStrokes = []
+                draftCircles = []
+            }
+        }
+    }
+    private(set) var draftStrokes: [[CGPoint]] = []
+    /// Circles resolved when they were drawn, kept with the draft they belong to.
+    private(set) var draftCircles: [WalyCapturedCircle] = []
+    /// Circles resolved when they were drawn, keyed by stroke index so a slow first circle stays first.
+    private var drawnByStroke: [Int: WalyCapturedCircle] = [:]
+    var drawnCircles: [WalyCapturedCircle] {
+        drawnByStroke.keys.sorted().compactMap { drawnByStroke[$0] }
+    }
+    private var resolving: [Task<Void, Never>] = []
+    @ObservationIgnored var resolveStroke: (@MainActor ([CGPoint]) async -> WalyCapturedCircle?)?
+    private(set) var chatOpen = false
+    /// Bumped when the user opens the chat or clicks it. The panel takes the keyboard only then.
+    private(set) var focusRequest = 0
+    var listOpen = false
+    /// A question Waly is waiting on. The capsule chat shows it; the workspace does not add a second Bloom.
+    var prompt: WalyPrompt?
+    /// Speech recognition is finishing. Stop is disabled and the capsule says Finishing…
+    private(set) var finishing = false
+    @ObservationIgnored private var finishSend = false
+    @ObservationIgnored private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+    /// True while Orion is in the background. The microphone must not stay on then.
+    private(set) var backgrounded = false
+    @ObservationIgnored private var prepareClose: Task<Void, Never>?
+
+    func note(_ text: String) {
+        record(text)
+    }
+
+    /// The answer picked for a question, shown in the chat as the owner's own message.
+    func noteAnswer(_ title: String) {
+        record(title, fromUser: true)
+    }
+
+    private func record(_ text: String, fromUser: Bool = false) {
+        messages.append(Message(text: text, fromUser: fromUser))
+        if messages.count > 100 { messages.removeFirst() }
+    }
+
+    /// ⌘E.
+    func toggleChat() async {
+        if chatOpen { collapse() } else { await expandChat() }
+    }
+
+    func expandChat(focus: Bool = true) async {
+        await keepListeningAsDraft()
+        listOpen = false
+        chatOpen = true
+        if focus { focusRequest += 1 }
+    }
+
+    func clearPrompt() {
+        prompt = nil
+    }
+
+    func requestChatFocus() {
+        guard chatOpen else { return }
+        focusRequest += 1
+    }
+
+    func requestListFocus() {
+        guard listOpen else { return }
+        focusRequest += 1
+    }
+
+    /// Planning failed and the request went to Orion's chat. Keep it on the list.
+    func showChatWork(session: Int, request: String) {
+        guard !jobs.running.contains(where: { $0.session == session }) else { return }
+        _ = beginJob(session: session, title: WalyJobs.planningTitle(for: request),
+                     tool: "chat", targets: [], progress: "Working…")
+    }
+
+    /// Stop keeps what was heard. Speech recognition finishes first, so the last words are not lost.
+    /// A second Stop or Expand waits for the same finish. Send turns that finish into a send.
+    func keepListeningAsDraft() async {
+        if finishing {
+            await waitForFinish()
+            return
+        }
+        guard state.isListening else { return }
+        await finishListening(send: false)
+    }
+
+    private func waitForFinish() async {
+        await withCheckedContinuation { finishWaiters.append($0) }
+    }
+
+    private func finishListening(send: Bool) async {
+        finishing = true
+        finishSend = send
+        let drawn = strokes.filter { $0.count > 1 }
+        var circles: [WalyCapturedCircle] = []
+        let text: String
+        if state == .summoned || !micOpen {
+            text = ""
+            cancel()
+        } else {
+            let requestSession = session
+            // Finalize through the existing stop path. Do not cancel, which throws the words away.
+            // The microphone stops first; capturing a circle can take seconds.
+            text = await listener.stop()
+            guard session == requestSession else {
+                endFinish()
+                return
+            }
+            micOpen = false
+            showCursor(false)
+            // The words are in the draft now, and ⌥ would start a new recording.
+            dismissLostMicrophonePrompt()
+            await waitForCircles()
+            guard session == requestSession else {
+                endFinish()
+                return
+            }
+            circles = drawnCircles
+            clearStrokes()
+            drawnByStroke = [:]
+            if state.next(.cancel) != nil { apply(.cancel) }
+        }
+        let shouldSend = finishSend
+        if shouldSend, !text.isEmpty {
+            endFinish()
+            submitHeard(text, strokes: drawn, circles: circles)
+            return
+        }
+        if !text.isEmpty {
+            draft = [draft, text].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        draftStrokes += drawn
+        draftCircles += circles
+        endFinish()
+    }
+
+    private func endFinish() {
+        finishing = false
+        finishSend = false
+        let waiters = finishWaiters
+        finishWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private func submitHeard(_ text: String, strokes: [[CGPoint]], circles: [WalyCapturedCircle]) {
+        beginSession()
+        drawnByStroke = Dictionary(uniqueKeysWithValues: circles.enumerated().map { ($0.offset, $0.element) })
+        apply(.tap)
+        let requestSession = session
+        work = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.isCurrent(requestSession) else { return }
+            await self.submit(text, strokes: strokes, session: requestSession)
+        }
+    }
+
+    func waitForCircles() async {
+        let pending = resolving
+        resolving = []
+        for task in pending { await task.value }
+    }
+
+    @discardableResult
+    func collapse() -> Bool {
+        guard chatOpen || listOpen else { return false }
+        chatOpen = false
+        listOpen = false
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draftStrokes = []
+            draftCircles = []
+        }
+        return true
+    }
+
+    func sendDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard chatOpen, !text.isEmpty, !state.isListening else { return }
+        let circles = draftStrokes
+        let captured = draftCircles
+        draft = ""
+        draftStrokes = []
+        draftCircles = []
+        beginSession()
+        drawnByStroke = Dictionary(uniqueKeysWithValues: captured.enumerated().map { ($0.offset, $0.element) })
+        apply(.tap)
+        let requestSession = session
+        work = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.isCurrent(requestSession) else { return }
+            await self.submit(text, strokes: circles, session: requestSession)
+        }
+    }
+
+    private func submit(_ text: String, strokes: [[CGPoint]], session: Int) async {
+        record(text, fromUser: true)
+        beginPlanning(session: session, request: text)
+        await onSend?(text, strokes)
+        endPlanningIfUnchanged(session: session)
+    }
+
     /// ⌥ was tapped.
     func tap() {
+        if listOpen { listOpen = false }
+        if finishing {
+            finishSend = true
+            return
+        }
         if state.isListening { send() } else if state.next(.tap) != nil { summon() }
     }
 
@@ -257,27 +499,40 @@ final class WalyController {
     }
 
     /// Waly sent a request and is following Orion's answer.
-    var isAwaitingReply: Bool { tracker != nil }
+    var isAwaitingReply: Bool { !trackers.isEmpty }
 
     /// Call right after a successful send with the message IDs that existed before it.
     /// `job` is the request that sent it. Later replies stay with that job when the figure moves on.
     func track(knownMessageIDs: Set<String>, session job: Int? = nil) {
-        trackedSession = job ?? session
-        tracker = WalyReplyTracker(knownMessageIDs: knownMessageIDs)
-        trackedRoomID = nil
+        let id = job ?? session
+        trackers[id] = WalyReplyTracker(knownMessageIDs: knownMessageIDs)
+        trackedRooms[id] = nil
     }
 
     /// Call whenever the visible stream changes.
     func observe(_ stream: StreamSnapshot?) {
-        guard let stream, var tracker else { return }
-        if let trackedRoomID, trackedRoomID != stream.roomID {
-            stopTracking()
+        guard let stream else { return }
+        // A request still waiting for its first answer gets first pick, then the older one.
+        let order = trackers.sorted {
+            ($0.value.answered ? 1 : 0, $0.key) < ($1.value.answered ? 1 : 0, $1.key)
+        }
+        for job in order.map(\.key) {
+            observe(stream, job: job)
+        }
+    }
+
+    private func observe(_ stream: StreamSnapshot, job: Int) {
+        guard var tracker = trackers[job] else { return }
+        if let room = trackedRooms[job], room != stream.roomID {
+            endJob(session: job)
+            stopTracking(job)
             return
         }
-        trackedRoomID = stream.roomID
-        let events = tracker.update(messages: stream.messages, stars: stream.stars, busy: stream.orionBusy)
-        self.tracker = tracker
-        let job = trackedSession ?? session
+        trackedRooms[job] = stream.roomID
+        let events = tracker.update(messages: stream.messages, stars: stream.stars, busy: stream.orionBusy,
+                                    taken: takenMessages)
+        trackers[job] = tracker
+        takenMessages.formUnion(tracker.claimed)
         var said: WalyReply?
         var terminal = false
         let owns = ownsFigure(job)
@@ -289,12 +544,32 @@ final class WalyController {
             case .state(let event):
                 if owns { apply(event) }
                 if event == .done || event == .stuck { terminal = true }
+                // A question hands the request back to the owner. The job is no longer running.
+                if event == .needsYou { pauseJob(session: job) }
+                if event == .working { resumeJob(session: job) }
             }
         }
         if !owns {
             landTracked(said, session: job, terminal: terminal)
+        } else if terminal {
+            // The reply was already shown. The job itself still has to leave the running list.
+            endJob(session: job)
         }
-        if terminal { stopTracking() }
+        if terminal { stopTracking(job) }
+    }
+
+    private func pauseJob(session: Int) {
+        if let job = jobs.running.first(where: { $0.session == session }) {
+            pausedJobs[session] = (job.title, job.tool)
+        }
+        endJob(session: session)
+    }
+
+    private func resumeJob(session: Int) {
+        guard !jobs.running.contains(where: { $0.session == session }) else { return }
+        let paused = pausedJobs.removeValue(forKey: session)
+        _ = beginJob(session: session, title: paused?.title ?? "Working", tool: paused?.tool ?? "chat",
+                     targets: [], progress: "Working…")
     }
 
     /// A reply for a job that no longer owns the figure. A finished pill still appears; a question waits.
@@ -308,18 +583,30 @@ final class WalyController {
             if !terminal { return }
         }
         if terminal {
-            finishRequest(session: job, result: WalyResultMessage(text: reply?.text ?? "Done", focus: .none), allowDone: false)
+            if let reply {
+                finishRequest(session: job, result: WalyResultMessage(text: reply.text, focus: .none), allowDone: false)
+            } else {
+                endJob(session: job) // Its answer is already in the chat.
+            }
             return
         }
-        if let reply, jobs.running.contains(where: { $0.session == job }) {
+        if let reply {
+            record(reply.text) // In the chat now, listed or not; a later request's answer follows it.
             jobs.setProgress(session: job, reply.text)
         }
     }
 
-    private func stopTracking() {
-        tracker = nil
-        trackedRoomID = nil
-        trackedSession = nil
+    private func stopTracking(_ job: Int? = nil) {
+        if let job {
+            trackers[job] = nil
+            trackedRooms[job] = nil
+            pausedJobs[job] = nil
+        } else {
+            trackers.removeAll()
+            trackedRooms.removeAll()
+            takenMessages.removeAll()
+            pausedJobs.removeAll()
+        }
     }
 
     /// esc: stop listening, or dismiss what Waly is showing.
@@ -327,12 +614,15 @@ final class WalyController {
     /// and the cursor even when the state machine has nothing to cancel.
     /// Esc while a job has the bubble cancels that job. A job already moved to the chip keeps going.
     func cancel() {
+        prompt = nil
+        prepareClose?.cancel()
+        prepareClose = nil
         let ending = session
-        if trackedSession == ending { stopTracking() }
+        if trackers[ending] != nil { stopTracking(ending) }
         stopSpeaking?()
         clearStrokes()
         let cancellable = state.next(.cancel) != nil
-        guard cancellable || cursorShown || micOpen || reply != nil else { return }
+        guard cancellable || cursorShown || micOpen || reply != nil || finishing else { return }
         stopSession(session)
         session += 1
         cancels += 1
@@ -352,6 +642,17 @@ final class WalyController {
 
     /// Leaving the project or the workspace stops every job, including ones on the chip.
     func cancelAll() {
+        messages = []
+        draft = ""
+        draftStrokes = []
+        draftCircles = []
+        drawnByStroke = [:]
+        prompt = nil
+        stopAllWork()
+    }
+
+    func stopAllWork() {
+        collapse()
         stopTracking()
         for id in liveSessions { stoppedSessions.insert(id) }
         for id in background.keys { stoppedSessions.insert(id) }
@@ -387,6 +688,14 @@ final class WalyController {
         guard state == .pointing else { return }
         if let last = strokes.last, last.count < 2 { strokes.removeLast() }
         apply(.dragEnded)
+        guard let stroke = strokes.last, stroke.count > 1, let resolveStroke else { return }
+        let index = strokes.count - 1
+        let requestSession = session
+        resolving.append(Task { [weak self] in
+            let captured = await resolveStroke(stroke)
+            guard let self, !Task.isCancelled, self.session == requestSession, let captured else { return }
+            self.drawnByStroke[index] = captured
+        })
     }
 
     /// Hands the strokes to the sender and fades the trail out 600 ms later.
@@ -408,6 +717,9 @@ final class WalyController {
         fadeTimer = nil
         strokes = []
         strokesFading = false
+        drawnByStroke = [:]
+        resolving.forEach { $0.cancel() }
+        resolving = []
     }
 
     func apply(_ event: WalyState.Event) {
@@ -475,6 +787,7 @@ final class WalyController {
             resultIsShowing = true
         }
         self.reply = reply
+        record(reply.text)
         if !state.isListening { speaker?(reply.text) }
         replyTimer?.cancel()
         let lifetime = result ? WalyResultSummary.lifetime : (reply.style == .pill ? Self.pillLifetime : nil)
@@ -494,22 +807,90 @@ final class WalyController {
     /// Tests: wait for the current start or stop to finish.
     func settle() async { await work?.value }
 
-    private func summon() {
+    private func beginSession() {
         // A long job, including one still planning, keeps its task. The new request gets the figure.
         if let work, state == .working || state == .thinking || state == .needsYou {
             background[session] = work
         }
         stopSpeaking?() // The microphone must not hear Waly. The earlier request keeps its tracker.
         session += 1
-        jobs = jobs // The chip shows jobs whose session is no longer current.
-        let session = session
         clearStrokes()
+        prompt = nil
         apply(.tap)
         anchor = pointer
+        reply = nil
+    }
+
+    /// The capsule is hidden: Orion left the foreground, was minimised, moved to another Space,
+    /// or opened a dialog. This turns the microphone off and keeps any words and circles as the
+    /// draft. Sent requests keep running.
+    func applicationResignedActive() {
+        backgrounded = true
+        if state == .listening || state == .pointing {
+            Task { await keepListeningAsDraft() }
+            return
+        }
+        guard state == .summoned else { return }
+        prepareClose?.cancel()
+        prepareClose = Task { [weak self] in
+            guard let self else { return }
+            await self.settle()
+            guard self.backgrounded else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard self.backgrounded, self.state == .listening || self.state == .summoned || self.state == .pointing else { return }
+            await self.keepListeningAsDraft()
+            if self.micOpen {
+                self.listener.cancel()
+                self.micOpen = false
+                self.showCursor(false)
+                if self.state.next(.cancel) != nil { self.apply(.cancel) }
+            }
+        }
+    }
+
+    /// The capsule is showing again. Listening does not resume.
+    /// A summon that never opened the microphone may start it again.
+    func applicationBecameActive() {
+        backgrounded = false
+        prepareClose?.cancel()
+        prepareClose = nil
+        guard state == .summoned, !micOpen else { return }
+        let session = session
+        micOpen = true
+        work = Task { [weak self] in await self?.openMic(session: session) }
+    }
+
+    /// Opens the microphone for a summon. The capsule is hidden while Orion is away, so a mic that
+    /// opens then is closed again, and opened once more if Orion came back while it was closing.
+    private func openMic(session: Int) async {
+        do throws(WalyListenerFailure) {
+            while true {
+                try await listener.start()
+                guard self.session == session, state == .summoned else { return }
+                guard backgrounded else { break }
+                _ = await listener.stop()
+                guard self.session == session, state == .summoned else { return }
+                if backgrounded {
+                    micOpen = false
+                    return
+                }
+            }
+            apply(.ready)
+        } catch {
+            guard self.session == session else { return }
+            micOpen = false
+            showCursor(false)
+            say(WalyReply(text: error.message, style: .bubble))
+            showFailure()
+        }
+    }
+
+    private func summon() {
+        collapse()
+        beginSession()
+        let session = session
         if let question = takePendingQuestion?() ?? takeQueuedQuestion() {
             say(question)
-        } else {
-            reply = nil
         }
         showCursor(true)
         micOpen = true
@@ -517,17 +898,7 @@ final class WalyController {
             guard let self else { return }
             _ = await self.micRelease?.value
             guard self.session == session, !Task.isCancelled else { return }
-            do throws(WalyListenerFailure) {
-                try await self.listener.start()
-                guard self.session == session, self.state == .summoned else { return }
-                self.apply(.ready)
-            } catch {
-                guard self.session == session else { return }
-                self.micOpen = false
-                self.showCursor(false)
-                self.say(WalyReply(text: error.message, style: .bubble))
-                self.showFailure()
-            }
+            await self.openMic(session: session)
         }
     }
 
@@ -554,6 +925,7 @@ final class WalyController {
         anchor = pointer
         showCursor(false)
         if reply?.style == .bubble { reply = nil }
+        dismissLostMicrophonePrompt()
         let release = Task { [weak self] () -> String in
             await previous?.value
             guard let self else { return "" }
@@ -575,9 +947,7 @@ final class WalyController {
                 }
                 return
             }
-            self.beginPlanning(session: requestSession, request: text)
-            await self.onSend?(text, strokes)
-            self.endPlanningIfUnchanged(session: requestSession)
+            await self.submit(text, strokes: strokes, session: requestSession)
         }
     }
 
@@ -595,12 +965,11 @@ final class WalyController {
 
     /// The result stays on this job's chip for a few seconds, then the chip goes away.
     private func parkResult(session: Int, text: String) {
-        if jobs.running.contains(where: { $0.session == session }) {
-            jobs.setProgress(session: session, text)
-        } else if jobs.start(session: session, title: text, tool: "done", targets: [], progress: text) == nil {
+        if jobs.start(session: session, title: text, tool: "done", targets: [], progress: text) == nil {
             showResult(WalyResultMessage(text: text, focus: .none))
             return
         }
+        record(text)
         Task { [weak self] in
             try? await Task.sleep(for: WalyResultSummary.lifetime)
             guard let self else { return }

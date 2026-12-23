@@ -85,6 +85,8 @@ final class WorkspaceModel {
         let decline: String
         let accept: @MainActor (Int) async -> Void
         let answer: @MainActor (Int) async -> Void
+        /// Answers beyond the first two.
+        var others: [(title: String, choose: @MainActor (Int) async -> Void)] = []
 
         init(message: String, button: String, decline: String = "Just answer",
              accept: @escaping @MainActor (Int) async -> Void,
@@ -174,6 +176,7 @@ final class WorkspaceModel {
     func dismissWalyActions() {
         stagedLink = nil
         walyQuestion = nil
+        // The capsule chat clears its buttons when `walyQuestion` goes away.
         walyDocUndo = nil
         developmentSetup = nil
         developmentSetupID = nil

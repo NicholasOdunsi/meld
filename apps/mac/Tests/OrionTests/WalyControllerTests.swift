@@ -76,6 +76,66 @@ struct WalyControllerTests {
         #expect(waly.reply == before)
     }
 
+    @Test func stoppingAfterALostMicrophoneClearsTheLostMicMessage() async {
+        let (waly, listener, _) = make()
+        waly.tap(); await waly.settle()
+        listener.transcript = "Make it blue"
+        listener.heard = "Make it blue"
+        listener.lost?()
+        #expect(waly.reply?.text == WalyController.microphoneLostMessage)
+        #expect(waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        await waly.keepListeningAsDraft()
+        #expect(waly.reply == nil)
+        #expect(!waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        #expect(waly.draft == "Make it blue")
+        #expect(!waly.state.isListening)
+    }
+
+    @Test func sendingAfterALostMicrophoneClearsTheLostMicMessage() async {
+        let (waly, listener, _) = make()
+        var sent: [String] = []
+        waly.onSend = { text, _ in sent.append(text) }
+        waly.tap(); await waly.settle()
+        listener.heard = "Make it blue"
+        listener.lost?()
+        #expect(waly.reply?.text == WalyController.microphoneLostMessage)
+        #expect(waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        waly.tap(); await waly.settle()
+        #expect(sent == ["Make it blue"])
+        #expect(waly.reply?.text != WalyController.microphoneLostMessage)
+        #expect(!waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        #expect(waly.messages.map(\.text).contains("Make it blue"))
+    }
+
+    @Test func expandingAfterALostMicrophoneClearsTheLostMicMessage() async {
+        let (waly, listener, _) = make()
+        waly.tap(); await waly.settle()
+        listener.heard = "Make it blue"
+        listener.lost?()
+        #expect(waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        await waly.expandChat()
+        #expect(waly.chatOpen)
+        #expect(waly.reply == nil)
+        #expect(!waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        #expect(waly.draft == "Make it blue")
+    }
+
+    @Test func switchingAwayAfterALostMicrophoneClearsTheLostMicMessage() async {
+        let (waly, listener, _) = make()
+        waly.tap(); await waly.settle()
+        listener.heard = "Make it blue"
+        listener.lost?()
+        #expect(waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        waly.applicationResignedActive()
+        for _ in 0..<50 where waly.state.isListening || waly.finishing {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(waly.reply == nil)
+        #expect(!waly.messages.map(\.text).contains(WalyController.microphoneLostMessage))
+        #expect(waly.draft == "Make it blue")
+        #expect(!waly.state.isListening)
+    }
+
     @Test func silenceIsDidntCatchThat() async {
         let (waly, listener, _) = make()
         waly.tap(); await waly.settle()

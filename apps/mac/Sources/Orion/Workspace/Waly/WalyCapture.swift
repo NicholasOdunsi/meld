@@ -20,6 +20,21 @@ final class WalyFrameBox {
     weak var view: NSView?
 }
 
+/// A circle resolved to what was under it at the moment it was drawn.
+struct WalyCapturedCircle {
+    var circle: WalyCircle
+    var png: Data?
+    var things: [CircledThing]
+    var taskID: String?
+    var live: Bool
+    var pageID: String?
+
+    var mark: WalyElementEditor.Mark? {
+        guard let thing = things.first else { return nil }
+        return .init(thing: thing, taskID: taskID, live: live, pageID: pageID)
+    }
+}
+
 enum WalyCapture {
     static func bounds(of stroke: [CGPoint]) -> CGRect {
         guard let first = stroke.first else { return .null }

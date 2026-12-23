@@ -30,8 +30,10 @@ struct WorkspaceScreen: View {
 
     private func content(_ model: WorkspaceModel, project: FrameProject) -> some View {
         let projectID = project.id
-        let showsWalyActions = model.stagedLink != nil || model.developmentSetup != nil
-            || model.websiteBuild != nil || model.walyQuestion != nil || model.walyDocUndo != nil
+        // Questions are answered in the capsule chat, so they do not bring a second Bloom.
+        let showsWalyActions = Self.showsActionLayer(
+            stagedLink: model.stagedLink != nil, developmentSetup: model.developmentSetup != nil,
+            websiteBuild: model.websiteBuild != nil, docUndo: model.walyDocUndo != nil)
         return ZStack(alignment: .bottom) {
             // Keeps the app's one web view mounted: its frame bridge feeds the sidebar
             // (and reads and saves the native board).
@@ -85,11 +87,16 @@ struct WorkspaceScreen: View {
         .coordinateSpace(name: WorkspaceToolDrag.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
         .background {
+            if !frame.isShowingDialog {
+                WalyPanelAnchor(controller: waly)
+                    .allowsHitTesting(false)
+            }
             WalyInputObserver(
                 controller: waly,
                 tap: { if !frame.isShowingDialog { waly.tap() } },
                 // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
                 escape: {
+                    if !frame.isShowingDialog, waly.collapse() { return true }
                     // A pill fading while Waly rests isn't worth taking esc from the focused pane.
                     guard !frame.isShowingDialog,
                           showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble else { return false }
@@ -142,11 +149,19 @@ struct WorkspaceScreen: View {
                 guard let project = frame.currentProject else { return }
                 Self.openWalyResult(focus, frame: frame, model: frame.workspace(for: project.id))
             }
+            controller.resolveStroke = { stroke in
+                guard let project = frame.currentProject else { return nil }
+                let model = frame.workspace(for: project.id)
+                guard let captured = await WalyCapture.circles(for: [stroke], model: model).first else { return nil }
+                return WalyCapturedCircle(circle: captured.circle, png: captured.png, things: captured.things,
+                                          taskID: captured.taskID, live: captured.live, pageID: captured.pageID)
+            }
             controller.onSend = { [weak controller] transcript, strokes in
                 guard let controller, let project = frame.currentProject else { return }
                 let session = controller.session
                 let model = frame.workspace(for: project.id)
                 model.walyQuestion = nil
+                controller.clearPrompt()
                 model.walyDocUndo = nil
                 let intent = WalyIntent.parse(transcript)
                 let spoken = intent.rest
@@ -182,12 +197,19 @@ struct WorkspaceScreen: View {
                     let rect = WalyCapture.bounds(of: stroke)
                     if !rect.isNull { controller.anchor = CGPoint(x: rect.maxX, y: rect.minY) }
                 }
-                let captured = await WalyCapture.circles(for: strokes, model: model)
-                let circles = captured.map(\.circle)
-                let marks = captured.compactMap { item -> WalyElementEditor.Mark? in
-                    guard let thing = item.things.first else { return nil }
-                    return .init(thing: thing, taskID: item.taskID, live: item.live, pageID: item.pageID)
+                await controller.waitForCircles()
+                // Circles were resolved when they were drawn. Capture again only if that never ran.
+                let captured: [WalyCapturedCircle]
+                if !controller.drawnCircles.isEmpty {
+                    captured = controller.drawnCircles
+                } else {
+                    captured = await WalyCapture.circles(for: strokes, model: model).map {
+                        WalyCapturedCircle(circle: $0.circle, png: $0.png, things: $0.things,
+                                           taskID: $0.taskID, live: $0.live, pageID: $0.pageID)
+                    }
                 }
+                let circles = captured.map(\.circle)
+                let marks = captured.compactMap(\.mark)
                 if controller.ownsFigure(session) {
                     if let target = marks.compactMap(\.target).first {
                         controller.target = target
@@ -382,14 +404,11 @@ struct WorkspaceScreen: View {
                 await send(session, false)
             }
         }
-        // Orion went to the background: the microphone turns off.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            // Not while summoned: the first summon's microphone / Speech Recognition
-            // prompts come from another process and make Orion resign active.
-            if waly.state == .listening || waly.state == .pointing { waly.cancel() }
-        }
         .onChange(of: waly.state) { _, state in
-            model.presentPendingWalyQuestion(state: state)
+            Self.presentPendingQuestion(model: model, waly: waly, state: state)
+        }
+        .onChange(of: model.walyQuestion?.message) { _, message in
+            if message == nil { waly.clearPrompt() }
         }
         .onChange(of: frame.visibleStream) { old, new in
             let awaiting = waly.isAwaitingReply // before observe: the reply that adds screens may end tracking
@@ -505,13 +524,45 @@ struct WorkspaceScreen: View {
         if waly.ownsFigure(session) {
             model.walyQuestion = question
             waly.apply(.needsYou)
+            if waly.reply?.text != question.message {
+                if waly.reply == nil {
+                    waly.say(.init(text: question.message, style: .bubble))
+                } else {
+                    waly.note(question.message)
+                }
+            }
+            func choose(_ title: String, _ run: @escaping @MainActor (Int) async -> Void) {
+                model.walyQuestion = nil
+                waly.prompt = nil
+                waly.noteAnswer(title)
+                waly.beginSetup(run)
+            }
+            waly.prompt = WalyController.WalyPrompt(
+                message: question.message, acceptTitle: question.button, declineTitle: question.decline,
+                accept: { choose(question.button, question.accept) },
+                decline: { choose(question.decline, question.answer) },
+                others: question.others.map { other in
+                    WalyController.WalyAnswer(title: other.title) { choose(other.title, other.choose) }
+                })
+            Task { await waly.expandChat(focus: false) }
             return
         }
         model.pendingWalyQuestion = question
         if model.waly == nil {
             model.waly = WalyReply(text: question.message, style: .bubble)
         }
-        model.presentPendingWalyQuestion(state: waly.state)
+        presentPendingQuestion(model: model, waly: waly, state: waly.state)
+    }
+
+    /// A background job's question uses the same chat path as `offer()`.
+    @MainActor
+    static func presentPendingQuestion(model: WorkspaceModel, waly: WalyController, state: WalyState) {
+        guard let pending = model.pendingWalyQuestion else { return }
+        guard !state.isListening, state != .thinking, state != .working, state != .needsYou else { return }
+        guard model.walyQuestion == nil else { return }
+        model.pendingWalyQuestion = nil
+        if model.waly?.text == pending.message { model.waly = nil }
+        offer(pending, model: model, waly: waly, session: waly.session)
     }
 
     /// Opens a named tool and/or sends the request to Orion, then has Waly follow the answer.
@@ -583,10 +634,17 @@ struct WorkspaceScreen: View {
         } else if model.stagedLink != nil {
             model.dismissWalyActions()
         }
+        // Planning can fail and hand the request to Orion's chat. That work is still an item.
+        waly.showChatWork(session: session, request: transcript)
         waly.noteJobProgress(session: session, "Working…", speak: false)
         waly.applyOwned(.working, session: session)
         waly.track(knownMessageIDs: known, session: session)
         waly.observe(frame.visibleStream)
+    }
+
+    /// The companion action bubble. A question is answered in the capsule chat instead.
+    static func showsActionLayer(stagedLink: Bool, developmentSetup: Bool, websiteBuild: Bool, docUndo: Bool) -> Bool {
+        stagedLink || developmentSetup || websiteBuild || docUndo
     }
 
     private func canDropTool(at location: CGPoint) -> Bool {
