@@ -9,9 +9,13 @@ enum WalyAgent {
                     frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                     circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
-                    budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = []) async -> Bool {
+                    budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = [], wording: String? = nil,
+                    newRequest: (@MainActor () async -> Void)? = nil,
+                    unread: (@MainActor () -> Void)? = nil) async -> Bool {
         waly.noteRun(session)
         defer { waly.endRun(session) }
+        // What a builder is told the owner said: the request, and any later words of theirs.
+        let wording = wording ?? request
         func stillWanted() -> Bool {
             !Task.isCancelled && !waly.isStopped(session)
                 && frame.visibleStream?.roomID == roomID && frame.currentProject?.id == projectID
@@ -36,7 +40,7 @@ enum WalyAgent {
                 return planned
             },
             perform: { step in
-                await perform(step, request: request, multipleSteps: multipleSteps, session: session, roomID: roomID, projectID: projectID,
+                await perform(step, request: wording, multipleSteps: multipleSteps, session: session, roomID: roomID, projectID: projectID,
                               frame: frame, model: model, waly: waly, circles: circles.isEmpty ? pointedAt.map { [$0] } ?? [] : circles,
                               marks: marks, stillWanted: stillWanted)
             },
@@ -61,6 +65,18 @@ enum WalyAgent {
             remember(stop.history, request: request, projectID: projectID, memory: memory)
             waly.endJob(session: session)
             return true
+        case .newRequest:
+            waly.endJob(session: session)
+            await newRequest?()
+            return true
+        case .replyUnread:
+            waly.endJob(session: session)
+            guard !waly.isStopped(session) else { return true }
+            if waly.ownsFigure(session) {
+                waly.say(.init(text: "I couldn't read that. Answer again?", style: .bubble))
+            }
+            unread?()
+            return true
         case .finished:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
             report(stop.history, session: session, model: model, waly: waly)
@@ -71,43 +87,59 @@ enum WalyAgent {
             guard !waly.isStopped(session) else { return true }
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
-            var ask = WorkspaceModel.WalyQuestion(
-                message: question, button: primary, decline: secondary,
-                accept: { next in
-                    await resume(answer: primary, request: request, session: next, roomID: roomID,
+            // Each button, and words typed or spoken instead, carry on from the same place.
+            func pressed(_ answer: String) -> @MainActor (Int) async -> Void {
+                { next in
+                    await resume(WalyAgentLoop.answerRecord(answer), request: request, session: next, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
                                  circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget, ran: stop.ran)
-                },
-                answer: { next in
-                    await resume(answer: secondary, request: request, session: next, roomID: roomID,
-                                 projectID: projectID, frame: frame, model: model, waly: waly,
-                                 circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget, ran: stop.ran)
+                                 history: stop.history, budget: stop.budget, ran: stop.ran, wording: wording)
                 }
-            )
-            ask.others = answers.dropFirst(2).map { title in
-                (title: title, choose: { next in
-                    await resume(answer: title, request: request, session: next, roomID: roomID,
-                                 projectID: projectID, frame: frame, model: model, waly: waly,
-                                 circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget)
-                })
+            }
+            var ask = WorkspaceModel.WalyQuestion(message: question, button: primary, decline: secondary,
+                                                  accept: pressed(primary), answer: pressed(secondary))
+            ask.others = answers.dropFirst(2).map { (title: $0, choose: pressed($0)) }
+            let shown = [primary, secondary] + answers.dropFirst(2)
+            ask.resume = { typed in
+                guard frame.visibleStream?.roomID == roomID else {
+                    await typed.asNewRequest()
+                    return
+                }
+                var words = wording
+                var record: WalyStepRecord
+                if let picked = typed.picked {
+                    record = WalyAgentLoop.answerRecord(shown[picked])
+                } else {
+                    record = WalyAgentLoop.replyRecord(typed.text, question: question, offered: shown)
+                    let added = "\(wording)\nThen the owner said: \(typed.text)"
+                    if added.utf16.count <= 4_000 { words = added }
+                }
+                // The owner has spoken again, so there is room to plan for what they said.
+                var budget = stop.budget
+                budget.rounds = min(budget.rounds, WalyAgentLoop.maxRounds - 2)
+                budget.steps = min(budget.steps, WalyAgentLoop.maxSteps - 4)
+                await resume(record, request: request, session: typed.session, roomID: roomID,
+                             projectID: projectID, frame: frame, model: model, waly: waly,
+                             circles: circles + typed.circles, pointedAt: typed.pointedAt ?? pointedAt,
+                             marks: marks + typed.marks, memory: memory, history: stop.history, budget: budget,
+                             ran: stop.ran, wording: words, newRequest: typed.asNewRequest, unread: typed.askAgain)
             }
             WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
             return true
         }
     }
 
-    private static func resume(answer: String, request: String, session: Int, roomID: String, projectID: String,
+    private static func resume(_ answer: WalyStepRecord, request: String, session: Int, roomID: String, projectID: String,
                                frame: FrameModel, model: WorkspaceModel, waly: WalyController,
                                circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                                memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
-                               ran: [WalyAgentStep] = []) async {
+                               ran: [WalyAgentStep], wording: String,
+                               newRequest: (@MainActor () async -> Void)? = nil,
+                               unread: (@MainActor () -> Void)? = nil) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
-                      marks: marks, memory: memory, history: history + [WalyAgentLoop.answerRecord(answer)],
-                      budget: budget, ran: ran)
+                      marks: marks, memory: memory, history: history + [answer],
+                      budget: budget, ran: ran, wording: wording, newRequest: newRequest, unread: unread)
     }
 
     /// Says what the request changed. The summary stays with this job after the figure has moved on.

@@ -25,6 +25,10 @@ public struct WalyAgentStop: Equatable, Sendable {
         case taskFailed
         case cancelled
         case waiting(question: String, answers: [String])
+        /// The owner's words were not about the question: send them as a request of their own.
+        case newRequest
+        /// The planner gave nothing back for the owner's words. Nothing ran.
+        case replyUnread
     }
 
     public var kind: Kind
@@ -69,10 +73,39 @@ public enum WalyAgentLoop {
         return true
     }
 
-    private static let answerPrefix = "Owner answered: "
+    private nonisolated static let answerPrefix = "Owner answered: "
+    private nonisolated static let replyPrefix = "The owner replied to your question in their own words"
+
+    /// Sent in `check` with the first plan after a typed or spoken reply. The web app allows 500 characters.
+    public static let replyQuestion = "The last history line is the owner's reply to your question. Decide what it means. A bare refusal (no, nah, leave it, stop) ends the whole request, whatever you asked: no change, done=true, even with parts unbuilt. An answer or changed answer: plan all still owed, as the reply changes it. A question about your question: answer, then ask again, changing nothing. A reply that neither answers nor declines your question but asks for something else: say null, no steps, done=false, requestType answer."
+
+    /// The history line for words typed or spoken while the question was showing. The planner reads
+    /// what they mean; the app does not.
+    public nonisolated static func replyRecord(_ reply: String, question: String, offered: [String]) -> WalyStepRecord {
+        let choices = zip("ABCDEFGH", offered).map { "\($0)) “\($1)”" }.joined(separator: ", ")
+        let detail = "\(replyPrefix): “\(capped(reply, 4_000))”. Your question was “\(capped(question, 200))”"
+            + (choices.isEmpty ? "." : ", offering \(choices).")
+        return WalyStepRecord(tool: "ask", ok: true, detail: detail)
+    }
+
+    /// The offered answer the reply names, word for word or by its letter (A is the first). Anything
+    /// else is for the planner.
+    public nonisolated static func offeredAnswer(_ reply: String, in offered: [String]) -> Int? {
+        func plain(_ text: String) -> String {
+            text.lowercased().replacingOccurrences(of: "’", with: "'")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+        }
+        let said = plain(reply)
+        guard !said.isEmpty else { return nil }
+        if let index = offered.firstIndex(where: { plain($0) == said }) { return index }
+        guard said.count == 1, let letter = said.first?.asciiValue, letter >= 97 else { return nil }
+        let index = Int(letter) - 97
+        return offered.indices.contains(index) ? index : nil
+    }
 
     /// The history line for the button the owner pressed.
-    public static func answerRecord(_ answer: String) -> WalyStepRecord {
+    public nonisolated static func answerRecord(_ answer: String) -> WalyStepRecord {
         WalyStepRecord(tool: "ask", ok: true, detail: answerPrefix + answer)
     }
 
@@ -111,6 +144,15 @@ public enum WalyAgentLoop {
         var pendingCheck: String?
         var ran = earlier
         var owed: [OwedStep] = []
+        // The owner has just answered: with a button, or in their own words.
+        let replied = history.last.map { $0.tool == "ask" && $0.detail.hasPrefix(replyPrefix) } ?? false
+        let answered = replied || history.last.map { $0.tool == "ask" && $0.detail.hasPrefix(answerPrefix) } ?? false
+        // True until the first plan after that answer is accepted.
+        var fresh = answered
+        // The plan held back while the planner is asked about work it planned again.
+        var held: WalyStepPlan?
+        var again = Repeats()
+        if replied { pendingCheck = replyQuestion }
         func stop(_ kind: WalyAgentStop.Kind) -> WalyAgentStop {
             WalyAgentStop(kind: kind, history: history, budget: budget, ran: ran)
         }
@@ -129,13 +171,35 @@ public enum WalyAgentLoop {
             let check = pendingCheck
             pendingCheck = nil
             let project = snapshot()
-            let planned = await plan(request, project, history, check)
+            let answer = await plan(request, project, history, check)
             guard stillWanted() else { return stop(.cancelled) }
-            guard var planned else {
-                return stop(history.isEmpty && budget.steps == 0 ? .taskFailed : .finished)
+            var planned: WalyStepPlan
+            if let first = held {
+                // That round only says which of the repeats the owner wants. The plan itself stands.
+                held = nil
+                planned = first
+                again = again.confirmed(by: answer?.steps ?? [], in: &planned, ran: earlier, identity: identity)
+            } else {
+                guard let answer else {
+                    if replied, fresh { return stop(.replyUnread) }
+                    return stop(history.isEmpty && budget.steps == 0 ? .taskFailed : .finished)
+                }
+                planned = answer
+                // A reply with no steps and nothing to wait for is how the planner says it is something else.
+                if replied, fresh, planned.steps.isEmpty, !planned.done { return stop(.newRequest) }
+                // "Add another one" asks for finished work again. The planner had the answer, so ask it.
+                if fresh, budget.rounds < maxRounds {
+                    again = repeats(in: planned, snapshot: project, ran: earlier, circled: circled, identity: identity)
+                    if !again.isEmpty {
+                        held = planned
+                        pendingCheck = again.question
+                        continue
+                    }
+                }
             }
             switch WalyPlanReview.review(planned, snapshot: project, history: history, ran: ran, circled: circled,
-                                         identity: identity, mayRetry: !corrected && budget.rounds < maxRounds) {
+                                         identity: identity, mayRetry: !corrected && budget.rounds < maxRounds,
+                                         mayEdit: again.originals) {
             case .run(let reviewed):
                 planned = reviewed
             case .planAgain(let question):
@@ -143,6 +207,16 @@ public enum WalyAgentLoop {
                 pendingCheck = question
                 continue
             }
+            // A reply that leads to no work may have declined it, and what was declined is not owed.
+            if replied, fresh, planned.done,
+               !planned.steps.contains(where: { WalyAgentStep.changeTools.contains($0.tool) || $0.tool == "ask" }) {
+                checked = true
+                if planned.say == nil, planned.steps.isEmpty,
+                   !history.contains(where: { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }) {
+                    planned.say = "Okay, I haven't changed anything."
+                }
+            }
+            fresh = false
             // A completeness round with nothing left to do has nothing new to say.
             if let text = planned.say, !(check == completenessQuestion && planned.steps.isEmpty) {
                 say(text)
@@ -162,7 +236,10 @@ public enum WalyAgentLoop {
                 }
                 guard stillWanted() else { return stop(.cancelled) }
                 // A finished screen is not added again when the planner repeats the whole plan.
-                if alreadyFinished(step, ran: ran) { continue }
+                if alreadyFinished(step, ran: ran) {
+                    guard let index = again.steps.firstIndex(where: { alreadyFinished(step, ran: [$0]) }) else { continue }
+                    again.steps.remove(at: index)
+                }
                 let index = match(step, in: &owed, claimed: &claimed, identity: identity, updateBrief: false)
                 // Failed twice already. A different change still runs; the same one is left and named.
                 if owed[index].failures >= 2 {
@@ -304,6 +381,82 @@ public enum WalyAgentLoop {
                 return false
             }
         }
+    }
+
+    /// Finished work, and originals of options, that a plan would run again or change. Each is left
+    /// out unless the planner, asked about it, says the owner's answer wants it.
+    private struct Repeats {
+        /// Where each one sits in the plan.
+        var indices: [Int] = []
+        var names: [String] = []
+        /// Finished steps the owner does want again, and originals they do want changed.
+        var steps: [WalyAgentStep] = []
+        var originals: Set<String> = []
+        /// Screens with options from before the question.
+        var protected: Set<String> = []
+        var circled: [String] = []
+        var isEmpty: Bool { indices.isEmpty }
+        var question: String {
+            "Your plan has steps that repeat finished work, or change a screen you made options of: \(capped(names.joined(separator: ", "), 150)). The owner's last answer decides. Return only those of these steps that the answer asks for, again or on the original. If it asks for none, return no steps."
+        }
+
+        func edited(by step: WalyAgentStep, identity: (String) -> String) -> [String] {
+            switch step {
+            case .editScreen(let id, _) where protected.contains(identity(id)): [identity(id)]
+            case .editElement: circled.map(identity).filter(protected.contains)
+            default: []
+            }
+        }
+
+        @MainActor
+        func confirmed(by answer: [WalyAgentStep], in plan: inout WalyStepPlan, ran: [WalyAgentStep],
+                       identity: @MainActor (String) -> String) -> Repeats {
+            var kept = self
+            var offered = answer
+            for index in indices {
+                let step = plan.steps[index]
+                // The same step, or the same kind of step on the same thing, or newly worded work.
+                let match = offered.firstIndex(of: step) ?? offered.firstIndex { other in
+                    guard other.tool == step.tool else { return false }
+                    return switch (step, other) {
+                    case (.editScreen(let id, _), .editScreen(let next, _)),
+                         (.variations(let id, _, _), .variations(let next, _, _)): identity(id) == identity(next)
+                    default: !plan.steps.contains(other)
+                    }
+                }
+                guard let match else { continue }
+                let wanted = offered.remove(at: match)
+                plan.steps[index] = wanted
+                if WalyAgentLoop.alreadyFinished(wanted, ran: ran) { kept.steps.append(wanted) }
+                kept.originals.formUnion(edited(by: wanted, identity: identity))
+            }
+            return kept
+        }
+    }
+
+    private static func repeats(in plan: WalyStepPlan, snapshot: String, ran: [WalyAgentStep], circled: [String],
+                                identity: @MainActor (String) -> String) -> Repeats {
+        var found = Repeats()
+        found.circled = circled
+        for case .variations(let id, _, _) in ran { found.protected.insert(identity(id)) }
+        let screens = Dictionary(WalyPlanReview.screenNames(in: snapshot).map { (identity($0.key), $0.value) }) { first, _ in first }
+        func screen(_ id: String) -> String { screens[identity(id)] ?? id }
+        for (index, step) in plan.steps.enumerated() {
+            let edited = found.edited(by: step, identity: identity)
+            guard alreadyFinished(step, ran: ran) || !edited.isEmpty else { continue }
+            found.indices.append(index)
+            let target: String = switch step {
+            case .editScreen(let id, _), .variations(let id, _, _): screen(id)
+            case .createScreen(let brief, let title), .writeDoc(let brief, let title),
+                 .makeBoard(let brief, let title), .designFlow(let brief, let title, _, _, _):
+                title ?? WalyResultSummary.gist(brief)
+            case .draw(let brief): WalyResultSummary.gist(brief)
+            default: edited.first.map(screen) ?? "that"
+            }
+            let name = "\(step.tool) “\(target)”"
+            if !found.names.contains(name) { found.names.append(name) }
+        }
+        return found
     }
 
     private static func skipped(_ step: WalyAgentStep, identity: @MainActor (String) -> String) -> String {

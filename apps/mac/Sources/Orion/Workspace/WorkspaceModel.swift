@@ -87,6 +87,9 @@ final class WorkspaceModel {
         let answer: @MainActor (Int) async -> Void
         /// Answers beyond the first two.
         var others: [(title: String, choose: @MainActor (Int) async -> Void)] = []
+        /// Set on the planner's own questions: typed or spoken words resume that request.
+        /// Without it, only words that name a button count as an answer.
+        var resume: (@MainActor (WalyTypedReply) async -> Void)?
 
         init(message: String, button: String, decline: String = "Just answer",
              accept: @escaping @MainActor (Int) async -> Void,
