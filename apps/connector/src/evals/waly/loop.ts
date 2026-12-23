@@ -20,7 +20,9 @@ export interface TurnResult {
   chooser: { run: TaskRun; action: WalyActionResult | null } | null;
   performed: Performed[];
   said: string[];
-  end: "finished" | "waiting" | "cancelled" | "taskFailed" | "routed";
+  end: "finished" | "waiting" | "cancelled" | "taskFailed" | "routed" | "replyUnread";
+  /** The typed or spoken reply was about something else, and went on as a request of its own. */
+  newRequest?: boolean;
   question: string | null;
   /** The end-of-request line. Null when the app has nothing to say about the work. */
   result: string | null;
@@ -46,17 +48,19 @@ export class WalyLoop {
   /**
    * `script` plays recorded plans instead of asking the provider, to set up an earlier turn.
    * `opening` plays recorded plans first and then asks the provider, to start this turn a set way.
-   * `answer` presses the button for a question Waly asks, once.
+   * `answer` presses the button for a question Waly asks, once. `reply` types or speaks to it instead.
    */
-  async turn(request: string, options: { script?: Script; opening?: Script; answer?: string } = {}): Promise<TurnResult> {
+  async turn(request: string, options: { script?: Script; opening?: Script; answer?: string; reply?: string } = {}): Promise<TurnResult> {
     const before = this.world.performed.length;
     const result: TurnResult = {
       request, route: "agent", plans: [], chooser: null, performed: [], said: [], end: "finished", question: null, result: null,
+      newRequest: false,
     };
     const script = options.script ? [...options.script] : null;
     const opening = [...options.opening ?? []];
     const circled = this.world.circledScreens();
     let answer = options.answer;
+    let reply = options.reply;
     this.send({ turn: { request, circled } });
     for (;;) {
       const message = await this.next();
@@ -84,13 +88,23 @@ export class WalyLoop {
         result.plans.push(plan);
         this.send({ plan: plan.payload });
       } else {
-        result.end = message.end as TurnResult["end"];
         result.said.push(...message.said as string[]);
+        if (message.end === "newRequest") {
+          result.newRequest = true;
+          this.send({ turn: { request: options.reply, circled } });
+          continue;
+        }
+        result.end = message.end as TurnResult["end"];
         result.question = message.question as string | undefined ?? null;
         result.result = message.result as string | null ?? null;
         if (result.end === "waiting" && answer) {
           this.send({ turn: { request, circled, resume: message.history as StepRecord[], answer } });
           answer = undefined;
+          continue;
+        }
+        if (result.end === "waiting" && reply) {
+          this.send({ turn: { request, circled, resume: message.history as StepRecord[], reply } });
+          reply = undefined;
           continue;
         }
         break;

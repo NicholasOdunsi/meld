@@ -11,6 +11,9 @@ import OrionAppCore
 //   out  {"need": "perform", "step": {…}}           in  {"effect": "ok", "detail": …, "name": …}
 //   out  {"end": "finished", "result": …, …}
 //
+// A question is carried on with {"turn": {"request": …, "resume": history, "answer": button}}, or with
+// "reply": words typed or spoken instead.
+//
 // Not covered, because it lives in the app target: capturing circles, the pane layout, polling, and
 // the handlers that queue docs and designs. The eval stands in for those (world.ts).
 
@@ -110,6 +113,8 @@ func effect(_ body: [String: Any]) -> WalyStepEffect {
 }
 
 var lastRan: [WalyAgentStep] = []
+/// The question Waly is showing, with its buttons.
+var asked: (question: String, buttons: [String]) = ("", [])
 
 @MainActor
 func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
@@ -125,6 +130,14 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
         WalyStepRecord(tool: string($0["tool"]) ?? "", ok: $0["ok"] as? Bool ?? false, detail: string($0["detail"]) ?? "")
     }
     if let answer = string(turn["answer"]) { history.append(WalyAgentLoop.answerRecord(answer)) }
+    // What WalyAgent does with words typed or spoken while the question is showing.
+    if let reply = string(turn["reply"]) {
+        if let picked = WalyAgentLoop.offeredAnswer(reply, in: asked.buttons) {
+            history.append(WalyAgentLoop.answerRecord(asked.buttons[picked]))
+        } else {
+            history.append(WalyAgentLoop.replyRecord(reply, question: asked.question, offered: asked.buttons))
+        }
+    }
     let stop = await WalyAgentLoop.run(
         request: request,
         snapshot: { snapshot(ask(["need": "snapshot"]), recent: memory.recent(projectID: project)) },
@@ -158,9 +171,12 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
         end["end"] = "waiting"
         end["question"] = question
         end["answers"] = answers
+        asked = (question, [answers.first ?? "OK", answers.dropFirst().first ?? "Something else"] + answers.dropFirst(2))
+    case .newRequest: end["end"] = "newRequest"
+    case .replyUnread: end["end"] = "replyUnread"
     }
     // Same as WalyAgent.remember: the request's words and tool names, nothing Waly said.
-    if stop.kind != .taskFailed, !stop.history.isEmpty {
+    if stop.kind != .taskFailed, stop.kind != .newRequest, stop.kind != .replyUnread, !stop.history.isEmpty {
         let did = stop.history.map { $0.ok ? $0.tool : "\($0.tool) failed" }.joined(separator: ", ")
         memory.record(projectID: project, request: request, did: did)
     }

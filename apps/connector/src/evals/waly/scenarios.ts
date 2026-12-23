@@ -22,6 +22,8 @@ export interface Scenario {
   opening?: Script;
   /** The button pressed if Waly asks something. */
   answer?: string;
+  /** What is typed or spoken instead of pressing a button. */
+  reply?: string;
   /** Did the owner get what they asked for? */
   want: Check;
   /** For a request Waly has no tool for: did it at least own up? */
