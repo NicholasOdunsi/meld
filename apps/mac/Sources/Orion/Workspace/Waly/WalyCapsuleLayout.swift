@@ -84,8 +84,13 @@ enum WalyCapsuleLayout: Equatable {
     static let inset: CGFloat = 14
     /// The space between a box's edge and the text in it.
     static let boxPadding: CGFloat = 12
-    /// The widest one of the owner's messages gets before it wraps.
-    static let bubbleWidth: CGFloat = 264
+    /// The space between an answer's highlight and its letter.
+    static let answerPadding: CGFloat = 8
+    static func answerLetter(_ index: Int) -> String { String(UnicodeScalar(UInt8(ascii: "A") + UInt8(index % 26))) }
+    /// The widest a message bubble gets in a capsule of this width, so that room is left on the other side.
+    static func bubbleWidth(in width: CGFloat) -> CGFloat { floor((width - 2 * inset) * 0.83) }
+    /// How much of the accent is mixed into the black behind the owner's words. White must stay easy to read.
+    static let ownBubbleOpacity = 0.4
     /// The name and the live words are 15, everything else that is read is 14, small labels are 12.
     /// Messages are regular; names of things and answers are medium; Waly's question is semibold.
     static let titleFont = Font.system(size: 15, weight: .semibold)
