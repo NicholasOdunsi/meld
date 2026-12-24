@@ -153,7 +153,8 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
         history: history,
         // The app keeps these with the question it asked, and reads circled screens from the circle's ids.
         ran: turn["resume"] == nil ? [] : lastRan,
-        circled: turn["circled"] as? [String] ?? []
+        circled: turn["circled"] as? [String] ?? [],
+        isReply: turn["isReply"] as? Bool ?? false
     )
     lastRan = stop.ran
     var end: [String: Any] = [

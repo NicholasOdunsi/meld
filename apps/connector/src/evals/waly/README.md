@@ -18,6 +18,9 @@ Options: `--runs`, `--parallel` (3), `--out` (`.context/waly-eval`, from where y
 `--resume`, which keeps saved results, scores them again and runs only what's missing. Set
 `WALY_EVAL_PROVIDER=claude` to use Claude instead of Codex.
 
+To leave Orion's sign-in and managed CLI alone, set `WALY_EVAL_PROVIDER=claude` and
+`WALY_EVAL_CLAUDE="$(which claude)"`. The run then uses your shell's own Claude login.
+
 ## What is real
 
 - The checks made on your words before any model sees them, the project snapshot, the plan → act loop,

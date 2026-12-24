@@ -179,6 +179,14 @@ struct WalyOwnerReplyTests {
         #expect(outcome.said == ["Sure. \(unchanged)"])
     }
 
+    /// It did what was said yes to, so there is nothing to own up to.
+    @Test func aPaneOpenedOnAYesIsNotCalledNothing() async {
+        let outcome = await run([plan([.open(.browser)]), plan([checkout])], history: chosen("Yes"))
+        #expect(outcome.performed == [.open(.browser)])
+        #expect(outcome.said.isEmpty)
+        #expect(outcome.checks.count == 1)
+    }
+
     @Test func aRepeatOfFinishedWorkThatIsNotWantedEndsTheRequest() async {
         let outcome = await run([plan([pricing], done: false), plan([]), plan([checkout])],
                                 history: built + typed("nah leave it"), ran: [pricing])

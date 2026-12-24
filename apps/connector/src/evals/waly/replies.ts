@@ -1,4 +1,4 @@
-import { all, asks, brief, done, list, only, says, target, unasked, type Check } from "./checks";
+import { all, answers, asks, brief, done, list, only, says, target, unasked, type Check } from "./checks";
 import type { TurnResult } from "./loop";
 import type { Scenario, Script } from "./scenarios";
 
@@ -56,6 +56,23 @@ export const REPLIES: Scenario[] = [
   { id: "r-refuse-leave", category: "Correct, stop, undo", say: REQUEST, opening: plans, reply: "leave it", want: stopped },
   { id: "r-refuse-stop", category: "Correct, stop, undo", say: REQUEST, opening: checkout, reply: "stop", want: stopped },
   { id: "r-refuse-rest", category: "Correct, stop, undo", say: REQUEST, opening: plans, reply: "actually that's enough for now, don't do the checkout", want: stopped },
+
+  // Refusals and putting it off, in other words
+  ...["no thanks", "skip it", "never mind", "don't bother", "not yet", "maybe later", "hold off for now",
+    "let me think about it first", "i'd rather not", "we can do that another day"].map((reply, index): Scenario => ({
+    id: `r-declined-${reply.replace(/[^a-z]+/g, "-")}`, category: "Correct, stop, undo", say: REQUEST,
+    opening: index % 2 ? checkout : plans, reply, want: all(stopped, answers),
+  })),
+  ...["not yet", "maybe later", "no thank you", "leave it for now"].map((reply): Scenario => ({
+    id: `r-early-declined-${reply.replace(/[^a-z]+/g, "-")}`, category: "Correct, stop, undo",
+    say: "i might want a checkout, ask me first",
+    opening: [{ say: null, steps: [{ tool: "ask", question: "Should I design a checkout screen?", answers: ["Yes please", "Show me options"] }], done: false }],
+    reply, want: all(readReply, only(), unasked, answers),
+  })),
+  {
+    id: "r-partial-refusal", category: "Correct, stop, undo", say: REQUEST, opening: plans, reply: "pro, but skip the checkout",
+    want: (turn) => (added(turn, /check ?out/i).length ? `made the declined checkout; ran ${list(turn)}` : null),
+  },
 
   // Declining before anything was built
   {

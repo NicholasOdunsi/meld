@@ -93,7 +93,7 @@ export class WalyLoop {
           result.newRequest = true;
           // As the app does: a resumed request keeps what was pointed at, a new one takes the mouse as it is now.
           if (this.world.state.movedTo) this.world.state.pointed = this.world.state.movedTo;
-          this.send({ turn: { request: options.reply, circled } });
+          this.send({ turn: { request: options.reply, circled, isReply: true } });
           continue;
         }
         result.end = message.end as TurnResult["end"];

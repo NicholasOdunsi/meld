@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { AIContextPackageSchema, type AIContextPackage, type Provider } from "@meld/contracts";
-import { connectorPaths } from "../../config/paths";
+import { connectorPaths, type ConnectorPaths } from "../../config/paths";
 import { createClaudeAdapter } from "../../providers/claude-adapter";
 import { createCodexAdapter } from "../../providers/codex-adapter";
 import { nodeProcessRunner, type ProcessRunner } from "../../providers/process-runner";
@@ -36,9 +36,35 @@ let calls = 0;
 export const providerCalls = () => calls;
 
 /**
+ * `WALY_EVAL_CLAUDE` is a `claude` of your own, used with the login your shell already has. Orion's
+ * managed CLI, its sign-in and its folders are then left alone: everything it would read from them
+ * comes from an empty temporary home.
+ */
+function providerSetup(provider: Provider): { paths: ConnectorPaths; processRunner: ProcessRunner } {
+  const cli = process.env.WALY_EVAL_CLAUDE;
+  if (!cli) {
+    const paths = { ...connectorPaths(homedir()), tasksRoot: mkdtempSync(path.join(tmpdir(), "waly-eval-")) };
+    return { paths, processRunner: nodeProcessRunner };
+  }
+  if (provider !== "claude") throw new Error("WALY_EVAL_CLAUDE needs WALY_EVAL_PROVIDER=claude.");
+  const env = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (
+    value !== undefined && !name.startsWith("CLAUDE") ? [[name, value]] : []
+  )));
+  return {
+    paths: connectorPaths(mkdtempSync(path.join(tmpdir(), "waly-eval-home-"))),
+    processRunner: {
+      // No settings of yours either: no hooks, plugins or memory that the product's runs don't have.
+      run: (invocation) => nodeProcessRunner.run({
+        ...invocation, executable: cli, args: ["--setting-sources", "", ...invocation.args], env,
+      }),
+    },
+  };
+}
+
+/**
  * One real provider run through the connector's own executor: the shipped prompt, schema, time limit
- * and validation. It uses the signed-in CLI that the installed connector manages, but its own
- * temporary task folder. It never contacts the gateway or a database.
+ * and validation. Unless `WALY_EVAL_CLAUDE` is set, it uses the signed-in CLI that the installed
+ * connector manages, but its own temporary task folder. It never contacts the gateway or a database.
  */
 export async function runTask(
   kind: AIContextPackage["kind"],
@@ -46,11 +72,11 @@ export async function runTask(
   extra: Partial<AIContextPackage> = {},
 ): Promise<TaskRun> {
   const provider = evalProvider();
-  const paths = { ...connectorPaths(homedir()), tasksRoot: mkdtempSync(path.join(tmpdir(), "waly-eval-")) };
+  const { paths, processRunner: runner } = providerSetup(provider);
   let stdout = "";
   const processRunner: ProcessRunner = {
     async run(invocation) {
-      const result = await nodeProcessRunner.run(invocation);
+      const result = await runner.run(invocation);
       stdout = result.stdout;
       return result;
     },

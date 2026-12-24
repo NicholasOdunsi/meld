@@ -281,7 +281,8 @@ public enum WalyAgentLoop {
                 // Nothing to wait for and nothing to do, and the confirmation that could add some never came.
                 if unconfirmed, answered { return stop(.answerUnplanned) }
                 let silent = planned.say == nil && !planned.steps.contains { $0.tool == "say" }
-                if silent || !planned.done {
+                let movedPanes = planned.steps.contains { ["open", "close", "focus"].contains($0.tool) }
+                if (silent && !movedPanes) || !planned.done {
                     let any = history.contains { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }
                     planned = adding(any ? "Okay, I haven't done anything else." : "Okay, I haven't changed anything.",
                                      to: planned)
