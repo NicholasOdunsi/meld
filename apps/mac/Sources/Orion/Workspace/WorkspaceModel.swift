@@ -102,18 +102,8 @@ final class WorkspaceModel {
         }
     }
     var walyQuestion: WalyQuestion?
-    /// An ask from a job that kept going while the owner was speaking. Shown once Waly is free.
-    var pendingWalyQuestion: WalyQuestion?
-
-    /// Moves a queued ask onto the bubble once Waly isn't listening or busy with another request.
-    func presentPendingWalyQuestion(state: WalyState) {
-        guard let pending = pendingWalyQuestion else { return }
-        guard !state.isListening, state != .thinking, state != .working, state != .needsYou else { return }
-        guard walyQuestion == nil else { return }
-        walyQuestion = pending
-        pendingWalyQuestion = nil
-        if waly?.text == pending.message { waly = nil }
-    }
+    /// Asks from jobs that kept going while the owner was busy, oldest first. Each is shown once Waly is free.
+    var pendingWalyQuestions: [WalyQuestion] = []
     struct DocUndo {
         let previous: WorkspaceDocuments.Entry
         let applied: WorkspaceDocuments.Entry

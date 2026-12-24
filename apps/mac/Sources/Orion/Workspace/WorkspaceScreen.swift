@@ -95,17 +95,7 @@ struct WorkspaceScreen: View {
                 controller: waly,
                 tap: { if !frame.isShowingDialog { waly.tap() } },
                 // esc reaches Waly even when a pane (web view, Docs text, address field) has focus.
-                escape: {
-                    if !frame.isShowingDialog, waly.collapse() { return true }
-                    // A pill fading while Waly rests isn't worth taking esc from the focused pane.
-                    guard !frame.isShowingDialog,
-                          showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble
-                            || waly.prompt != nil else { return false }
-                    let wasListening = waly.state.isListening
-                    waly.cancel()
-                    if !wasListening { model.dismissWalyActions() }
-                    return true
-                }
+                escape: { !frame.isShowingDialog && Self.escape(model: model, waly: waly) }
             )
             .allowsHitTesting(false)
         }
@@ -213,6 +203,24 @@ struct WorkspaceScreen: View {
         }
     }
 
+    /// esc, when it is Waly's to take. Dismissing a question brings in one that was waiting for it.
+    @MainActor
+    static func escape(model: WorkspaceModel, waly: WalyController) -> Bool {
+        if waly.collapse() { return true }
+        let actions = showsActionLayer(
+            stagedLink: model.stagedLink != nil, developmentSetup: model.developmentSetup != nil,
+            websiteBuild: model.websiteBuild != nil, docUndo: model.walyDocUndo != nil)
+        // A pill fading while Waly rests isn't worth taking esc from the focused pane.
+        guard actions || waly.state.isVisible || waly.reply?.style == .bubble || waly.prompt != nil else { return false }
+        let wasListening = waly.state.isListening
+        waly.cancel()
+        if !wasListening {
+            model.dismissWalyActions()
+            presentPendingQuestion(model: model, waly: waly, state: waly.state)
+        }
+        return true
+    }
+
     /// What Waly does with words that were typed or said. Static so tests drive the same path as the view.
     @MainActor
     static func connectSending(_ controller: WalyController, frame: FrameModel) {
@@ -238,7 +246,7 @@ struct WorkspaceScreen: View {
                     asked.answers[picked].choose()
                 } else {
                     await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
-                                       session: session, model: model, project: project)
+                                       session: session, model: model, project: project, isReply: true)
                 }
                 return
             }
@@ -252,7 +260,8 @@ struct WorkspaceScreen: View {
                 asNewRequest: { [weak controller] in
                     guard let controller else { return }
                     await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
-                                       session: session, model: model, project: project, gathered: gathered)
+                                       session: session, model: model, project: project, gathered: gathered,
+                                       isReply: true)
                 }))
         }
     }
@@ -296,11 +305,12 @@ struct WorkspaceScreen: View {
         return WalyGathered(captured: captured, pointed: pointed)
     }
 
-    /// Words that are a request of their own.
+    /// Words that are a request of their own. `isReply` says they were typed or spoken to a question.
     @MainActor
     private static func receive(_ transcript: String, strokes: [[CGPoint]], frame: FrameModel,
                                 controller: WalyController, session: Int, model: WorkspaceModel,
-                                project: FrameProject, gathered given: WalyGathered? = nil) async {
+                                project: FrameProject, gathered given: WalyGathered? = nil,
+                                isReply: Bool = false) async {
         let intent = WalyIntent.parse(transcript)
         let spoken = intent.rest
         if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
@@ -360,7 +370,7 @@ struct WorkspaceScreen: View {
                 let handled = await WalyAgent.run(
                     request: transcript, session: session, roomID: roomID, projectID: project.id,
                     frame: frame, model: model, waly: controller, circles: circles,
-                    pointedAt: pointed?.circle, marks: marks)
+                    pointedAt: pointed?.circle, marks: marks, isReply: isReply)
                 guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                       frame.currentProject?.id == project.id else { return }
                 // The planner chose, finished, or asked its own question about
@@ -614,7 +624,7 @@ struct WorkspaceScreen: View {
             Task { await waly.expandChat(focus: false) }
             return
         }
-        model.pendingWalyQuestion = question
+        model.pendingWalyQuestions.append(question)
         if model.waly == nil {
             model.waly = WalyReply(text: question.message, style: .bubble)
         }
@@ -624,10 +634,10 @@ struct WorkspaceScreen: View {
     /// A background job's question uses the same chat path as `offer()`.
     @MainActor
     static func presentPendingQuestion(model: WorkspaceModel, waly: WalyController, state: WalyState) {
-        guard let pending = model.pendingWalyQuestion else { return }
+        guard let pending = model.pendingWalyQuestions.first else { return }
         guard !state.isListening, state != .thinking, state != .working, state != .needsYou else { return }
         guard model.walyQuestion == nil else { return }
-        model.pendingWalyQuestion = nil
+        model.pendingWalyQuestions.removeFirst()
         if model.waly?.text == pending.message { model.waly = nil }
         offer(pending, model: model, waly: waly, session: waly.session)
     }

@@ -11,7 +11,8 @@ enum WalyAgent {
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
                     budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = [], wording: String? = nil,
                     newRequest: (@MainActor () async -> Void)? = nil,
-                    askAgain: (@MainActor () -> Void)? = nil) async -> Bool {
+                    askAgain: (@MainActor () -> Void)? = nil,
+                    isReply: Bool = false) async -> Bool {
         waly.noteRun(session)
         defer { waly.endRun(session) }
         // What a builder is told the owner said: the request, and any later words of theirs.
@@ -55,7 +56,8 @@ enum WalyAgent {
             ran: ran,
             circled: WalyDesign.selectedScreens(circles: circles.isEmpty ? pointedAt.map { [$0] } ?? [] : circles,
                                                 screens: frame.visibleStream?.screens ?? []).map(\.id),
-            identity: { screen($0, in: frame.visibleStream?.screens ?? [])?.id.lowercased() ?? $0.lowercased() }
+            identity: { screen($0, in: frame.visibleStream?.screens ?? [])?.id.lowercased() ?? $0.lowercased() },
+            isReply: isReply
         )
         switch stop.kind {
         case .taskFailed:
