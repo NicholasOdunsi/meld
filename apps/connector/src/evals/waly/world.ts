@@ -17,6 +17,9 @@ export interface WorldState {
   circled: string[];
   /** What the circle caught: an element in a design screen or the live site, or one in a Build preview. */
   mark: "live" | "build" | null;
+  /** What the mouse was on when the request was sent, and where it has moved to since. */
+  pointed?: string;
+  movedTo?: string;
   jobs: { title: string; tool: string }[];
   /** The screens a circle is on, when its words don't name them (a circle on one open screen). */
   circledScreens?: string[];
@@ -46,6 +49,7 @@ export class World {
       panes: state.panes.map((tool) => ({ tool, detail: tool === "docs" ? open?.title ?? null : null })),
       focused: state.focused,
       circled: this.circledWords(),
+      pointed: state.pointed ?? null,
       docs: state.docs.map((doc) => ({ ...doc, isOpen: doc.id === state.openDoc })),
       screens: state.screens,
       flows: state.flows,

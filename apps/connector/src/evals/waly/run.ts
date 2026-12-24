@@ -8,6 +8,7 @@ import { evalProvider, providerCalls, ProviderOutage } from "./provider";
 import { report, type Row } from "./report";
 import { FINDINGS } from "./findings";
 import { HELDOUT } from "./heldout";
+import { REPLIES } from "./replies";
 import { SCENARIOS, trailmate, type Scenario } from "./scenarios";
 import { World } from "./world";
 
@@ -36,7 +37,9 @@ async function play(scenario: Scenario, run: number): Promise<Row> {
       const { run: task, action } = await loop.choose(scenario.say);
       return { id: scenario.id, category: scenario.category, run, turn: null, chooser: { ms: task.ms, error: task.error, action }, failure: null, owned: null };
     }
-    const turn: TurnResult = await loop.turn(scenario.say, { opening: scenario.opening, answer: scenario.answer });
+    const turn: TurnResult = await loop.turn(scenario.say, {
+      opening: scenario.opening, answer: scenario.answer, reply: scenario.reply,
+    });
     return {
       id: scenario.id, category: scenario.category, run, turn, chooser: null,
       failure: scenario.want(turn),
@@ -50,7 +53,7 @@ async function play(scenario: Scenario, run: number): Promise<Row> {
 async function main(): Promise<void> {
   execFileSync("swift", ["build", "--package-path", LOOP_PACKAGE], { stdio: ["ignore", "ignore", "inherit"] });
   const pattern = values.only ? new RegExp(values.only, "i") : null;
-  const sets: Record<string, Scenario[]> = { core: SCENARIOS, findings: FINDINGS, heldout: HELDOUT };
+  const sets: Record<string, Scenario[]> = { core: SCENARIOS, findings: FINDINGS, heldout: HELDOUT, replies: REPLIES };
   const scenarios = sets[values.set];
   if (!scenarios) throw new Error(`--set is one of ${Object.keys(sets).join(", ")}.`);
   const chosen = scenarios.filter((item) => !pattern || pattern.test(item.id) || pattern.test(item.category));

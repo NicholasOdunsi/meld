@@ -99,7 +99,8 @@ struct WorkspaceScreen: View {
                     if !frame.isShowingDialog, waly.collapse() { return true }
                     // A pill fading while Waly rests isn't worth taking esc from the focused pane.
                     guard !frame.isShowingDialog,
-                          showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble else { return false }
+                          showsWalyActions || waly.state.isVisible || waly.reply?.style == .bubble
+                            || waly.prompt != nil else { return false }
                     let wasListening = waly.state.isListening
                     waly.cancel()
                     if !wasListening { model.dismissWalyActions() }
@@ -156,253 +157,7 @@ struct WorkspaceScreen: View {
                 return WalyCapturedCircle(circle: captured.circle, png: captured.png, things: captured.things,
                                           taskID: captured.taskID, live: captured.live, pageID: captured.pageID)
             }
-            controller.onSend = { [weak controller] transcript, strokes in
-                guard let controller, let project = frame.currentProject else { return }
-                let session = controller.session
-                let model = frame.workspace(for: project.id)
-                model.walyQuestion = nil
-                controller.clearPrompt()
-                model.walyDocUndo = nil
-                let intent = WalyIntent.parse(transcript)
-                let spoken = intent.rest
-                if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
-                    if model.viewStagedLink() { controller.applyOwned(.done, session: session) }
-                    else {
-                        model.approvalError = "Close a pane to make room for Browser."
-                        controller.applyOwned(.needsYou, session: session)
-                    }
-                    return
-                }
-                if WalyIntent.showsSiteOnCanvas(spoken) {
-                    await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
-                    return
-                }
-                if WalyIntent.startsDevelopmentServer(spoken) {
-                    await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
-                                               startPreview: frame.buildPreview.start)
-                    return
-                }
-                if WalyIntent.explainsRepository(spoken) {
-                    await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
-                                               purpose: .explain, startPreview: frame.buildPreview.start)
-                    return
-                }
-                if spoken.isEmpty, intent.tool != nil, strokes.isEmpty {
-                    await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
-                                          circles: [], extraAttachmentIDs: [])
-                    return
-                }
-                let sentFrom = controller.anchor
-                if controller.ownsFigure(session), let stroke = strokes.first {
-                    let rect = WalyCapture.bounds(of: stroke)
-                    if !rect.isNull { controller.anchor = CGPoint(x: rect.maxX, y: rect.minY) }
-                }
-                await controller.waitForCircles()
-                // Circles were resolved when they were drawn. Capture again only if that never ran.
-                let captured: [WalyCapturedCircle]
-                if !controller.drawnCircles.isEmpty {
-                    captured = controller.drawnCircles
-                } else {
-                    captured = await WalyCapture.circles(for: strokes, model: model).map {
-                        WalyCapturedCircle(circle: $0.circle, png: $0.png, things: $0.things,
-                                           taskID: $0.taskID, live: $0.live, pageID: $0.pageID)
-                    }
-                }
-                let circles = captured.map(\.circle)
-                let marks = captured.compactMap(\.mark)
-                if controller.ownsFigure(session) {
-                    if let target = marks.compactMap(\.target).first {
-                        controller.target = target
-                    } else if let circle = circles.first, let id = circle.screenID {
-                        controller.target = .screen(id: id, circle: circle)
-                    }
-                }
-                // No circle (none drawn, or it missed): "make this blue" means what the cursor was on at the second tap.
-                let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
-                    ? await WalyCapture.pointed(at: sentFrom, model: model) : nil
-                WalyDebugLog.write("send \"\(spoken)\" strokes=\(strokes.count) circles=\(circles.map { "\($0.tool.rawValue):\($0.detail ?? "no detail")" }) pointer=\(pointed?.circle.detail ?? "none")")
-                WalyDevelopment.adoptRunningSite(frame: frame, model: model)
-                let roomID = frame.visibleStream?.roomID
-                let pictures = captured.map(\.png) + [pointed?.png]
-                let send: @MainActor (Int, Bool) async -> Void = { [weak controller, weak model] session, forceChat in
-                    guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
-                    await Self.sendCapturedRequest(transcript, spoken: spoken, frame: frame, controller: controller,
-                                                   session: session, model: model, circles: circles,
-                                                   pointedAt: pointed?.circle, pictures: pictures, forceChat: forceChat)
-                }
-                if let roomID, !spoken.isEmpty, !controller.isStopped(session) {
-                    let preview = model.activeDevelopmentPreview(roomID: roomID)
-                    let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
-                                                docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
-                                                previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
-                                                stagedLink: model.stagedLink, pointedAt: pointed?.circle)
-                    if WalyAgentFlag.isOn() {
-                        let handled = await WalyAgent.run(
-                            request: transcript, session: session, roomID: roomID, projectID: project.id,
-                            frame: frame, model: model, waly: controller, circles: circles,
-                            pointedAt: pointed?.circle, marks: marks)
-                        guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
-                              frame.currentProject?.id == project.id else { return }
-                        // The planner chose, finished, or asked its own question about
-                        // this request. If it failed or timed out, the chooser below
-                        // takes the request instead of a vague catch-all offer.
-                        if handled { return }
-                    }
-                    let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
-                    guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
-                          frame.currentProject?.id == project.id else { return }
-                    // Safety net for a clear "write a doc" request the chooser read as
-                    // screens. Editing the open doc stays the chooser's call.
-                    if choice.buildsScreens, WalyDesign.wantsDocument(spoken) {
-                        await WalyDocuments.write(spoken, edit: false, roomID: roomID, frame: frame,
-                                                  model: model, waly: controller, session: session)
-                        return
-                    }
-                    switch choice {
-                    case .siteToCanvas:
-                        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
-                        return
-                    case .ask:
-                        Self.offer(.init(
-                            message: "Would you like to open the live site on Canvas?", button: "Show the site on Canvas",
-                            accept: { [weak controller, weak model] nextSession in
-                                guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
-                                await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: nextSession)
-                            },
-                            answer: { await send($0, true) }
-                        ), model: model, waly: controller, session: session)
-                        return
-                    case .createScreen(let title, let confirm):
-                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDesign.createScreen(spoken, title: title, roomID: roomID,
-                                                          frame: frame, model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(message: "Would you like me to design a screen on Canvas?",
-                                             button: "Design a screen", accept: design,
-                                             answer: { await send($0, true) }),
-                                       model: model, waly: controller, session: session)
-                        } else { await design(session) }
-                        return
-                    case .createFlow(let title, let confirm):
-                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDesign.generate(spoken, title: title, screen: nil, roomID: roomID,
-                                                      frame: frame, model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(message: "Would you like me to design a flow on Canvas?",
-                                             button: "Design a flow", accept: design,
-                                             answer: { await send($0, true) }),
-                                       model: model, waly: controller, session: session)
-                        } else { await design(session) }
-                        return
-                    case .variations(_, let count, let confirm):
-                        let aimed = circles.isEmpty ? (pointed.map { [$0.circle] } ?? []) : circles
-                        let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
-                        guard let source = screens.first else {
-                            model.dismissWalyActions()
-                            controller.sayOwned(.init(text: "Circle the screen you want options for.", style: .bubble), session: session)
-                            if controller.ownsFigure(session) { controller.showFailure() }
-                            return
-                        }
-                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDesign.variations(spoken, count: count, screen: source, roomID: roomID,
-                                                        frame: frame, model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(message: "Would you like me to make \(count) options next to \(source.name)?",
-                                             button: "Make the options", accept: design,
-                                             answer: { await send($0, true) }),
-                                       model: model, waly: controller, session: session)
-                        } else { await design(session) }
-                        return
-                    case .board(let title, let brief, let confirm):
-                        let layOut: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDesign.board(spoken, title: title, brief: brief, roomID: roomID,
-                                                   frame: frame, model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(
-                                message: "Would you like me to put this on Canvas?",
-                                button: "Put it on Canvas", accept: layOut,
-                                answer: { await send($0, true) }
-                            ), model: model, waly: controller, session: session)
-                        } else { await layOut(session) }
-                        return
-                    case .editScreen(let confirm):
-                        let aimed = circles.isEmpty ? (pointed.map { [$0.circle] } ?? []) : circles
-                        let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
-                        guard !screens.isEmpty else {
-                            model.dismissWalyActions()
-                            controller.sayOwned(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble), session: session)
-                            controller.applyOwned(.needsYou, session: session)
-                            return
-                        }
-                        let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDesign.editScreens(transcript, screens: screens, circles: aimed, roomID: roomID,
-                                                         frame: frame, model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            let several = screens.count > 1
-                            Self.offer(.init(
-                                message: several ? "Would you like me to update \(screens.count) screens?"
-                                    : "Would you like me to update \(screens[0].name)?",
-                                button: several ? "Update the screens" : "Update the screen",
-                                accept: design, answer: { await send($0, true) }),
-                                       model: model, waly: controller, session: session)
-                        } else { await design(session) }
-                        return
-                    case .editElement(let edit, let confirm):
-                        let change: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyElementEditor.perform(edit, marks: marks, session: nextSession, frame: frame,
-                                                            model: model, waly: controller, describe: { await send($0, false) })
-                        }
-                        if confirm {
-                            Self.offer(.init(
-                                message: "Would you like me to change this?",
-                                button: "Change it", accept: change, answer: { await send($0, true) }
-                            ), model: model, waly: controller, session: session)
-                        } else { await change(session) }
-                        return
-                    case .document(let edit, let confirm):
-                        let write: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDocuments.write(spoken, edit: edit, roomID: roomID, frame: frame,
-                                                      model: model, waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(
-                                message: edit ? "Would you like me to revise the open draft?" : "Would you like me to write a new doc?",
-                                button: edit ? "Revise the doc" : "Write a doc", accept: write,
-                                answer: { await send($0, true) }
-                            ), model: model, waly: controller, session: session)
-                        } else { await write(session) }
-                        return
-                    case .draw(let confirm):
-                        let draw: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
-                            guard let controller, let model else { return }
-                            await WalyDrawing.draw(spoken, roomID: roomID, frame: frame, model: model,
-                                                   waly: controller, session: nextSession)
-                        }
-                        if confirm {
-                            Self.offer(.init(
-                                message: "Would you like me to sketch this on Canvas?",
-                                button: "Draw on Canvas", accept: draw, answer: { await send($0, true) }
-                            ), model: model, waly: controller, session: session)
-                        } else { await draw(session) }
-                        return
-                    case .fallback:
-                        break
-                    }
-                }
-                await send(session, false)
-            }
+            Self.connectSending(controller, frame: frame)
         }
         .onChange(of: waly.state) { _, state in
             Self.presentPendingQuestion(model: model, waly: waly, state: state)
@@ -456,6 +211,317 @@ struct WorkspaceScreen: View {
             model.request(tool)
             return .handled
         }
+    }
+
+    /// What Waly does with words that were typed or said. Static so tests drive the same path as the view.
+    @MainActor
+    static func connectSending(_ controller: WalyController, frame: FrameModel) {
+        controller.onSend = { [weak controller] transcript, strokes in
+            guard let controller, let project = frame.currentProject else { return }
+            let session = controller.session
+            let model = frame.workspace(for: project.id)
+            // The question showing when the words were sent, if any.
+            let asked = controller.prompt
+            model.walyQuestion = nil
+            controller.clearPrompt()
+            model.walyDocUndo = nil
+            guard let asked, let question = asked.question else {
+                await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
+                                   session: session, model: model, project: project)
+                return
+            }
+            let picked = WalyAgentLoop.offeredAnswer(transcript, in: asked.answers.map(\.title))
+            // An ordinary question has no request behind it: the named button is pressed, and
+            // anything else is a request of its own.
+            guard let resume = question.resume else {
+                if let picked {
+                    asked.answers[picked].choose()
+                } else {
+                    await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
+                                       session: session, model: model, project: project)
+                }
+                return
+            }
+            let gathered = await Self.gather(WalyIntent.parse(transcript).rest, strokes: strokes,
+                                             controller: controller, session: session, model: model)
+            guard !controller.isStopped(session) else { return }
+            WalyDevelopment.adoptRunningSite(frame: frame, model: model)
+            await resume(WalyTypedReply(
+                text: transcript, picked: picked, circles: gathered.captured.map(\.circle),
+                marks: gathered.captured.compactMap(\.mark), session: session,
+                asNewRequest: { [weak controller] in
+                    guard let controller else { return }
+                    await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
+                                       session: session, model: model, project: project, gathered: gathered)
+                }))
+        }
+    }
+
+    /// What was circled or pointed at as the words were sent.
+    struct WalyGathered {
+        let captured: [WalyCapturedCircle]
+        let pointed: (circle: WalyCircle, png: Data?)?
+    }
+
+    @MainActor
+    private static func gather(_ spoken: String, strokes: [[CGPoint]], controller: WalyController,
+                               session: Int, model: WorkspaceModel) async -> WalyGathered {
+        let sentFrom = controller.anchor
+        if controller.ownsFigure(session), let stroke = strokes.first {
+            let rect = WalyCapture.bounds(of: stroke)
+            if !rect.isNull { controller.anchor = CGPoint(x: rect.maxX, y: rect.minY) }
+        }
+        await controller.waitForCircles()
+        // Circles were resolved when they were drawn. Capture again only if that never ran.
+        let captured: [WalyCapturedCircle]
+        if !controller.drawnCircles.isEmpty {
+            captured = controller.drawnCircles
+        } else {
+            captured = await WalyCapture.circles(for: strokes, model: model).map {
+                WalyCapturedCircle(circle: $0.circle, png: $0.png, things: $0.things,
+                                   taskID: $0.taskID, live: $0.live, pageID: $0.pageID)
+            }
+        }
+        let circles = captured.map(\.circle)
+        if controller.ownsFigure(session) {
+            if let target = captured.compactMap(\.mark).compactMap(\.target).first {
+                controller.target = target
+            } else if let circle = circles.first, let id = circle.screenID {
+                controller.target = .screen(id: id, circle: circle)
+            }
+        }
+        // No circle (none drawn, or it missed): "make this blue" means what the cursor was on at the second tap.
+        let pointed = circles.isEmpty && WalyIntent.refersToSomethingOnScreen(spoken)
+            ? await WalyCapture.pointed(at: sentFrom, model: model) : nil
+        return WalyGathered(captured: captured, pointed: pointed)
+    }
+
+    /// Words that are a request of their own.
+    @MainActor
+    private static func receive(_ transcript: String, strokes: [[CGPoint]], frame: FrameModel,
+                                controller: WalyController, session: Int, model: WorkspaceModel,
+                                project: FrameProject, gathered given: WalyGathered? = nil) async {
+        let intent = WalyIntent.parse(transcript)
+        let spoken = intent.rest
+        if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
+            if model.viewStagedLink() { controller.applyOwned(.done, session: session) }
+            else {
+                model.approvalError = "Close a pane to make room for Browser."
+                controller.applyOwned(.needsYou, session: session)
+            }
+            return
+        }
+        if WalyIntent.showsSiteOnCanvas(spoken) {
+            await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
+            return
+        }
+        if WalyIntent.startsDevelopmentServer(spoken) {
+            await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
+                                       startPreview: frame.buildPreview.start)
+            return
+        }
+        if WalyIntent.explainsRepository(spoken) {
+            await WalyDevelopment.open(frame: frame, model: model, waly: controller, session: session,
+                                       purpose: .explain, startPreview: frame.buildPreview.start)
+            return
+        }
+        if spoken.isEmpty, intent.tool != nil, strokes.isEmpty {
+            await Self.sendToWaly(transcript, frame: frame, waly: controller, session: session, model: model,
+                                  circles: [], extraAttachmentIDs: [])
+            return
+        }
+        let gathered: WalyGathered
+        if let given {
+            gathered = given
+        } else {
+            gathered = await gather(spoken, strokes: strokes, controller: controller, session: session, model: model)
+        }
+        let captured = gathered.captured
+        let pointed = gathered.pointed
+        let circles = captured.map(\.circle)
+        let marks = captured.compactMap(\.mark)
+        WalyDebugLog.write("send \"\(spoken)\" strokes=\(strokes.count) circles=\(circles.map { "\($0.tool.rawValue):\($0.detail ?? "no detail")" }) pointer=\(pointed?.circle.detail ?? "none")")
+        WalyDevelopment.adoptRunningSite(frame: frame, model: model)
+        let roomID = frame.visibleStream?.roomID
+        let pictures = captured.map(\.png) + [pointed?.png]
+        let send: @MainActor (Int, Bool) async -> Void = { [weak controller, weak model] session, forceChat in
+            guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
+            await Self.sendCapturedRequest(transcript, spoken: spoken, frame: frame, controller: controller,
+                                           session: session, model: model, circles: circles,
+                                           pointedAt: pointed?.circle, pictures: pictures, forceChat: forceChat)
+        }
+        if let roomID, !spoken.isEmpty, !controller.isStopped(session) {
+            let preview = model.activeDevelopmentPreview(roomID: roomID)
+            let body = WalyRequest.body(transcript: "", openTools: model.panes.tools, focused: model.focused,
+                                        docsName: model.droppedFile?.lastPathComponent ?? model.docs.current?.title, circles: circles,
+                                        previewPath: preview.flatMap { _ in model.browserPageURL?.path(percentEncoded: true) },
+                                        stagedLink: model.stagedLink, pointedAt: pointed?.circle)
+            if WalyAgentFlag.isOn() {
+                let handled = await WalyAgent.run(
+                    request: transcript, session: session, roomID: roomID, projectID: project.id,
+                    frame: frame, model: model, waly: controller, circles: circles,
+                    pointedAt: pointed?.circle, marks: marks)
+                guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
+                      frame.currentProject?.id == project.id else { return }
+                // The planner chose, finished, or asked its own question about
+                // this request. If it failed or timed out, the chooser below
+                // takes the request instead of a vague catch-all offer.
+                if handled { return }
+            }
+            let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
+            guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
+                  frame.currentProject?.id == project.id else { return }
+            // Safety net for a clear "write a doc" request the chooser read as
+            // screens. Editing the open doc stays the chooser's call.
+            if choice.buildsScreens, WalyDesign.wantsDocument(spoken) {
+                await WalyDocuments.write(spoken, edit: false, roomID: roomID, frame: frame,
+                                          model: model, waly: controller, session: session)
+                return
+            }
+            switch choice {
+            case .siteToCanvas:
+                await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: session)
+                return
+            case .ask:
+                Self.offer(.init(
+                    message: "Would you like to open the live site on Canvas?", button: "Show the site on Canvas",
+                    accept: { [weak controller, weak model] nextSession in
+                        guard let controller, let model, frame.visibleStream?.roomID == roomID else { return }
+                        await WalyDevelopment.showSiteOnCanvas(frame: frame, model: model, waly: controller, session: nextSession)
+                    },
+                    answer: { await send($0, true) }
+                ), model: model, waly: controller, session: session)
+                return
+            case .createScreen(let title, let confirm):
+                let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDesign.createScreen(spoken, title: title, roomID: roomID,
+                                                  frame: frame, model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(message: "Would you like me to design a screen on Canvas?",
+                                     button: "Design a screen", accept: design,
+                                     answer: { await send($0, true) }),
+                               model: model, waly: controller, session: session)
+                } else { await design(session) }
+                return
+            case .createFlow(let title, let confirm):
+                let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDesign.generate(spoken, title: title, screen: nil, roomID: roomID,
+                                              frame: frame, model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(message: "Would you like me to design a flow on Canvas?",
+                                     button: "Design a flow", accept: design,
+                                     answer: { await send($0, true) }),
+                               model: model, waly: controller, session: session)
+                } else { await design(session) }
+                return
+            case .variations(_, let count, let confirm):
+                let aimed = circles.isEmpty ? (pointed.map { [$0.circle] } ?? []) : circles
+                let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
+                guard let source = screens.first else {
+                    model.dismissWalyActions()
+                    controller.sayOwned(.init(text: "Circle the screen you want options for.", style: .bubble), session: session)
+                    if controller.ownsFigure(session) { controller.showFailure() }
+                    return
+                }
+                let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDesign.variations(spoken, count: count, screen: source, roomID: roomID,
+                                                frame: frame, model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(message: "Would you like me to make \(count) options next to \(source.name)?",
+                                     button: "Make the options", accept: design,
+                                     answer: { await send($0, true) }),
+                               model: model, waly: controller, session: session)
+                } else { await design(session) }
+                return
+            case .board(let title, let brief, let confirm):
+                let layOut: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDesign.board(spoken, title: title, brief: brief, roomID: roomID,
+                                           frame: frame, model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(
+                        message: "Would you like me to put this on Canvas?",
+                        button: "Put it on Canvas", accept: layOut,
+                        answer: { await send($0, true) }
+                    ), model: model, waly: controller, session: session)
+                } else { await layOut(session) }
+                return
+            case .editScreen(let confirm):
+                let aimed = circles.isEmpty ? (pointed.map { [$0.circle] } ?? []) : circles
+                let screens = WalyDesign.selectedScreens(circles: aimed, screens: frame.visibleStream?.screens ?? [])
+                guard !screens.isEmpty else {
+                    model.dismissWalyActions()
+                    controller.sayOwned(.init(text: "Circle one design screen on Canvas and tell me what to change.", style: .bubble), session: session)
+                    controller.applyOwned(.needsYou, session: session)
+                    return
+                }
+                let design: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDesign.editScreens(transcript, screens: screens, circles: aimed, roomID: roomID,
+                                                 frame: frame, model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    let several = screens.count > 1
+                    Self.offer(.init(
+                        message: several ? "Would you like me to update \(screens.count) screens?"
+                            : "Would you like me to update \(screens[0].name)?",
+                        button: several ? "Update the screens" : "Update the screen",
+                        accept: design, answer: { await send($0, true) }),
+                               model: model, waly: controller, session: session)
+                } else { await design(session) }
+                return
+            case .editElement(let edit, let confirm):
+                let change: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyElementEditor.perform(edit, marks: marks, session: nextSession, frame: frame,
+                                                    model: model, waly: controller, describe: { await send($0, false) })
+                }
+                if confirm {
+                    Self.offer(.init(
+                        message: "Would you like me to change this?",
+                        button: "Change it", accept: change, answer: { await send($0, true) }
+                    ), model: model, waly: controller, session: session)
+                } else { await change(session) }
+                return
+            case .document(let edit, let confirm):
+                let write: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDocuments.write(spoken, edit: edit, roomID: roomID, frame: frame,
+                                              model: model, waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(
+                        message: edit ? "Would you like me to revise the open draft?" : "Would you like me to write a new doc?",
+                        button: edit ? "Revise the doc" : "Write a doc", accept: write,
+                        answer: { await send($0, true) }
+                    ), model: model, waly: controller, session: session)
+                } else { await write(session) }
+                return
+            case .draw(let confirm):
+                let draw: @MainActor (Int) async -> Void = { [weak controller, weak model] nextSession in
+                    guard let controller, let model else { return }
+                    await WalyDrawing.draw(spoken, roomID: roomID, frame: frame, model: model,
+                                           waly: controller, session: nextSession)
+                }
+                if confirm {
+                    Self.offer(.init(
+                        message: "Would you like me to sketch this on Canvas?",
+                        button: "Draw on Canvas", accept: draw, answer: { await send($0, true) }
+                    ), model: model, waly: controller, session: session)
+                } else { await draw(session) }
+                return
+            case .fallback:
+                break
+            }
+        }
+        await send(session, false)
     }
 
     /// A click on Waly's result opens the screen, doc, or canvas it named.
@@ -543,7 +609,8 @@ struct WorkspaceScreen: View {
                 decline: { choose(question.decline, question.answer) },
                 others: question.others.map { other in
                     WalyController.WalyAnswer(title: other.title) { choose(other.title, other.choose) }
-                })
+                },
+                question: question)
             Task { await waly.expandChat(focus: false) }
             return
         }

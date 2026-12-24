@@ -15,7 +15,8 @@ public enum WalyPlanReview {
     /// `history` is every step tried in this request and `ran` those that worked. `circled` holds the
     /// ids of circled screens, and `identity` turns a screen's key or id into one name for it.
     public static func review(_ plan: WalyStepPlan, snapshot: String, history: [WalyStepRecord], ran: [WalyAgentStep],
-                              circled: [String], identity: (String) -> String, mayRetry: Bool) -> Verdict {
+                              circled: [String], identity: (String) -> String, mayRetry: Bool,
+                              mayEdit: Set<String> = []) -> Verdict {
         var plan = plan
         // A request the planner itself calls work, answered with talk alone, has not been done.
         let tried = history.contains { !["say", "ask", "read_doc"].contains($0.tool) }
@@ -24,7 +25,8 @@ public enum WalyPlanReview {
             return .run(WalyStepPlan(say: nil, steps: [.say(nothingChanged)], done: true, requestType: type))
         }
 
-        let kept = leaveOriginals(&plan, snapshot: snapshot, ran: ran, circled: circled, identity: identity)
+        let kept = leaveOriginals(&plan, snapshot: snapshot, ran: ran, circled: circled, identity: identity,
+                                  mayEdit: mayEdit)
 
         if plan.steps.contains(where: { WalyAgentStep.changeTools.contains($0.tool) }) {
             // Said before anything has run, so it can only be a promise. Each step shows its own progress.
@@ -48,13 +50,16 @@ public enum WalyPlanReview {
     }
 
     /// Options go beside the original, which stays as it is: no edit of that screen or of a circled
-    /// element on it. Returns the line to say when such an edit was left out.
+    /// element on it, unless the owner has since asked for it (`mayEdit`). Returns the line to say when
+    /// such an edit was left out.
     private static func leaveOriginals(_ plan: inout WalyStepPlan, snapshot: String, ran: [WalyAgentStep],
-                                       circled: [String], identity: (String) -> String) -> String? {
+                                       circled: [String], identity: (String) -> String,
+                                       mayEdit: Set<String>) -> String? {
         var originals: [String] = []
         for case .variations(let id, _, _) in ran + plan.steps where !originals.contains(identity(id)) {
             originals.append(identity(id))
         }
+        originals.removeAll(where: mayEdit.contains)
         guard !originals.isEmpty else { return nil }
         let circledOriginals = circled.map(identity).filter(originals.contains)
         var skipped: Set<String> = []

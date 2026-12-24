@@ -173,7 +173,8 @@ struct WalyRound2RegressionTests {
         other.beginSetup { _ in }
         other.prompt = .init(message: "Old", acceptTitle: "Yes", declineTitle: "No", accept: {}, decline: {})
         other.tap()
-        #expect(other.prompt == nil)
+        // A question that is showing stays while the owner speaks their answer.
+        #expect(other.prompt != nil)
     }
 
     @Test func circlesStayOnTheRequestThatDrewThem() async throws {

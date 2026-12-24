@@ -146,6 +146,8 @@ final class WalyController {
         var decline: @MainActor () -> Void
         /// Answers beyond the first two.
         var others: [WalyAnswer] = []
+        /// The question itself, for words typed or spoken instead of a click.
+        var question: WorkspaceModel.WalyQuestion?
 
         var answers: [WalyAnswer] {
             [WalyAnswer(title: acceptTitle, choose: accept), WalyAnswer(title: declineTitle, choose: decline)] + others
@@ -392,6 +394,7 @@ final class WalyController {
     }
 
     func beginSetup(_ operation: @escaping @MainActor (Int) async -> Void) {
+        prompt = nil
         cancel()
         session += 1
         apply(.tap)
@@ -613,8 +616,9 @@ final class WalyController {
     /// Also used when the workspace goes away, so it tears down the microphone
     /// and the cursor even when the state machine has nothing to cancel.
     /// Esc while a job has the bubble cancels that job. A job already moved to the chip keeps going.
+    /// Esc while listening only stops listening: a question that was showing stays.
     func cancel() {
-        prompt = nil
+        if !state.isListening { prompt = nil }
         prepareClose?.cancel()
         prepareClose = nil
         let ending = session
@@ -815,7 +819,6 @@ final class WalyController {
         stopSpeaking?() // The microphone must not hear Waly. The earlier request keeps its tracker.
         session += 1
         clearStrokes()
-        prompt = nil
         apply(.tap)
         anchor = pointer
         reply = nil
@@ -889,7 +892,8 @@ final class WalyController {
         collapse()
         beginSession()
         let session = session
-        if let question = takePendingQuestion?() ?? takeQueuedQuestion() {
+        // One question at a time: its words and its buttons must be the same one's.
+        if prompt == nil, let question = takePendingQuestion?() ?? takeQueuedQuestion() {
             say(question)
         }
         showCursor(true)

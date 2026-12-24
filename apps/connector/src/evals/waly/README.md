@@ -9,6 +9,7 @@ pnpm --filter @meld/connector eval:waly                        # every request t
 pnpm --filter @meld/connector eval:waly --only "Follow-ups"    # one kind of request, or one id
 pnpm --filter @meld/connector eval:waly --set findings         # requests for faults found in review
 pnpm --filter @meld/connector eval:waly --set heldout          # requests kept out of tuning
+pnpm --filter @meld/connector eval:waly --set replies          # questions answered by typing or speaking
 pnpm --filter @meld/connector eval:waly --chooser --runs 1     # the older one-action chooser on its own
 pnpm --filter @meld/connector eval:waly:products               # also make the docs and screens, and check them
 ```
@@ -41,10 +42,11 @@ says separately whether Waly at least owned up. If the provider runs out or sign
 and says so, and those requests are not scored. An answer given beside work counts only when it is
 still on the result line.
 
-There are three sets, each saved and reported on its own. `scenarios.ts` is the original set, whose
+There are four sets, each saved and reported on its own. `scenarios.ts` is the original set, whose
 score compares across changes: don't edit its requests or checks. `findings.ts` covers faults found
 in review, including steps that fail on purpose. `heldout.ts` is for requests nobody tunes against:
-don't change the prompt or the app to make one of them pass.
+don't change the prompt or the app to make one of them pass. `replies.ts` starts each request with a
+recorded question and types a reply to it.
 
 Add a request in the set it belongs to. Earlier turns in `before` play recorded plans through the real loop,
 so they cost nothing and leave the real memory behind.
