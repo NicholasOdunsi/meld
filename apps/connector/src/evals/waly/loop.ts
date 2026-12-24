@@ -20,7 +20,7 @@ export interface TurnResult {
   chooser: { run: TaskRun; action: WalyActionResult | null } | null;
   performed: Performed[];
   said: string[];
-  end: "finished" | "waiting" | "cancelled" | "taskFailed" | "routed" | "replyUnread";
+  end: "finished" | "waiting" | "cancelled" | "taskFailed" | "routed" | "answerUnplanned";
   /** The typed or spoken reply was about something else, and went on as a request of its own. */
   newRequest?: boolean;
   question: string | null;
@@ -91,6 +91,8 @@ export class WalyLoop {
         result.said.push(...message.said as string[]);
         if (message.end === "newRequest") {
           result.newRequest = true;
+          // As the app does: a resumed request keeps what was pointed at, a new one takes the mouse as it is now.
+          if (this.world.state.movedTo) this.world.state.pointed = this.world.state.movedTo;
           this.send({ turn: { request: options.reply, circled } });
           continue;
         }

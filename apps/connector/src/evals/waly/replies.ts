@@ -1,4 +1,4 @@
-import { all, asks, brief, done, list, only, says, unasked, type Check } from "./checks";
+import { all, asks, brief, done, list, only, says, target, unasked, type Check } from "./checks";
 import type { TurnResult } from "./loop";
 import type { Scenario, Script } from "./scenarios";
 
@@ -33,7 +33,7 @@ const pricingOnce: Check = (turn) => {
 
 const resumed: Check = (turn) => (turn.newRequest ? "treated the reply as a new request" : null);
 const fresh: Check = (turn) => (turn.newRequest ? null : "planned the reply inside the old request");
-const readReply: Check = (turn) => (turn.end === "replyUnread" ? "the planner gave nothing back for the reply" : null);
+const readReply: Check = (turn) => (turn.end === "answerUnplanned" ? "the planner gave nothing back for the reply" : null);
 
 /** The checkout was owed and got made, once, without redoing Pricing. */
 const carriedOn = all(readReply, resumed, unasked, pricingOnce, made(/check ?out/i, "the checkout screen"));
@@ -106,6 +106,14 @@ export const REPLIES: Scenario[] = [
   {
     id: "r-original-kept", category: "Follow-ups", say: OPTIONS, opening: original, reply: "no keep the original how it is",
     want: all(readReply, unasked, only("variations")),
+  },
+
+  // The mouse has moved to another screen by the time of the reply
+  {
+    id: "r-pointer-moved", category: "Restyle", say: "make this darker",
+    world: { pointed: "Canvas the screen “Login”", movedTo: "Canvas the screen “Home”" },
+    opening: [{ say: null, steps: [{ tool: "ask", question: "How dark should it be?", answers: ["Charcoal", "Black"] }], done: false }],
+    reply: "make it navy", want: all(readReply, resumed, unasked, only("edit_screen"), target("edit_screen", "login")),
   },
 
   // The planner asks its own question here, so nothing about it is recorded

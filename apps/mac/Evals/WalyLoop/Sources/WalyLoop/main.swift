@@ -173,10 +173,10 @@ func run(_ turn: [String: Any], memory: WalyRecentMemory) async {
         end["answers"] = answers
         asked = (question, [answers.first ?? "OK", answers.dropFirst().first ?? "Something else"] + answers.dropFirst(2))
     case .newRequest: end["end"] = "newRequest"
-    case .replyUnread: end["end"] = "replyUnread"
+    case .answerUnplanned: end["end"] = "answerUnplanned"
     }
     // Same as WalyAgent.remember: the request's words and tool names, nothing Waly said.
-    if stop.kind != .taskFailed, stop.kind != .newRequest, stop.kind != .replyUnread, !stop.history.isEmpty {
+    if stop.kind != .taskFailed, stop.kind != .newRequest, stop.kind != .answerUnplanned, !stop.history.isEmpty {
         let did = stop.history.map { $0.ok ? $0.tool : "\($0.tool) failed" }.joined(separator: ", ")
         memory.record(projectID: project, request: request, did: did)
     }
