@@ -892,7 +892,8 @@ final class WalyController {
         collapse()
         beginSession()
         let session = session
-        if let question = takePendingQuestion?() ?? takeQueuedQuestion() {
+        // One question at a time: its words and its buttons must be the same one's.
+        if prompt == nil, let question = takePendingQuestion?() ?? takeQueuedQuestion() {
             say(question)
         }
         showCursor(true)

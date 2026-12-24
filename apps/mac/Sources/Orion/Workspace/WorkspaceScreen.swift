@@ -248,15 +248,11 @@ struct WorkspaceScreen: View {
             WalyDevelopment.adoptRunningSite(frame: frame, model: model)
             await resume(WalyTypedReply(
                 text: transcript, picked: picked, circles: gathered.captured.map(\.circle),
-                pointedAt: gathered.pointed?.circle, marks: gathered.captured.compactMap(\.mark), session: session,
+                marks: gathered.captured.compactMap(\.mark), session: session,
                 asNewRequest: { [weak controller] in
                     guard let controller else { return }
                     await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
                                        session: session, model: model, project: project, gathered: gathered)
-                },
-                askAgain: { [weak controller] in
-                    guard let controller else { return }
-                    Self.offer(question, model: model, waly: controller, session: session)
                 }))
         }
     }

@@ -180,20 +180,119 @@ struct WalyTypedReplyTests {
         #expect(stage.waly.prompt == nil)
     }
 
-    @Test func aReplyThePlannerCannotReadKeepsTheQuestion() async throws {
+    /// The planner times out: the rest is not done, so the question stays.
+    @Test(arguments: ["click", "Pro", "b", "the pro one"])
+    func anAnswerThePlannerCannotPlanKeepsTheQuestion(way: String) async throws {
         let stage = try Stage()
         await stage.ask(then: [])
 
-        await stage.type("the pro one")
+        if way == "click" {
+            try #require(stage.waly.prompt).answers[1].choose()
+            await stage.finish()
+        } else {
+            await stage.type(way)
+        }
 
         #expect(stage.waly.prompt?.message == "Which plan should be highlighted?")
         #expect(stage.model.walyQuestion != nil)
+        #expect(stage.waly.reply?.text.contains("the rest isn’t done") == true)
         #expect(stage.designed == ["Pricing"])
-        // The buttons still resume the request.
+        // Answering again carries on from the same place.
         stage.commander.stepReplies = [Self.plan([Self.checkout]), Self.nothing]
         try #require(stage.waly.prompt).answers[1].choose()
         await stage.finish()
         #expect(stage.designed == ["Pricing", "Checkout"])
+    }
+
+    /// A canvas where the left half is a button on Login and the right half a heading on Home.
+    private static func canvas(_ stage: Stage) {
+        stage.model.request(.canvas)
+        stage.model.paneRects[.canvas] = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        stage.model.captures[.canvas] = WalyPaneCapture(capture: { rect in
+            (nil, rect.midX < 500 ? "button “Buy” on Login" : "heading “Hello” on Home")
+        })
+    }
+
+    @Test(arguments: ["make it navy", "do that in navy", "leave it", "this one"], Way.allCases)
+    func aMouseThatHasMovedDoesNotChangeWhatWasPointedAt(words: String, way: Way) async throws {
+        let stage = try Stage()
+        Self.canvas(stage)
+        stage.commander.stepReplies = [Self.plan([.ask(question: "Which blue?", answers: ["Navy", "Sky"])], done: false),
+                                       Self.plan([.say("Noted.")], type: "answer")]
+        stage.waly.pointer = CGPoint(x: 100, y: 500)
+        await stage.say("make this blue", way)
+
+        stage.waly.pointer = CGPoint(x: 900, y: 500)
+        await stage.say(words, way)
+
+        try #require(stage.commander.stepCalls.count >= 2)
+        #expect(stage.asked(1).snapshot.contains("Pointer on: Canvas button “Buy” on Login."))
+        #expect(!stage.asked(1).snapshot.contains("on Home"))
+    }
+
+    @Test(arguments: Way.allCases)
+    func aRestingMouseIsNotAddedToARequestThatPointedAtNothing(way: Way) async throws {
+        let stage = try Stage()
+        Self.canvas(stage)
+        stage.commander.stepReplies = [Self.plan([.ask(question: "Which blue?", answers: ["Navy", "Sky"])], done: false),
+                                       Self.plan([.say("Noted.")], type: "answer")]
+        await stage.say("make the login button blue", way)
+
+        stage.waly.pointer = CGPoint(x: 900, y: 500)
+        await stage.say("make it navy", way)
+
+        try #require(stage.commander.stepCalls.count >= 2)
+        #expect(!stage.asked(1).snapshot.contains("Pointer on"))
+    }
+
+    /// A question from other work waits for the one on screen, so words and buttons stay together.
+    @Test func aWaitingQuestionIsNotBroughtInOverTheOneShowing() async throws {
+        let stage = try Stage()
+        stage.waly.takePendingQuestion = { stage.model.takeWalyQuestion() }
+        await stage.ask("Design the checkout too?", answers: ["Yes", "No"],
+                        then: [Self.plan([Self.checkout]), Self.nothing])
+        var other: [String] = []
+        WorkspaceScreen.offer(.init(message: "Change the original too?", button: "Yes",
+                                    accept: { _ in other.append("Yes") }, answer: { _ in other.append("No") }),
+                              model: stage.model, waly: stage.waly, session: 999)
+
+        stage.waly.tap()
+        await stage.waly.settle()
+        #expect(stage.waly.reply?.text != "Change the original too?")
+        #expect(stage.waly.prompt?.message == "Design the checkout too?")
+        stage.listener.heard = "yes"
+        stage.waly.tap()
+        await stage.waly.settle()
+
+        #expect(other.isEmpty)
+        #expect(stage.designed == ["Pricing", "Checkout"])
+        // The workspace presents it once Waly is free.
+        WorkspaceScreen.presentPendingQuestion(model: stage.model, waly: stage.waly, state: stage.waly.state)
+        #expect(stage.waly.prompt?.message == "Change the original too?")
+        try #require(stage.waly.prompt).answers[0].choose()
+        await stage.finish()
+        #expect(other == ["Yes"])
+    }
+
+    /// The web app refuses more than 12 history rows.
+    @Test func manyClarifyingRepliesStayWithinTheHistoryLimit() async throws {
+        let stage = try Stage()
+        let again = Self.plan([.say("Pro has more seats."),
+                               .ask(question: "Which plan should be highlighted?", answers: ["Free", "Pro", "Team"])],
+                              type: "answer")
+        await stage.ask(then: Array(repeating: again, count: 8))
+
+        for index in 0..<8 { await stage.type("what about seats \(index)") }
+
+        try #require(stage.commander.stepCalls.count == 9)
+        for call in 1..<9 {
+            let sent = stage.asked(call)
+            #expect(sent.history.count <= 12)
+            #expect(sent.request == Self.request)
+            #expect(sent.history.last?.contains("what about seats \(call - 1)") == true)
+            #expect(sent.history.contains { $0.contains("Pricing") })
+        }
+        #expect(stage.waly.prompt != nil)
     }
 
     @Test func tappingKeepsTheQuestionWhenNothingIsHeard() async throws {

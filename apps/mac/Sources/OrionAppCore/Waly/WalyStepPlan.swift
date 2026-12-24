@@ -305,6 +305,24 @@ public struct WalyStepRecord: Equatable, Sendable, Codable {
 /// The JSON a `waly_step` task sends. History details and the snapshot shrink until it fits.
 public enum WalyStepInstruction {
     public static let maxCharacters = 20_000
+    /// The most history rows the web app accepts.
+    public static let maxHistory = 12
+
+    /// The history that fits. The oldest of what matters least goes first: talk and questions, then
+    /// opened panes, looks, the owner's earlier words, and last the work done. The latest row stays.
+    public static func sendable(_ history: [WalyStepRecord]) -> [WalyStepRecord] {
+        func weight(_ record: WalyStepRecord) -> Int {
+            if WalyAgentStep.changeTools.contains(record.tool) { return 4 }
+            if WalyAgentLoop.isOwnersWords(record) { return 3 }
+            if ["say", "ask"].contains(record.tool) { return 0 }
+            return ["open", "close", "focus"].contains(record.tool) ? 1 : 2
+        }
+        var rows = history
+        while rows.count > maxHistory, let index = rows.indices.dropLast().min(by: { weight(rows[$0]) < weight(rows[$1]) }) {
+            rows.remove(at: index)
+        }
+        return rows
+    }
 
     public static func encode(request: String, snapshot: String, history: [WalyStepRecord], check: String? = nil) -> String {
         var snapshot = snapshot

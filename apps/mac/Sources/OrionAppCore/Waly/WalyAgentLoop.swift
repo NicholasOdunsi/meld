@@ -27,8 +27,8 @@ public struct WalyAgentStop: Equatable, Sendable {
         case waiting(question: String, answers: [String])
         /// The owner's words were not about the question: send them as a request of their own.
         case newRequest
-        /// The planner gave nothing back for the owner's words. Nothing ran.
-        case replyUnread
+        /// The planner gave nothing back for the owner's answer, clicked, typed or spoken. Nothing ran.
+        case answerUnplanned
     }
 
     public var kind: Kind
@@ -89,19 +89,35 @@ public enum WalyAgentLoop {
     }
 
     /// The offered answer the reply names, word for word or by its letter (A is the first). Anything
-    /// else is for the planner.
+    /// else, and anything that could mean two answers, is for the planner.
     public nonisolated static func offeredAnswer(_ reply: String, in offered: [String]) -> Int? {
-        func plain(_ text: String) -> String {
+        func spaced(_ text: String) -> String {
             text.lowercased().replacingOccurrences(of: "’", with: "'")
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
         }
-        let said = plain(reply)
-        guard !said.isEmpty else { return nil }
-        if let index = offered.firstIndex(where: { plain($0) == said }) { return index }
-        guard said.count == 1, let letter = said.first?.asciiValue, letter >= 97 else { return nil }
+        // Only the marks that end or quote a sentence. "C#", "A-" and "5%" keep theirs.
+        func bare(_ text: String) -> String {
+            spaced(text).trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:…\"'“”‘()[] "))
+        }
+        for form in [spaced, bare] {
+            let said = form(reply)
+            guard !said.isEmpty else { continue }
+            let named = offered.indices.filter { form(offered[$0]) == said }
+            if !named.isEmpty { return named.count == 1 ? named[0] : nil }
+        }
+        let said = bare(reply)
+        guard said.count == 1, let letter = said.first?.asciiValue, (97...122).contains(letter) else { return nil }
+        // "B" beside "Plan B" may mean that answer, not the second button. A small "a" is only the article.
+        let inAnAnswer = offered.contains { title in
+            title.split { !$0.isLetter && !$0.isNumber }.contains { $0 != "a" && $0.lowercased() == said }
+        }
         let index = Int(letter) - 97
-        return offered.indices.contains(index) ? index : nil
+        return !inAnAnswer && offered.indices.contains(index) ? index : nil
+    }
+
+    /// A history line that holds what the owner said to a question.
+    nonisolated static func isOwnersWords(_ record: WalyStepRecord) -> Bool {
+        record.tool == "ask" && (record.detail.hasPrefix(answerPrefix) || record.detail.hasPrefix(replyPrefix))
     }
 
     /// The history line for the button the owner pressed.
@@ -171,7 +187,7 @@ public enum WalyAgentLoop {
             let check = pendingCheck
             pendingCheck = nil
             let project = snapshot()
-            let answer = await plan(request, project, history, check)
+            let answer = await plan(request, project, WalyStepInstruction.sendable(history), check)
             guard stillWanted() else { return stop(.cancelled) }
             var planned: WalyStepPlan
             if let first = held {
@@ -181,7 +197,7 @@ public enum WalyAgentLoop {
                 again = again.confirmed(by: answer?.steps ?? [], in: &planned, ran: earlier, identity: identity)
             } else {
                 guard let answer else {
-                    if replied, fresh { return stop(.replyUnread) }
+                    if fresh { return stop(.answerUnplanned) }
                     return stop(history.isEmpty && budget.steps == 0 ? .taskFailed : .finished)
                 }
                 planned = answer

@@ -11,7 +11,7 @@ enum WalyAgent {
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
                     budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = [], wording: String? = nil,
                     newRequest: (@MainActor () async -> Void)? = nil,
-                    unread: (@MainActor () -> Void)? = nil) async -> Bool {
+                    askAgain: (@MainActor () -> Void)? = nil) async -> Bool {
         waly.noteRun(session)
         defer { waly.endRun(session) }
         // What a builder is told the owner said: the request, and any later words of theirs.
@@ -69,13 +69,16 @@ enum WalyAgent {
             waly.endJob(session: session)
             await newRequest?()
             return true
-        case .replyUnread:
+        case .answerUnplanned:
             waly.endJob(session: session)
             guard !waly.isStopped(session) else { return true }
+            let text = "That didn’t go through, so the rest isn’t done. Answer again to carry on."
             if waly.ownsFigure(session) {
-                waly.say(.init(text: "I couldn't read that. Answer again?", style: .bubble))
+                waly.say(.init(text: text, style: .bubble))
+            } else {
+                waly.note(text)
             }
-            unread?()
+            askAgain?()
             return true
         case .finished:
             remember(stop.history, request: request, projectID: projectID, memory: memory)
@@ -87,44 +90,54 @@ enum WalyAgent {
             guard !waly.isStopped(session) else { return true }
             let primary = answers.first ?? "OK"
             let secondary = answers.dropFirst().first ?? "Something else"
-            // Each button, and words typed or spoken instead, carry on from the same place.
-            func pressed(_ answer: String) -> @MainActor (Int) async -> Void {
-                { next in
-                    await resume(WalyAgentLoop.answerRecord(answer), request: request, session: next, roomID: roomID,
+            // Each button, and words typed or spoken instead, carry on from the same place. The
+            // question can be asked again, for when the planner gives nothing back.
+            func asking() -> WorkspaceModel.WalyQuestion {
+                func again(_ session: Int) -> @MainActor () -> Void {
+                    { WorkspaceScreen.offer(asking(), model: model, waly: waly, session: session) }
+                }
+                func pressed(_ answer: String) -> @MainActor (Int) async -> Void {
+                    { next in
+                        await resume(WalyAgentLoop.answerRecord(answer), request: request, session: next, roomID: roomID,
+                                     projectID: projectID, frame: frame, model: model, waly: waly,
+                                     circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
+                                     history: stop.history, budget: stop.budget, ran: stop.ran, wording: wording,
+                                     askAgain: again(next))
+                    }
+                }
+                var ask = WorkspaceModel.WalyQuestion(message: question, button: primary, decline: secondary,
+                                                      accept: pressed(primary), answer: pressed(secondary))
+                ask.others = answers.dropFirst(2).map { (title: $0, choose: pressed($0)) }
+                let shown = [primary, secondary] + answers.dropFirst(2)
+                ask.resume = { typed in
+                    guard frame.visibleStream?.roomID == roomID else {
+                        await typed.asNewRequest()
+                        return
+                    }
+                    var words = wording
+                    var record: WalyStepRecord
+                    if let picked = typed.picked {
+                        record = WalyAgentLoop.answerRecord(shown[picked])
+                    } else {
+                        record = WalyAgentLoop.replyRecord(typed.text, question: question, offered: shown)
+                        let added = "\(wording)\nThen the owner said: \(typed.text)"
+                        if added.utf16.count <= 4_000 { words = added }
+                    }
+                    // The owner has spoken again, so there is room to plan for what they said.
+                    var budget = stop.budget
+                    budget.rounds = min(budget.rounds, WalyAgentLoop.maxRounds - 2)
+                    budget.steps = min(budget.steps, WalyAgentLoop.maxSteps - 4)
+                    // What was pointed at stays. A circle adds to it; where the mouse now rests does not.
+                    await resume(record, request: request, session: typed.session, roomID: roomID,
                                  projectID: projectID, frame: frame, model: model, waly: waly,
-                                 circles: circles, pointedAt: pointedAt, marks: marks, memory: memory,
-                                 history: stop.history, budget: stop.budget, ran: stop.ran, wording: wording)
+                                 circles: circles + typed.circles, pointedAt: pointedAt,
+                                 marks: marks + typed.marks, memory: memory, history: stop.history, budget: budget,
+                                 ran: stop.ran, wording: words, newRequest: typed.asNewRequest,
+                                 askAgain: again(typed.session))
                 }
+                return ask
             }
-            var ask = WorkspaceModel.WalyQuestion(message: question, button: primary, decline: secondary,
-                                                  accept: pressed(primary), answer: pressed(secondary))
-            ask.others = answers.dropFirst(2).map { (title: $0, choose: pressed($0)) }
-            let shown = [primary, secondary] + answers.dropFirst(2)
-            ask.resume = { typed in
-                guard frame.visibleStream?.roomID == roomID else {
-                    await typed.asNewRequest()
-                    return
-                }
-                var words = wording
-                var record: WalyStepRecord
-                if let picked = typed.picked {
-                    record = WalyAgentLoop.answerRecord(shown[picked])
-                } else {
-                    record = WalyAgentLoop.replyRecord(typed.text, question: question, offered: shown)
-                    let added = "\(wording)\nThen the owner said: \(typed.text)"
-                    if added.utf16.count <= 4_000 { words = added }
-                }
-                // The owner has spoken again, so there is room to plan for what they said.
-                var budget = stop.budget
-                budget.rounds = min(budget.rounds, WalyAgentLoop.maxRounds - 2)
-                budget.steps = min(budget.steps, WalyAgentLoop.maxSteps - 4)
-                await resume(record, request: request, session: typed.session, roomID: roomID,
-                             projectID: projectID, frame: frame, model: model, waly: waly,
-                             circles: circles + typed.circles, pointedAt: typed.pointedAt ?? pointedAt,
-                             marks: marks + typed.marks, memory: memory, history: stop.history, budget: budget,
-                             ran: stop.ran, wording: words, newRequest: typed.asNewRequest, unread: typed.askAgain)
-            }
-            WorkspaceScreen.offer(ask, model: model, waly: waly, session: session)
+            WorkspaceScreen.offer(asking(), model: model, waly: waly, session: session)
             return true
         }
     }
@@ -135,11 +148,11 @@ enum WalyAgent {
                                memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
                                ran: [WalyAgentStep], wording: String,
                                newRequest: (@MainActor () async -> Void)? = nil,
-                               unread: (@MainActor () -> Void)? = nil) async {
+                               askAgain: @escaping @MainActor () -> Void) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,
                       marks: marks, memory: memory, history: history + [answer],
-                      budget: budget, ran: ran, wording: wording, newRequest: newRequest, unread: unread)
+                      budget: budget, ran: ran, wording: wording, newRequest: newRequest, askAgain: askAgain)
     }
 
     /// Says what the request changed. The summary stays with this job after the figure has moved on.
