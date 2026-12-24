@@ -79,7 +79,7 @@ public enum WalyAgentLoop {
     private nonisolated static let replyPrefix = "The owner replied to your question in their own words"
 
     /// Sent in `check` with the first plan after a typed or spoken reply. The web app allows 500 characters.
-    public static let replyQuestion = "The last history line is the owner's reply to your question. Decide what it means. A bare refusal (no, nah, leave it, stop) or putting it off (not yet, later) ends the whole request, whatever you asked, even about a detail: no change, done=true. An answer or changed answer: plan all still owed, changed as it says. A question about yours: answer, then ask again, changing nothing. Neither answer nor no, but asks anything else, even a question: say exactly new_request, no steps, requestType answer."
+    public static let replyQuestion = "The last history line is the owner's reply to your question. Decide what it means. A bare refusal (no, nah, leave it, stop) or putting it off (not yet, later) ends the whole request, whatever you asked, even about a detail: no change, done=true. An answer or changed answer: plan all still owed, changed as it says. A question about your choices: answer, ask again, change nothing. Any other task or question is new: don't answer it here; say exactly new_request, no steps, requestType answer."
 
     /// How the planner says a reply is a request of its own, as `replyQuestion` asks. A plan that is
     /// only empty is not taken to mean that: a refusal looks the same.
