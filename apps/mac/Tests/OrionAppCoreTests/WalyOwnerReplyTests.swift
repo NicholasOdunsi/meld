@@ -179,6 +179,19 @@ struct WalyOwnerReplyTests {
         #expect(outcome.said == ["Sure. \(unchanged)"])
     }
 
+    /// The planner often puts the same words in `say` and in a say step, or says the app's line itself.
+    @Test(arguments: [
+        (plan([.say("Leaving it.")], say: "Leaving it.", type: "answer"), built, "Leaving it."),
+        (plan([.open(.canvas), .say("Here it is.")], say: "Here it is."), [], "Here it is."),
+        (plan([.say("I haven't changed anything.")], done: false, type: "answer"), [],
+         "I haven't changed anything."),
+    ])
+    func nothingIsSaidTwice(first: WalyStepPlan, before: [WalyStepRecord], line: String) async {
+        let outcome = await run([first], history: before + typed("nah leave it"))
+        #expect(outcome.said == [line])
+        #expect(outcome.stop.history.filter { $0.tool == "say" }.map(\.detail) == [line])
+    }
+
     /// It did what was said yes to, so there is nothing to own up to.
     @Test func aPaneOpenedOnAYesIsNotCalledNothing() async {
         let outcome = await run([plan([.open(.browser)]), plan([checkout])], history: chosen("Yes"))

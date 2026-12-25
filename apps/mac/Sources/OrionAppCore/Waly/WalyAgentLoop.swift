@@ -99,15 +99,25 @@ public enum WalyAgentLoop {
         return !words.isEmpty && words.allSatisfy(isMark)
     }
 
-    /// The plan with the line added to what it already says, so the last words shown include it.
+    /// The plan's words as one line, so none of them is said twice.
+    private static func saidOnce(_ plan: WalyStepPlan) -> WalyStepPlan {
+        var parts = plan.say.map { [$0] } ?? []
+        for case .say(let text) in plan.steps where !parts.contains(text) { parts.append(text) }
+        var plan = plan
+        plan.steps.removeAll { $0.tool == "say" }
+        plan.say = parts.isEmpty ? nil : parts.joined(separator: " ")
+        return plan
+    }
+
+    /// Adds the app's line to the plan's words, unless they already say it.
     private static func adding(_ line: String, to plan: WalyStepPlan) -> WalyStepPlan {
         var plan = plan
-        if let index = plan.steps.lastIndex(where: { $0.tool == "say" }), case .say(let text) = plan.steps[index] {
-            if !text.contains(line) { plan.steps[index] = .say("\(text) \(line)") }
-        } else if let text = plan.say {
-            if !text.contains(line) { plan.say = "\(text) \(line)" }
-        } else {
+        guard let words = plan.say else {
             plan.say = line
+            return plan
+        }
+        if !words.contains(line), !words.contains(WalyPlanReview.nothingChanged) {
+            plan.say = "\(words) \(line)"
         }
         return plan
     }
@@ -282,7 +292,8 @@ public enum WalyAgentLoop {
             if idle {
                 // Nothing to wait for and nothing to do, and the confirmation that could add some never came.
                 if unconfirmed, answered { return stop(.answerUnplanned) }
-                let silent = planned.say == nil && !planned.steps.contains { $0.tool == "say" }
+                planned = saidOnce(planned)
+                let silent = planned.say == nil
                 let movedPanes = planned.steps.contains { ["open", "close", "focus"].contains($0.tool) }
                 if (silent && !movedPanes) || !planned.done {
                     let any = history.contains { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }
