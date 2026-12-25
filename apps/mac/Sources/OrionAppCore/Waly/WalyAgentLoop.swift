@@ -27,7 +27,8 @@ public struct WalyAgentStop: Equatable, Sendable {
         case waiting(question: String, answers: [String])
         /// The owner's words were not about the question: send them as a request of their own.
         case newRequest
-        /// The planner gave nothing back for the owner's answer, clicked, typed or spoken. Nothing ran.
+        /// The planner gave nothing back for the owner's answer, clicked, typed or spoken, or for the
+        /// request their words turned into. Nothing changed.
         case answerUnplanned
     }
 
@@ -56,6 +57,8 @@ public enum WalyAgentLoop {
     public static let lookCharacters = 12_000
     /// Sent once, in the instruction's `check` field, after the planned steps have run.
     public static let completenessQuestion = "Has every part of the request been done? If not, return only the missing steps; if yes, return no steps and done=true."
+    /// The same check once the owner has replied in their own words.
+    public static let completenessAfterReply = completenessQuestion + " What the owner declined in any reply is not missing."
 
     /// Tools that do what the owner asked for. Opening or focusing a pane is not one of them.
     public static let contentTools: Set<String> = [
@@ -77,7 +80,48 @@ public enum WalyAgentLoop {
     private nonisolated static let replyPrefix = "The owner replied to your question in their own words"
 
     /// Sent in `check` with the first plan after a typed or spoken reply. The web app allows 500 characters.
-    public static let replyQuestion = "The last history line is the owner's reply to your question. Decide what it means. A bare refusal (no, nah, leave it, stop) ends the whole request, whatever you asked: no change, done=true, even with parts unbuilt. An answer or changed answer: plan all still owed, as the reply changes it. A question about your question: answer, then ask again, changing nothing. A reply that neither answers nor declines your question but asks for something else: say null, no steps, done=false, requestType answer."
+    public static let replyQuestion = "The last history line is the owner's reply to your question. Decide what it means. A bare refusal (no, nah, leave it, stop) or putting it off (not yet, later) ends the whole request, whatever you asked, even about a detail: no change, done=true. An answer or changed answer: plan all still owed, changed as it says. A question about your choices: answer, ask again, change nothing. Any other task or question is new: don't answer it here; say exactly new_request, no steps, requestType answer."
+
+    /// How the planner says a reply is a request of its own, as `replyQuestion` asks. A plan that is
+    /// only empty is not taken to mean that: a refusal looks the same.
+    private nonisolated static let newRequestMark = "new_request"
+
+    private static func isMark(_ text: String) -> Bool {
+        text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!\"'“”")) == newRequestMark
+    }
+
+    private static func marksNewRequest(_ plan: WalyStepPlan) -> Bool {
+        var words = plan.say.map { [$0] } ?? []
+        for step in plan.steps {
+            guard case .say(let text) = step else { return false }
+            words.append(text)
+        }
+        return !words.isEmpty && words.allSatisfy(isMark)
+    }
+
+    /// The plan's words as one line, so none of them is said twice.
+    private static func saidOnce(_ plan: WalyStepPlan, ownLinesOnly: Bool) -> WalyStepPlan {
+        var parts = plan.say.map { [$0] } ?? []
+        for case .say(let text) in plan.steps where !parts.contains(text) { parts.append(text) }
+        if ownLinesOnly { parts.removeAll { !WalyPlanReview.isOwnLine($0) } }
+        var plan = plan
+        plan.steps.removeAll { $0.tool == "say" }
+        plan.say = parts.isEmpty ? nil : parts.joined(separator: " ")
+        return plan
+    }
+
+    /// Adds the app's line to the plan's words, unless they already say it.
+    private static func adding(_ line: String, to plan: WalyStepPlan) -> WalyStepPlan {
+        var plan = plan
+        guard let words = plan.say else {
+            plan.say = line
+            return plan
+        }
+        if !words.contains(line), !words.contains(WalyPlanReview.nothingChanged) {
+            plan.say = "\(words) \(line)"
+        }
+        return plan
+    }
 
     /// The history line for words typed or spoken while the question was showing. The planner reads
     /// what they mean; the app does not.
@@ -152,7 +196,8 @@ public enum WalyAgentLoop {
                            budget: WalyAgentBudget = .init(),
                            ran earlier: [WalyAgentStep] = [],
                            circled: [String] = [],
-                           identity: @MainActor (String) -> String = { $0.lowercased() }) async -> WalyAgentStop {
+                           identity: @MainActor (String) -> String = { $0.lowercased() },
+                           isReply: Bool = false) async -> WalyAgentStop {
         var history = history
         var budget = budget
         var checked = false
@@ -168,6 +213,14 @@ public enum WalyAgentLoop {
         // The plan held back while the planner is asked about work it planned again.
         var held: WalyStepPlan?
         var again = Repeats()
+        // The request follows something the owner said to a question, which may have been a no. Until
+        // a plan has a change in it, one with no work ends the request and nothing more is asked for.
+        let mayBeNo = answered || isReply
+        var changing = false
+        // How much of the history came with the request.
+        let carried = history.count
+        // There was more to plan after the last one.
+        var unfinished = false
         if replied { pendingCheck = replyQuestion }
         func stop(_ kind: WalyAgentStop.Kind) -> WalyAgentStop {
             WalyAgentStop(kind: kind, history: history, budget: budget, ran: ran)
@@ -190,19 +243,30 @@ public enum WalyAgentLoop {
             let answer = await plan(request, project, WalyStepInstruction.sendable(history), check)
             guard stillWanted() else { return stop(.cancelled) }
             var planned: WalyStepPlan
+            var unconfirmed = false
             if let first = held {
                 // That round only says which of the repeats the owner wants. The plan itself stands.
                 held = nil
                 planned = first
+                unconfirmed = answer == nil
                 again = again.confirmed(by: answer?.steps ?? [], in: &planned, ran: earlier, identity: identity)
             } else {
                 guard let answer else {
-                    if fresh { return stop(.answerUnplanned) }
+                    // A look or a pane is not the rest of the work. And words that may be a no are
+                    // never handed on to anything else to try.
+                    if mayBeNo, !changing { return stop(.answerUnplanned) }
+                    if mayBeNo, unfinished {
+                        let line = "I couldn't plan the rest, so it isn't done."
+                        say(line)
+                        history.append(WalyStepRecord(tool: "say", ok: true, detail: line))
+                    }
                     return stop(history.isEmpty && budget.steps == 0 ? .taskFailed : .finished)
                 }
                 planned = answer
-                // A reply with no steps and nothing to wait for is how the planner says it is something else.
-                if replied, fresh, planned.steps.isEmpty, !planned.done { return stop(.newRequest) }
+                if replied, fresh, marksNewRequest(planned) { return stop(.newRequest) }
+                // Anywhere else the mark means nothing, and it is never shown.
+                if let text = planned.say, isMark(text) { planned.say = nil }
+                planned.steps.removeAll { if case .say(let text) = $0 { isMark(text) } else { false } }
                 // "Add another one" asks for finished work again. The planner had the answer, so ask it.
                 if fresh, budget.rounds < maxRounds {
                     again = repeats(in: planned, snapshot: project, ran: earlier, circled: circled, identity: identity)
@@ -214,7 +278,8 @@ public enum WalyAgentLoop {
                 }
             }
             switch WalyPlanReview.review(planned, snapshot: project, history: history, ran: ran, circled: circled,
-                                         identity: identity, mayRetry: !corrected && budget.rounds < maxRounds,
+                                         identity: identity,
+                                         mayRetry: !mayBeNo && !corrected && budget.rounds < maxRounds,
                                          mayEdit: again.originals) {
             case .run(let reviewed):
                 planned = reviewed
@@ -223,21 +288,34 @@ public enum WalyAgentLoop {
                 pendingCheck = question
                 continue
             }
-            // A reply that leads to no work may have declined it, and what was declined is not owed.
-            if replied, fresh, planned.done,
-               !planned.steps.contains(where: { WalyAgentStep.changeTools.contains($0.tool) || $0.tool == "ask" }) {
-                checked = true
-                if planned.say == nil, planned.steps.isEmpty,
-                   !history.contains(where: { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }) {
-                    planned.say = "Okay, I haven't changed anything."
+            func wants(_ step: WalyAgentStep) -> Bool {
+                !alreadyFinished(step, ran: ran) || again.steps.contains { alreadyFinished(step, ran: [$0]) }
+            }
+            changing = changing || planned.steps.contains { WalyAgentStep.changeTools.contains($0.tool) && wants($0) }
+            // A question waits for the owner, and a look leads to the plan that says what is to be done.
+            let idle = mayBeNo && !changing && !planned.steps.contains { $0.tool == "ask" || $0.tool == "read_doc" }
+            if idle {
+                // Nothing to wait for and nothing to do, and the confirmation that could add some never came.
+                if unconfirmed, answered { return stop(.answerUnplanned) }
+                let movedPanes = planned.steps.contains { ["open", "close", "focus"].contains($0.tool) }
+                let any = history.contains { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }
+                // What was read for the answer and led to no work is still to be told.
+                let told = !any && history.dropFirst(carried).contains { $0.ok && $0.tool == "read_doc" }
+                // Nothing is being done about the answer, so the planner's own words may claim otherwise.
+                planned = saidOnce(planned, ownLinesOnly: answered && !movedPanes && !told)
+                if !movedPanes || !planned.done {
+                    planned = adding(any ? "Okay, I haven't done anything else." : "Okay, I haven't changed anything.",
+                                     to: planned)
+                    planned.done = true
                 }
             }
             fresh = false
             // A completeness round with nothing left to do has nothing new to say.
-            if let text = planned.say, !(check == completenessQuestion && planned.steps.isEmpty) {
+            let checking = check == completenessQuestion || check == completenessAfterReply
+            if let text = planned.say, !(checking && planned.steps.isEmpty) {
                 say(text)
                 // An answer with no steps still counts as what this request did.
-                if planned.steps.isEmpty, planned.done {
+                if planned.done, planned.steps.isEmpty || idle {
                     history.append(WalyStepRecord(tool: "say", ok: true, detail: text))
                 }
             }
@@ -292,13 +370,16 @@ public enum WalyAgentLoop {
                 }
                 if stopBatch { break }
             }
+            // Work beside a look, or a failed step, needs another plan even when this one called itself done.
+            unfinished = replan
+            if idle { return stop(.finished) }
             if !replan || budget.steps >= maxSteps || budget.rounds >= maxRounds {
                 // One check per request, and never a seventh round. A check round does not check again.
                 if check == nil, !checked, budget.rounds < maxRounds, budget.steps < maxSteps,
                    needsCompletenessCheck(request: request, tools: history.map(\.tool),
                                           labelled: planned.requestType != nil) {
                     checked = true
-                    pendingCheck = completenessQuestion
+                    pendingCheck = replied ? completenessAfterReply : completenessQuestion
                     continue
                 }
                 return stop(.finished)

@@ -9,8 +9,8 @@ struct WalyTypedReplyTests {
     enum Way: CaseIterable { case typed, spoken }
 
     static let request = "Add a pricing screen in our brand colours, then a checkout screen that matches it."
-    static let pricing = WalyAgentStep.createScreen(brief: "A pricing page in our brand colours", title: "Pricing")
-    static let checkout = WalyAgentStep.createScreen(brief: "A checkout page matching Pricing", title: "Checkout")
+    nonisolated static let pricing = WalyAgentStep.createScreen(brief: "A pricing page in our brand colours", title: "Pricing")
+    nonisolated static let checkout = WalyAgentStep.createScreen(brief: "A checkout page matching Pricing", title: "Checkout")
 
     @MainActor
     private struct Stage {
@@ -35,6 +35,20 @@ struct WalyTypedReplyTests {
         }
 
         var model: WorkspaceModel { frame.workspace(for: "p1") }
+
+        func open(_ project: String) {
+            let room = project == "p1" ? "main" : "side"
+            frame.update(FrameSnapshot(workspaceID: "ws", path: "/ws/rooms/\(room)",
+                                       projects: [FrameProject(id: "p1", name: "Orion", icon: "rocket", color: "teal"),
+                                                  FrameProject(id: "p2", name: "Lyra", icon: "rocket", color: "teal")],
+                                       tabs: [FrameTab(id: "main", projectID: "p1", name: "Main", createdAt: "1"),
+                                              FrameTab(id: "side", projectID: "p2", name: "Main", createdAt: "1")],
+                                       hasTasteUpdates: false))
+            guard let stream = StreamSnapshot.decode([
+                "roomId": room, "projectId": project, "currentUserName": "Ada", "send": ["canSend": true],
+            ]) else { return }
+            frame.updateStream(stream)
+        }
 
         func type(_ words: String) async {
             await waly.expandChat()
@@ -84,13 +98,13 @@ struct WalyTypedReplyTests {
         }
     }
 
-    private static func plan(_ steps: [WalyAgentStep], done: Bool = true, say: String? = nil,
+    private nonisolated static func plan(_ steps: [WalyAgentStep], done: Bool = true, say: String? = nil,
                              type: String? = nil) -> WalyStepPlan {
         WalyStepPlan(say: say, steps: steps, done: done, requestType: type)
     }
 
     private static let nothing = plan([])
-    private static let newRequest = plan([], done: false, type: "answer")
+    private static let newRequest = plan([], done: false, say: "new_request", type: "answer")
 
     @Test(arguments: Way.allCases)
     func aReplyResumesTheRequestWithItsWordsHistoryAndFinishedWork(way: Way) async throws {
@@ -178,6 +192,272 @@ struct WalyTypedReplyTests {
         #expect(stage.asked(2).check == nil)
         #expect(stage.designed == ["Pricing", "Filters"])
         #expect(stage.waly.prompt == nil)
+    }
+
+    /// A refusal the planner mislabels. Another plan is waiting, to build what was declined.
+    @Test(arguments: [
+        WalyTypedReplyTests.plan([.say("Okay, I'll leave it.")], done: false, type: "answer"),
+        WalyTypedReplyTests.plan([], done: false, type: "answer"),
+        WalyTypedReplyTests.plan([], type: "edit_full"),
+        WalyTypedReplyTests.plan([WalyTypedReplyTests.pricing], done: false),
+    ], Way.allCases)
+    func aRefusalThePlannerMislabelsLeadsToNoMoreWork(mislabelled: WalyStepPlan, way: Way) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [mislabelled, Self.plan([]), Self.plan([Self.checkout]), Self.plan([Self.checkout])])
+
+        await stage.say("nah leave it", way)
+
+        #expect(stage.designed == ["Pricing"])
+        // The opening plan and the reply's. A repeat of finished work is also asked about once.
+        #expect(stage.commander.stepCalls.count == (mislabelled.steps == [Self.pricing] ? 3 : 2))
+        #expect(stage.waly.prompt == nil)
+    }
+
+    @Test(arguments: [
+        WalyTypedReplyTests.plan([], type: "edit_full"),
+        WalyTypedReplyTests.plan([.say("Making it now.")], type: "create_screen"),
+        WalyTypedReplyTests.plan([], done: false),
+    ], ["nah leave it", "Not now"])
+    func aRefusalBeforeAnythingWasBuiltBuildsNothing(mislabelled: WalyStepPlan, words: String) async throws {
+        let stage = try Stage()
+        stage.commander.stepReplies = [
+            Self.plan([.ask(question: "Design a checkout screen?", answers: ["Yes please", "Not now"])], done: false),
+            mislabelled, Self.plan([Self.checkout]), Self.plan([Self.checkout]),
+        ]
+        await stage.type("i might want a checkout, ask me first")
+
+        await stage.type(words)
+
+        #expect(stage.commander.stepCalls.count == 2)
+        #expect(stage.designed.isEmpty)
+        #expect(stage.waly.reply?.text.contains("I haven't changed anything.") == true)
+    }
+
+    /// The new request a reply turns into is not asked for steps it did not plan.
+    @Test func aNewRequestMadeByAReplyIsNotAskedForSteps() async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.newRequest, Self.plan([], type: "edit_full"), Self.plan([Self.checkout])])
+
+        await stage.type("nah leave it")
+
+        #expect(stage.commander.stepCalls.count == 3)
+        #expect(stage.designed == ["Pricing"])
+    }
+
+    @Test func wordsThatAreNotAButtonOnAnOrdinaryQuestionAreNotAskedForSteps() async throws {
+        let stage = try Stage()
+        stage.waly.apply(.tap)
+        stage.waly.apply(.tap)
+        WorkspaceScreen.offer(.init(message: "Would you like me to design a screen on Canvas?", button: "Design a screen",
+                                    accept: { _ in }, answer: { _ in }),
+                              model: stage.model, waly: stage.waly, session: stage.waly.session)
+        stage.commander.stepReplies = [Self.plan([], type: "edit_full"), Self.plan([Self.checkout])]
+
+        await stage.type("nah leave it")
+
+        #expect(stage.commander.stepCalls.count == 1)
+        #expect(stage.designed.isEmpty)
+    }
+
+    @Test(arguments: Way.allCases)
+    func aDocReadAfterTheAnswerAndThenNoPlanKeepsTheQuestion(way: Way) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([.readDoc(id: "launch")], done: false)])
+
+        await stage.say("the middle one", way)
+
+        #expect(stage.commander.stepCalls.count == 3)
+        #expect(stage.waly.prompt?.message == "Which plan should be highlighted?")
+        #expect(stage.waly.reply?.text.contains("the rest isn’t done") == true)
+    }
+
+    /// Words posted to the project chat.
+    private static func posted(_ stage: Stage) -> [String] {
+        stage.commander.calls.filter { $0.body.contains("f.post(") }.compactMap { $0.arguments["body"] as? String }
+    }
+
+    /// The planner gives nothing back. The older chooser would build a screen, or post the words.
+    @Test(arguments: [true, false], Way.allCases)
+    func aReplyToAnOrdinaryQuestionThatCannotBePlannedStops(chooserBuilds: Bool, way: Way) async throws {
+        let stage = try Stage()
+        stage.commander.actionReplies = chooserBuilds ? [.createScreen(title: "Checkout", confirm: false)] : [.fallback]
+        stage.waly.apply(.tap)
+        stage.waly.apply(.tap)
+        WorkspaceScreen.offer(.init(message: "Would you like me to design a screen on Canvas?", button: "Design a screen",
+                                    accept: { _ in }, answer: { _ in }),
+                              model: stage.model, waly: stage.waly, session: stage.waly.session)
+        // The question opens the chat a moment later; a tap before that would be taken back.
+        for _ in 0..<20 { await Task.yield() }
+
+        await stage.say("nah leave it", way)
+        await stage.finish()
+
+        #expect(stage.commander.actionCalls.isEmpty)
+        #expect(stage.designed.isEmpty)
+        #expect(Self.posted(stage).isEmpty)
+        #expect(stage.waly.messages.contains { $0.text == "That didn’t go through, so I haven’t changed anything." })
+        #expect(stage.waly.prompt?.message == "Would you like me to design a screen on Canvas?")
+    }
+
+    @Test(arguments: [true, false], Way.allCases)
+    func aNewRequestMadeByAReplyThatCannotBePlannedStops(chooserBuilds: Bool, way: Way) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.newRequest])
+        stage.commander.actionReplies = chooserBuilds ? [.createScreen(title: "Checkout", confirm: false)] : [.fallback]
+
+        await stage.say("nah leave it", way)
+        await stage.finish()
+
+        #expect(stage.commander.actionCalls.isEmpty)
+        #expect(stage.designed == ["Pricing"])
+        #expect(Self.posted(stage).isEmpty)
+        #expect(stage.waly.messages.contains { $0.text == "That didn’t go through, so I haven’t changed anything." })
+        #expect(stage.waly.prompt?.message == "Which plan should be highlighted?")
+        // The question that came back still carries the first request on.
+        stage.commander.stepReplies = [Self.plan([Self.checkout]), Self.nothing]
+        try #require(stage.waly.prompt).answers[1].choose()
+        await stage.finish()
+        #expect(stage.designed == ["Pricing", "Checkout"])
+    }
+
+    private static func offerFromOtherWork(_ message: String, _ stage: Stage) {
+        WorkspaceScreen.offer(.init(message: message, button: "Yes", accept: { _ in }, answer: { _ in }),
+                              model: stage.model, waly: stage.waly, session: 999)
+    }
+
+    /// A question that comes back after the planner fails must not push out one already waiting.
+    @Test func everyWaitingQuestionIsKept() async throws {
+        let stage = try Stage()
+        await stage.ask("Design the checkout too?", answers: ["Yes", "No"], then: [])
+        Self.offerFromOtherWork("Change the original too?", stage)
+        Self.offerFromOtherWork("Put it on Canvas?", stage)
+
+        var shown = [stage.waly.prompt?.message]
+        for _ in 0..<2 {
+            stage.waly.cancel()
+            stage.model.dismissWalyActions()
+            stage.waly.clearPrompt()
+            WorkspaceScreen.presentPendingQuestion(model: stage.model, waly: stage.waly, state: stage.waly.state)
+            shown.append(stage.waly.prompt?.message)
+        }
+
+        #expect(shown == ["Design the checkout too?", "Change the original too?", "Put it on Canvas?"])
+    }
+
+    @Test func escTwiceBringsInTheWaitingQuestion() async throws {
+        let stage = try Stage()
+        await stage.ask("Design the checkout too?", answers: ["Yes", "No"], then: [])
+        Self.offerFromOtherWork("Change the original too?", stage)
+
+        stage.waly.tap()
+        await stage.waly.settle()
+        #expect(WorkspaceScreen.escape(model: stage.model, waly: stage.waly))
+        #expect(stage.waly.prompt?.message == "Design the checkout too?")
+        #expect(WorkspaceScreen.escape(model: stage.model, waly: stage.waly))
+
+        #expect(stage.waly.prompt?.message == "Change the original too?")
+        #expect(stage.model.walyQuestion?.message == "Change the original too?")
+    }
+
+    /// A question belongs to the project it was asked in, showing or still waiting its turn.
+    @Test(arguments: Way.allCases)
+    func noQuestionFollowsTheOwnerToAnotherProject(way: Way) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([.say("We have Pricing.")], type: "answer")])
+        let first = stage.model
+        let asked = stage.waly.session
+        var pressed = 0
+        let waiting = WorkspaceModel.WalyQuestion(message: "Design the checkout too?", button: "Yes",
+                                                  accept: { _ in pressed += 1 }, answer: { _ in pressed += 1 })
+        WorkspaceScreen.offer(waiting, model: first, waly: stage.waly, session: asked - 1)
+        try #require(first.walyQuestion != nil && first.pendingWalyQuestions.count == 1)
+
+        stage.open("p2")
+        WorkspaceScreen.changeProject(from: "p1", to: "p2", frame: stage.frame, waly: stage.waly)
+
+        #expect(stage.waly.prompt == nil)
+        #expect(first.walyQuestion == nil && first.pendingWalyQuestions.isEmpty && first.waly == nil)
+        // An earlier request that only now comes back with a question is not heard.
+        WorkspaceScreen.offer(waiting, model: first, waly: stage.waly, session: asked - 1)
+        #expect(stage.waly.prompt == nil && first.pendingWalyQuestions.isEmpty)
+
+        await stage.say("the paid one", way)
+
+        try #require(stage.commander.stepCalls.count == 2)
+        #expect(stage.asked(1).request == "the paid one")
+        #expect(stage.asked(1).history.isEmpty)
+
+        stage.open("p1")
+        WorkspaceScreen.changeProject(from: "p2", to: "p1", frame: stage.frame, waly: stage.waly)
+        stage.waly.tap()
+        await stage.waly.settle()
+        #expect(stage.waly.prompt == nil && stage.waly.reply == nil && first.walyQuestion == nil)
+        #expect(pressed == 0)
+    }
+
+    /// The same for a question a background job left for the next summon.
+    @Test func aBackgroundQuestionIsNotAskedInAnotherProject() async throws {
+        let stage = try Stage()
+        stage.waly.apply(.tap)
+        stage.waly.apply(.tap)
+        stage.waly.track(knownMessageIDs: [], session: stage.waly.session)
+        stage.waly.tap()
+        await stage.waly.settle()
+        stage.waly.observe(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "messages": [("m1", "human", "Make the hero blue"), ("m2", "orion", "Which blue should it be?")].map {
+                ["id": $0.0, "authorName": "Ada", "authorKind": $0.1, "text": $0.2,
+                 "createdAt": "2026-12-25T10:00:00Z", "delivery": "sent"]
+            },
+        ]))
+
+        stage.open("p2")
+        WorkspaceScreen.changeProject(from: "p1", to: "p2", frame: stage.frame, waly: stage.waly)
+        stage.waly.tap()
+        await stage.waly.settle()
+
+        #expect(stage.waly.reply == nil)
+    }
+
+    @Test func theRestIsSaidToBeLeftWhenNoPlanFollowsALookBesideTheWork() async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([Self.checkout, .readDoc(id: "gone")])])
+
+        try #require(stage.waly.prompt).answers[1].choose()
+        await stage.finish()
+
+        #expect(stage.designed == ["Pricing", "Checkout"])
+        #expect(stage.waly.messages.contains { $0.text.contains("I couldn't plan the rest") })
+    }
+
+    @Test func theNewRequestMarkIsNotShownAfterAClick() async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([Self.checkout, .say("new_request")]), Self.nothing])
+
+        try #require(stage.waly.prompt).answers[1].choose()
+        await stage.finish()
+
+        #expect(stage.designed == ["Pricing", "Checkout"])
+        #expect(!stage.waly.messages.contains { $0.text.contains("new_request") })
+    }
+
+    /// The planner takes the answer, says it is building, and builds nothing.
+    @Test(arguments: ["click", "Pro", "the pro one"])
+    func anAnswerThatBuildsNothingIsNotCalledBuilding(way: String) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([], say: "Pro it is, making the checkout now.", type: "answer"),
+                               Self.plan([Self.checkout])])
+
+        if way == "click" {
+            try #require(stage.waly.prompt).answers[1].choose()
+            await stage.finish()
+        } else {
+            await stage.type(way)
+        }
+
+        #expect(stage.designed == ["Pricing"])
+        #expect(!stage.waly.messages.contains { $0.text.contains("making the checkout") })
+        #expect(stage.waly.messages.last?.text.contains("Okay, I haven't done anything else.") == true)
     }
 
     /// The planner times out: the rest is not done, so the question stays.

@@ -84,9 +84,10 @@ final class WalyController {
     var jobs = WalyJobs()
     /// Sessions whose job Esc, or leaving the project, has stopped.
     @ObservationIgnored private var stoppedSessions: Set<Int> = []
+    /// Every session up to this one was stopped together.
+    @ObservationIgnored private var stoppedThrough = Int.min
     /// Agent tasks that were summoned away from. Esc does not cancel these.
     @ObservationIgnored private var background: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var liveSessions: Set<Int> = []
     /// A long job that failed without owning the bubble. The agent reads it when the step returns.
     @ObservationIgnored private var jobFailures: [Int: String] = [:]
     /// The microphone may be on: `start()` was called and no `stop()` has finished yet.
@@ -412,12 +413,9 @@ final class WalyController {
     }
 
     /// Esc or leaving the project stopped this request. A newer summon does not.
-    func isStopped(_ session: Int) -> Bool { stoppedSessions.contains(session) }
-
-    func noteRun(_ session: Int) { liveSessions.insert(session) }
+    func isStopped(_ session: Int) -> Bool { session <= stoppedThrough || stoppedSessions.contains(session) }
 
     func endRun(_ session: Int) {
-        liveSessions.remove(session)
         background[session] = nil
     }
 
@@ -652,15 +650,15 @@ final class WalyController {
         draftCircles = []
         drawnByStroke = [:]
         prompt = nil
+        queuedQuestion = nil
         stopAllWork()
     }
 
     func stopAllWork() {
         collapse()
         stopTracking()
-        for id in liveSessions { stoppedSessions.insert(id) }
-        for id in background.keys { stoppedSessions.insert(id) }
-        stoppedSessions.insert(session)
+        // An earlier request may still be out, and would come back with a question.
+        stoppedThrough = session
         let tasks = Array(background.values)
         background.removeAll()
         jobs.cancelAll()
