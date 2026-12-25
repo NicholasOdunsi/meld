@@ -430,6 +430,17 @@ struct WalyTypedReplyTests {
         #expect(stage.waly.messages.contains { $0.text.contains("I couldn't plan the rest") })
     }
 
+    @Test func theNewRequestMarkIsNotShownAfterAClick() async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([Self.checkout, .say("new_request")]), Self.nothing])
+
+        try #require(stage.waly.prompt).answers[1].choose()
+        await stage.finish()
+
+        #expect(stage.designed == ["Pricing", "Checkout"])
+        #expect(!stage.waly.messages.contains { $0.text.contains("new_request") })
+    }
+
     /// The planner takes the answer, says it is building, and builds nothing.
     @Test(arguments: ["click", "Pro", "the pro one"])
     func anAnswerThatBuildsNothingIsNotCalledBuilding(way: String) async throws {

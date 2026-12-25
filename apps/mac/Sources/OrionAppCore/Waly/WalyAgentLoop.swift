@@ -264,7 +264,9 @@ public enum WalyAgentLoop {
                 }
                 planned = answer
                 if replied, fresh, marksNewRequest(planned) { return stop(.newRequest) }
+                // Anywhere else the mark means nothing, and it is never shown.
                 if let text = planned.say, isMark(text) { planned.say = nil }
+                planned.steps.removeAll { if case .say(let text) = $0 { isMark(text) } else { false } }
                 // "Add another one" asks for finished work again. The planner had the answer, so ask it.
                 if fresh, budget.rounds < maxRounds {
                     again = repeats(in: planned, snapshot: project, ran: earlier, circled: circled, identity: identity)

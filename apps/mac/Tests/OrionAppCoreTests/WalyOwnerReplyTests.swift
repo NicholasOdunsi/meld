@@ -306,10 +306,22 @@ struct WalyOwnerReplyTests {
         #expect(outcome.checks == [nil, WalyAgentLoop.completenessQuestion])
     }
 
-    @Test func theMarkIsNeverSaid() async {
-        let outcome = await run([plan([pricing], say: "new_request")], history: typed("the paid one"))
-        #expect(outcome.performed == [pricing])
-        #expect(!outcome.said.contains("new_request"))
+    /// Only the first plan after a reply can mean something by the mark. It is shown in none.
+    @Test(arguments: [
+        ([plan([pricing, .say("new_request")])], chosen("Pro")),
+        ([plan([.say("New_Request.")], say: "new_request", type: "answer")], []),
+        ([plan([.readDoc(id: "plan")], done: false), plan([.say("new_request")], type: "answer")], typed("the plan")),
+        ([plan([.readDoc(id: "plan")], done: false), plan([pricing, .say("new_request")])], chosen("Pro")),
+    ])
+    func theMarkIsNeverSaid(plans: [WalyStepPlan], history: [WalyStepRecord]) async {
+        let outcome = await run(plans, history: history) { step in
+            switch step {
+            case .readDoc: .looked("The plan")
+            case .say(let text): .ok(WalyStepNote(text))
+            default: .ok("")
+            }
+        }
+        #expect(!(outcome.said + outcome.stop.history.map(\.detail)).contains { $0.lowercased().contains("new_request") })
     }
 
     @Test func theSameShapeWithoutAReplyIsNotANewRequest() async {
