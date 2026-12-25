@@ -36,6 +36,20 @@ struct WalyTypedReplyTests {
 
         var model: WorkspaceModel { frame.workspace(for: "p1") }
 
+        func open(_ project: String) {
+            let room = project == "p1" ? "main" : "side"
+            frame.update(FrameSnapshot(workspaceID: "ws", path: "/ws/rooms/\(room)",
+                                       projects: [FrameProject(id: "p1", name: "Orion", icon: "rocket", color: "teal"),
+                                                  FrameProject(id: "p2", name: "Lyra", icon: "rocket", color: "teal")],
+                                       tabs: [FrameTab(id: "main", projectID: "p1", name: "Main", createdAt: "1"),
+                                              FrameTab(id: "side", projectID: "p2", name: "Main", createdAt: "1")],
+                                       hasTasteUpdates: false))
+            guard let stream = StreamSnapshot.decode([
+                "roomId": room, "projectId": project, "currentUserName": "Ada", "send": ["canSend": true],
+            ]) else { return }
+            frame.updateStream(stream)
+        }
+
         func type(_ words: String) async {
             await waly.expandChat()
             waly.draft = words
@@ -343,6 +357,66 @@ struct WalyTypedReplyTests {
 
         #expect(stage.waly.prompt?.message == "Change the original too?")
         #expect(stage.model.walyQuestion?.message == "Change the original too?")
+    }
+
+    /// A question belongs to the project it was asked in, showing or still waiting its turn.
+    @Test(arguments: Way.allCases)
+    func noQuestionFollowsTheOwnerToAnotherProject(way: Way) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([.say("We have Pricing.")], type: "answer")])
+        let first = stage.model
+        let asked = stage.waly.session
+        var pressed = 0
+        let waiting = WorkspaceModel.WalyQuestion(message: "Design the checkout too?", button: "Yes",
+                                                  accept: { _ in pressed += 1 }, answer: { _ in pressed += 1 })
+        WorkspaceScreen.offer(waiting, model: first, waly: stage.waly, session: asked - 1)
+        try #require(first.walyQuestion != nil && first.pendingWalyQuestions.count == 1)
+
+        stage.open("p2")
+        WorkspaceScreen.changeProject(from: "p1", to: "p2", frame: stage.frame, waly: stage.waly)
+
+        #expect(stage.waly.prompt == nil)
+        #expect(first.walyQuestion == nil && first.pendingWalyQuestions.isEmpty && first.waly == nil)
+        // An earlier request that only now comes back with a question is not heard.
+        WorkspaceScreen.offer(waiting, model: first, waly: stage.waly, session: asked - 1)
+        #expect(stage.waly.prompt == nil && first.pendingWalyQuestions.isEmpty)
+
+        await stage.say("the paid one", way)
+
+        try #require(stage.commander.stepCalls.count == 2)
+        #expect(stage.asked(1).request == "the paid one")
+        #expect(stage.asked(1).history.isEmpty)
+
+        stage.open("p1")
+        WorkspaceScreen.changeProject(from: "p2", to: "p1", frame: stage.frame, waly: stage.waly)
+        stage.waly.tap()
+        await stage.waly.settle()
+        #expect(stage.waly.prompt == nil && stage.waly.reply == nil && first.walyQuestion == nil)
+        #expect(pressed == 0)
+    }
+
+    /// The same for a question a background job left for the next summon.
+    @Test func aBackgroundQuestionIsNotAskedInAnotherProject() async throws {
+        let stage = try Stage()
+        stage.waly.apply(.tap)
+        stage.waly.apply(.tap)
+        stage.waly.track(knownMessageIDs: [], session: stage.waly.session)
+        stage.waly.tap()
+        await stage.waly.settle()
+        stage.waly.observe(StreamSnapshot.decode([
+            "roomId": "main", "projectId": "p1", "currentUserName": "Ada", "send": ["canSend": true],
+            "messages": [("m1", "human", "Make the hero blue"), ("m2", "orion", "Which blue should it be?")].map {
+                ["id": $0.0, "authorName": "Ada", "authorKind": $0.1, "text": $0.2,
+                 "createdAt": "2026-12-25T10:00:00Z", "delivery": "sent"]
+            },
+        ]))
+
+        stage.open("p2")
+        WorkspaceScreen.changeProject(from: "p1", to: "p2", frame: stage.frame, waly: stage.waly)
+        stage.waly.tap()
+        await stage.waly.settle()
+
+        #expect(stage.waly.reply == nil)
     }
 
     /// The planner takes the answer, says it is building, and builds nothing.

@@ -256,6 +256,14 @@ final class WorkspaceModel {
         waly = WalyMessage(text: "What do you want me to do with \(item.displayName)?", style: .bubble)
     }
 
+    /// Forgets the question on screen and any waiting for it. The one about a drop stays.
+    func dropWalyQuestions() {
+        let asked = ([walyQuestion].compactMap { $0 } + pendingWalyQuestions).map(\.message)
+        if let text = waly?.text, asked.contains(text) { waly = nil }
+        walyQuestion = nil
+        pendingWalyQuestions = []
+    }
+
     /// Waly's question about the last drop, handed over once (Waly shows it on the next summon).
     func takeWalyQuestion() -> WalyMessage? {
         defer { waly = nil }

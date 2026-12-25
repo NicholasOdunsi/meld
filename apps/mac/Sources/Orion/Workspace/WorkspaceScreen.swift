@@ -110,10 +110,10 @@ struct WorkspaceScreen: View {
             guard rootFocused, model.focused == nil else { return }
             _ = accept(providers, into: model)
         }
-        .onChange(of: projectID, initial: true) { _, _ in
+        .onChange(of: projectID, initial: true) { old, new in
             isToolStripExpanded = true
             toolDrag = nil
-            waly.cancelAll()
+            Self.changeProject(from: old, to: new, frame: frame, waly: waly)
             model.clearFocus()
             rootFocused = true
         }
@@ -219,6 +219,14 @@ struct WorkspaceScreen: View {
             presentPendingQuestion(model: model, waly: waly, state: waly.state)
         }
         return true
+    }
+
+    /// Stops what Waly was doing for the project being left. Nothing asked there can be answered
+    /// anywhere else, so its questions go too.
+    @MainActor
+    static func changeProject(from old: String, to new: String, frame: FrameModel, waly: WalyController) {
+        if old != new { frame.workspace(for: old).dropWalyQuestions() }
+        waly.cancelAll()
     }
 
     /// What Waly does with words that were typed or said. Static so tests drive the same path as the view.

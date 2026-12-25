@@ -13,7 +13,6 @@ enum WalyAgent {
                     newRequest: (@MainActor ((@MainActor () -> Void)?) async -> Void)? = nil,
                     askAgain: (@MainActor () -> Void)? = nil,
                     isReply: Bool = false) async -> Bool {
-        waly.noteRun(session)
         defer { waly.endRun(session) }
         // What a builder is told the owner said: the request, and any later words of theirs.
         let wording = wording ?? request
