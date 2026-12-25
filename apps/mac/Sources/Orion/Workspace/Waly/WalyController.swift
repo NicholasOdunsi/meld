@@ -85,7 +85,7 @@ final class WalyController {
     /// Sessions whose job Esc, or leaving the project, has stopped.
     @ObservationIgnored private var stoppedSessions: Set<Int> = []
     /// Every session up to this one was stopped together.
-    @ObservationIgnored private var stoppedThrough = -1
+    @ObservationIgnored private var stoppedThrough = Int.min
     /// Agent tasks that were summoned away from. Esc does not cancel these.
     @ObservationIgnored private var background: [Int: Task<Void, Never>] = [:]
     /// A long job that failed without owning the bubble. The agent reads it when the step returns.
