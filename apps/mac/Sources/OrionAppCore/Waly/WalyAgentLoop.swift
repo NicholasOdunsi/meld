@@ -27,7 +27,8 @@ public struct WalyAgentStop: Equatable, Sendable {
         case waiting(question: String, answers: [String])
         /// The owner's words were not about the question: send them as a request of their own.
         case newRequest
-        /// The planner gave nothing back for the owner's answer, clicked, typed or spoken. Nothing changed.
+        /// The planner gave nothing back for the owner's answer, clicked, typed or spoken, or for the
+        /// request their words turned into. Nothing changed.
         case answerUnplanned
     }
 
@@ -238,8 +239,9 @@ public enum WalyAgentLoop {
                 again = again.confirmed(by: answer?.steps ?? [], in: &planned, ran: earlier, identity: identity)
             } else {
                 guard let answer else {
-                    // A look or a pane is not the rest of the work, so the question comes back.
-                    if answered, !changing { return stop(.answerUnplanned) }
+                    // A look or a pane is not the rest of the work. And words that may be a no are
+                    // never handed on to anything else to try.
+                    if mayBeNo, !changing { return stop(.answerUnplanned) }
                     if mayBeNo, unfinished {
                         let line = "I couldn't plan the rest, so it isn't done."
                         say(line)

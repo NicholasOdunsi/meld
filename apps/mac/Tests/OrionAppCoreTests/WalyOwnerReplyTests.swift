@@ -251,6 +251,12 @@ struct WalyOwnerReplyTests {
         #expect(!outcome.said.isEmpty)
     }
 
+    @Test(arguments: [[], [plan([.readDoc(id: "plan")], done: false)]])
+    func aRequestMadeByAReplyThatCannotBePlannedIsNotHandedOn(plans: [WalyStepPlan]) async {
+        let outcome = await run(plans, request: "nah leave it", isReply: true, effect: { _ in .looked("The plan") })
+        #expect(outcome.stop.kind == .answerUnplanned)
+    }
+
     @Test func aRequestMadeByAReplyStillDoesItsWorkAndIsChecked() async {
         let outcome = await run([plan([pricing]), plan([checkout])], isReply: true)
         #expect(outcome.performed == [pricing, checkout])

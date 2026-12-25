@@ -18,6 +18,13 @@ final class FakeFrameCommander: FrameCommanding {
         return stepReplies.isEmpty ? nil : stepReplies.removeFirst()
     }
 
+    var actionReplies: [WalyActionChoice] = []
+    var actionCalls: [[String: any Sendable]] = []
+    func callWalyAction(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyActionChoice {
+        actionCalls.append(arguments)
+        return actionReplies.isEmpty ? .fallback : actionReplies.removeFirst()
+    }
+
     var drawingReplies: [WalyDrawingStatus] = []
     var drawingCalls: [[String: any Sendable]] = []
     func callWalyDrawing(_ functionBody: String, arguments: [String: any Sendable]) async -> WalyDrawingStatus {

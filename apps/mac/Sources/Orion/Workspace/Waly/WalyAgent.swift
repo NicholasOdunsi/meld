@@ -10,7 +10,7 @@ enum WalyAgent {
                     circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                     memory: WalyRecentMemory = .shared, history: [WalyStepRecord] = [],
                     budget: WalyAgentBudget = .init(), ran: [WalyAgentStep] = [], wording: String? = nil,
-                    newRequest: (@MainActor () async -> Void)? = nil,
+                    newRequest: (@MainActor ((@MainActor () -> Void)?) async -> Void)? = nil,
                     askAgain: (@MainActor () -> Void)? = nil,
                     isReply: Bool = false) async -> Bool {
         waly.noteRun(session)
@@ -69,12 +69,13 @@ enum WalyAgent {
             return true
         case .newRequest:
             waly.endJob(session: session)
-            await newRequest?()
+            await newRequest?(askAgain)
             return true
         case .answerUnplanned:
             waly.endJob(session: session)
             guard !waly.isStopped(session) else { return true }
-            let text = "That didn’t go through, so the rest isn’t done. Answer again to carry on."
+            let text = isReply ? "That didn’t go through, so I haven’t changed anything."
+                : "That didn’t go through, so the rest isn’t done. Answer again to carry on."
             if waly.ownsFigure(session) {
                 waly.say(.init(text: text, style: .bubble))
             } else {
@@ -113,7 +114,8 @@ enum WalyAgent {
                 let shown = [primary, secondary] + answers.dropFirst(2)
                 ask.resume = { typed in
                     guard frame.visibleStream?.roomID == roomID else {
-                        await typed.asNewRequest()
+                        // The question stays behind with the project chat it was asked in.
+                        await typed.asNewRequest(nil)
                         return
                     }
                     var words = wording
@@ -149,7 +151,7 @@ enum WalyAgent {
                                circles: [WalyCircle], pointedAt: WalyCircle?, marks: [WalyElementEditor.Mark],
                                memory: WalyRecentMemory, history: [WalyStepRecord], budget: WalyAgentBudget,
                                ran: [WalyAgentStep], wording: String,
-                               newRequest: (@MainActor () async -> Void)? = nil,
+                               newRequest: (@MainActor ((@MainActor () -> Void)?) async -> Void)? = nil,
                                askAgain: @escaping @MainActor () -> Void) async {
         _ = await run(request: request, session: session, roomID: roomID, projectID: projectID,
                       frame: frame, model: model, waly: waly, circles: circles, pointedAt: pointedAt,

@@ -9,6 +9,7 @@ struct WalyTypedReply {
     let circles: [WalyCircle]
     let marks: [WalyElementEditor.Mark]
     let session: Int
-    /// Sends the words as a request of their own, for when they are not about the question.
-    let asNewRequest: @MainActor () async -> Void
+    /// Sends the words as a request of their own, for when they are not about the question. The
+    /// closure given puts the question back if that request cannot be planned.
+    let asNewRequest: @MainActor ((@MainActor () -> Void)?) async -> Void
 }

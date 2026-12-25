@@ -246,7 +246,8 @@ struct WorkspaceScreen: View {
                     asked.answers[picked].choose()
                 } else {
                     await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
-                                       session: session, model: model, project: project, isReply: true)
+                                       session: session, model: model, project: project, isReply: true,
+                                       putBack: { Self.offer(question, model: model, waly: controller, session: session) })
                 }
                 return
             }
@@ -257,11 +258,11 @@ struct WorkspaceScreen: View {
             await resume(WalyTypedReply(
                 text: transcript, picked: picked, circles: gathered.captured.map(\.circle),
                 marks: gathered.captured.compactMap(\.mark), session: session,
-                asNewRequest: { [weak controller] in
+                asNewRequest: { [weak controller] putBack in
                     guard let controller else { return }
                     await Self.receive(transcript, strokes: strokes, frame: frame, controller: controller,
                                        session: session, model: model, project: project, gathered: gathered,
-                                       isReply: true)
+                                       isReply: true, putBack: putBack)
                 }))
         }
     }
@@ -305,12 +306,13 @@ struct WorkspaceScreen: View {
         return WalyGathered(captured: captured, pointed: pointed)
     }
 
-    /// Words that are a request of their own. `isReply` says they were typed or spoken to a question.
+    /// Words that are a request of their own. `isReply` says they were typed or spoken to a question:
+    /// they may be a no, so they go to the planner and nowhere after it. `putBack` asks it again.
     @MainActor
     private static func receive(_ transcript: String, strokes: [[CGPoint]], frame: FrameModel,
                                 controller: WalyController, session: Int, model: WorkspaceModel,
                                 project: FrameProject, gathered given: WalyGathered? = nil,
-                                isReply: Bool = false) async {
+                                isReply: Bool = false, putBack: (@MainActor () -> Void)? = nil) async {
         let intent = WalyIntent.parse(transcript)
         let spoken = intent.rest
         if model.stagedLink != nil, WalyIntent.viewsStagedLink(spoken) {
@@ -370,13 +372,13 @@ struct WorkspaceScreen: View {
                 let handled = await WalyAgent.run(
                     request: transcript, session: session, roomID: roomID, projectID: project.id,
                     frame: frame, model: model, waly: controller, circles: circles,
-                    pointedAt: pointed?.circle, marks: marks, isReply: isReply)
+                    pointedAt: pointed?.circle, marks: marks, askAgain: putBack, isReply: isReply)
                 guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
                       frame.currentProject?.id == project.id else { return }
                 // The planner chose, finished, or asked its own question about
                 // this request. If it failed or timed out, the chooser below
                 // takes the request instead of a vague catch-all offer.
-                if handled { return }
+                if handled || isReply { return }
             }
             let choice = await frame.routeWalyAction(transcript, context: body, roomID: roomID)
             guard !controller.isStopped(session), frame.visibleStream?.roomID == roomID,
