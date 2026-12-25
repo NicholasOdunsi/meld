@@ -270,6 +270,15 @@ struct WalyOwnerReplyTests {
         #expect(outcome.stop.history.last?.detail == outcome.said.first)
     }
 
+    /// The planner called its plan complete, then needed another round for the look beside the work.
+    @Test(arguments: [true, false])
+    func workBesideALookIsSaidToBeLeftWhenNoPlanFollows(readWorked: Bool) async {
+        let outcome = await run([plan([pricing, .readDoc(id: "plan")]), nil], history: typed("the paid one"),
+                                effect: { $0 == pricing ? .ok("") : readWorked ? .looked("The plan") : .failed("Unknown doc") })
+        #expect(outcome.performed == [pricing, .readDoc(id: "plan")])
+        #expect(outcome.said == ["I couldn't plan the rest, so it isn't done."])
+    }
+
     @Test func theCheckAfterAReplyLeavesOutWhatWasDeclined() async {
         let outcome = await run([plan([pricing], done: false), plan([]), plan([])], history: typed("pricing only, no checkout"))
         #expect(outcome.checks.last == WalyAgentLoop.completenessAfterReply)

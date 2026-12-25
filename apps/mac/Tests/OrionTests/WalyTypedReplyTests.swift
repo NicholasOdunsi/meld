@@ -419,6 +419,17 @@ struct WalyTypedReplyTests {
         #expect(stage.waly.reply == nil)
     }
 
+    @Test func theRestIsSaidToBeLeftWhenNoPlanFollowsALookBesideTheWork() async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([Self.checkout, .readDoc(id: "gone")])])
+
+        try #require(stage.waly.prompt).answers[1].choose()
+        await stage.finish()
+
+        #expect(stage.designed == ["Pricing", "Checkout"])
+        #expect(stage.waly.messages.contains { $0.text.contains("I couldn't plan the rest") })
+    }
+
     /// The planner takes the answer, says it is building, and builds nothing.
     @Test(arguments: ["click", "Pro", "the pro one"])
     func anAnswerThatBuildsNothingIsNotCalledBuilding(way: String) async throws {

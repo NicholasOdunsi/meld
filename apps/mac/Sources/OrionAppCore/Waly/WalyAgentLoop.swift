@@ -219,7 +219,7 @@ public enum WalyAgentLoop {
         var changing = false
         // How much of the history came with the request.
         let carried = history.count
-        // The planner said there was more to plan.
+        // There was more to plan after the last one.
         var unfinished = false
         if replied { pendingCheck = replyQuestion }
         func stop(_ kind: WalyAgentStop.Kind) -> WalyAgentStop {
@@ -307,7 +307,6 @@ public enum WalyAgentLoop {
                     planned.done = true
                 }
             }
-            unfinished = !planned.done
             fresh = false
             // A completeness round with nothing left to do has nothing new to say.
             let checking = check == completenessQuestion || check == completenessAfterReply
@@ -369,6 +368,8 @@ public enum WalyAgentLoop {
                 }
                 if stopBatch { break }
             }
+            // Work beside a look, or a failed step, needs another plan even when this one called itself done.
+            unfinished = replan
             if idle { return stop(.finished) }
             if !replan || budget.steps >= maxSteps || budget.rounds >= maxRounds {
                 // One check per request, and never a seventh round. A check round does not check again.
