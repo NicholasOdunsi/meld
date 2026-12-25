@@ -345,6 +345,25 @@ struct WalyTypedReplyTests {
         #expect(stage.model.walyQuestion?.message == "Change the original too?")
     }
 
+    /// The planner takes the answer, says it is building, and builds nothing.
+    @Test(arguments: ["click", "Pro", "the pro one"])
+    func anAnswerThatBuildsNothingIsNotCalledBuilding(way: String) async throws {
+        let stage = try Stage()
+        await stage.ask(then: [Self.plan([], say: "Pro it is, making the checkout now.", type: "answer"),
+                               Self.plan([Self.checkout])])
+
+        if way == "click" {
+            try #require(stage.waly.prompt).answers[1].choose()
+            await stage.finish()
+        } else {
+            await stage.type(way)
+        }
+
+        #expect(stage.designed == ["Pricing"])
+        #expect(!stage.waly.messages.contains { $0.text.contains("making the checkout") })
+        #expect(stage.waly.messages.last?.text.contains("Okay, I haven't done anything else.") == true)
+    }
+
     /// The planner times out: the rest is not done, so the question stays.
     @Test(arguments: ["click", "Pro", "b", "the pro one"])
     func anAnswerThePlannerCannotPlanKeepsTheQuestion(way: String) async throws {

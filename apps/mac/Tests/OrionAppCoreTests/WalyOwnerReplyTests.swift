@@ -173,21 +173,42 @@ struct WalyOwnerReplyTests {
         #expect(outcome.stop.history.last?.detail == outcome.said.first)
     }
 
-    @Test func wordsSaidWithNoWorkAndNotDoneAreFollowedByWhatWasNotDone() async {
-        let outcome = await run([plan([.say("Sure.")], done: false, type: "answer"), plan([checkout])],
-                                history: typed("go on"))
-        #expect(outcome.said == ["Sure. \(unchanged)"])
+    /// What it says to a request of its own may be an answer, so it is kept, and followed by the facts.
+    @Test(arguments: [true, false])
+    func wordsSaidWithNoWorkToANewRequestAreFollowedByWhatWasNotDone(done: Bool) async {
+        let outcome = await run([plan([.say("We launch in May.")], done: done, type: "answer"), plan([checkout])],
+                                request: "when do we launch?", isReply: true)
+        #expect(outcome.said == ["We launch in May. \(unchanged)"])
+    }
+
+    /// An answer that leads to no work: the planner may claim to be doing it, so only the facts are said.
+    @Test(arguments: [true, false], [typed("the paid one"), chosen("Pro")])
+    func aClaimOfWorkThatNeverComesIsNotSaid(done: Bool, history: [WalyStepRecord]) async {
+        for before in [[], built] {
+            let claim = plan([], done: done, say: "Pro it is, making the checkout now.", type: "answer")
+            let outcome = await run([claim, plan([checkout])], history: before + history)
+            #expect(outcome.said == [before.isEmpty ? unchanged : nothingElse])
+            #expect(outcome.stop.history.last?.detail == outcome.said.first)
+            #expect(outcome.performed.isEmpty)
+        }
+    }
+
+    @Test func whatWasReadAfterAnAnswerIsStillTold() async {
+        let outcome = await run([plan([.readDoc(id: "plan")], done: false),
+                                 plan([.say("It says May.")], type: "answer")],
+                                history: chosen("The plan"), effect: { _ in .looked("Launch in May.") })
+        #expect(outcome.said == ["It says May. \(unchanged)"])
     }
 
     /// The planner often puts the same words in `say` and in a say step, or says the app's line itself.
     @Test(arguments: [
-        (plan([.say("Leaving it.")], say: "Leaving it.", type: "answer"), built, "Leaving it."),
+        (plan([.say("Leaving it.")], say: "Leaving it.", type: "answer"), built, "Leaving it. \(nothingElse)"),
         (plan([.open(.canvas), .say("Here it is.")], say: "Here it is."), [], "Here it is."),
         (plan([.say("I haven't changed anything.")], done: false, type: "answer"), [],
          "I haven't changed anything."),
     ])
     func nothingIsSaidTwice(first: WalyStepPlan, before: [WalyStepRecord], line: String) async {
-        let outcome = await run([first], history: before + typed("nah leave it"))
+        let outcome = await run([first], history: before, isReply: true)
         #expect(outcome.said == [line])
         #expect(outcome.stop.history.filter { $0.tool == "say" }.map(\.detail) == [line])
     }
@@ -308,7 +329,7 @@ struct WalyOwnerReplyTests {
         #expect(outcome.performed == (wanted ? [edit("login")] : []))
         #expect(outcome.checks[1]?.contains("edit_screen “Login”") == true)
         #expect((outcome.checks[1]?.utf16.count ?? 0) <= 500)
-        #expect(outcome.said.contains("I left the original Login as it is.") == !wanted)
+        #expect(outcome.said.contains { $0.contains("I left the original Login as it is.") } == !wanted)
     }
 
     @Test func anotherOneMayBeWordedAnew() async {

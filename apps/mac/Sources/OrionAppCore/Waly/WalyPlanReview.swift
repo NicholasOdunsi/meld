@@ -11,6 +11,12 @@ public enum WalyPlanReview {
     }
 
     static let nothingChanged = "I haven't changed anything."
+    private static let leftOriginal = "I left the original "
+
+    /// Words the review wrote, which say what was done rather than what the planner claims.
+    static func isOwnLine(_ text: String) -> Bool {
+        text == nothingChanged || text.hasPrefix(leftOriginal)
+    }
 
     /// `history` is every step tried in this request and `ran` those that worked. `circled` holds the
     /// ids of circled screens, and `identity` turns a screen's key or id into one name for it.
@@ -80,8 +86,8 @@ public enum WalyPlanReview {
         let names = Dictionary(screenNames(in: snapshot).map { (identity($0.key), $0.value) }) { first, _ in first }
         let left = originals.filter(skipped.contains).map { names[$0] ?? $0 }
         guard let last = left.last else { return nil }
-        guard left.count > 1 else { return "I left the original \(last) as it is." }
-        return capped("I left the original \(left.dropLast().joined(separator: ", ")) and \(last) as they are.", 200)
+        guard left.count > 1 else { return "\(leftOriginal)\(last) as it is." }
+        return capped("\(leftOriginal)\(left.dropLast().joined(separator: ", ")) and \(last) as they are.", 200)
     }
 
     /// Key to name, from the snapshot's "Screen home: Home (mobile)" lines.

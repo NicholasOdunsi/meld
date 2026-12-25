@@ -100,9 +100,10 @@ public enum WalyAgentLoop {
     }
 
     /// The plan's words as one line, so none of them is said twice.
-    private static func saidOnce(_ plan: WalyStepPlan) -> WalyStepPlan {
+    private static func saidOnce(_ plan: WalyStepPlan, ownLinesOnly: Bool) -> WalyStepPlan {
         var parts = plan.say.map { [$0] } ?? []
         for case .say(let text) in plan.steps where !parts.contains(text) { parts.append(text) }
+        if ownLinesOnly { parts.removeAll { !WalyPlanReview.isOwnLine($0) } }
         var plan = plan
         plan.steps.removeAll { $0.tool == "say" }
         plan.say = parts.isEmpty ? nil : parts.joined(separator: " ")
@@ -216,6 +217,8 @@ public enum WalyAgentLoop {
         // a plan has a change in it, one with no work ends the request and nothing more is asked for.
         let mayBeNo = answered || isReply
         var changing = false
+        // How much of the history came with the request.
+        let carried = history.count
         // The planner said there was more to plan.
         var unfinished = false
         if replied { pendingCheck = replyQuestion }
@@ -292,11 +295,13 @@ public enum WalyAgentLoop {
             if idle {
                 // Nothing to wait for and nothing to do, and the confirmation that could add some never came.
                 if unconfirmed, answered { return stop(.answerUnplanned) }
-                planned = saidOnce(planned)
-                let silent = planned.say == nil
                 let movedPanes = planned.steps.contains { ["open", "close", "focus"].contains($0.tool) }
-                if (silent && !movedPanes) || !planned.done {
-                    let any = history.contains { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }
+                let any = history.contains { $0.ok && WalyAgentStep.changeTools.contains($0.tool) }
+                // What was read for the answer and led to no work is still to be told.
+                let told = !any && history.dropFirst(carried).contains { $0.ok && $0.tool == "read_doc" }
+                // Nothing is being done about the answer, so the planner's own words may claim otherwise.
+                planned = saidOnce(planned, ownLinesOnly: answered && !movedPanes && !told)
+                if !movedPanes || !planned.done {
                     planned = adding(any ? "Okay, I haven't done anything else." : "Okay, I haven't changed anything.",
                                      to: planned)
                     planned.done = true
